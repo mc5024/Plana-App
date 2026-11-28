@@ -1470,6 +1470,340 @@ String sdToNaiSeg(String seg) {
   return naiNumWeight(fmtMult(w), tag);
 }
 
+// ---- 整串 SD → NAI(编辑器「一键转换」提示条)----
+//
+// 与工具箱的 convertSdToNai 不同:编辑器里本来就是 NAI 文本,只是混进了几段
+// SD 写法。NAI 里圆括号是字面字符(`hatsune miku (vocaloid)`),不能一律当强调,
+// 所以只改**不会认错**的几样:
+// - `(内容:数字)` 数值权重,在哪都算;
+// - 裸 `(内容)` 只在**段首**算(逗号 / 换行 / `{` `[` `~` `|` 之后或开头),
+//   词尾那种 `名字 (作品)` 是 Danbooru 消歧后缀,原样不动;
+// - `\(` `\)` `\[` `\]` 转义还原成字面括号;
+// - `<lora:…>` / `<lyco:…>` / `<hypernet:…>` 内联网络与独立的 `BREAK` 删掉;
+// - [newlines] 打开时,真换行与 `\n` `\r\n` `\r` `\t` 这类转义一并改成逗号分隔。
+//
+// 数值权重在 NAI 里**不嵌套**,数值组里的数值组(SD 的 `((a:1.2), b:1.3)`,
+// 或者写进 NAI `1.2::…::` 里的 SD 权重)换成等效的括号档(×1.05 一档)。
+
+/// 删掉的 SD 片段(内联网络 / BREAK)与换行的临时占位,[_tidySdSeps] 收尾时
+/// 连同两侧分隔整理掉。正文里撞不上这两个控制字符。
+const _kSdCut = '\u0001';
+const _kSdNl = '\u0002';
+
+const _kCheerTag = r'\(^o^)/';
+
+final _sdNetRe = RegExp(
+  r'<(?:lora|lyco|hypernet):[^<>]+>',
+  caseSensitive: false,
+);
+final _sdWeightNumRe = RegExp(r'^\s*-?\d+(?:\.\d+)?\s*$');
+
+final _sdHintRe = RegExp(r'[(\\<]|BREAK');
+final _sdNlHintRe = RegExp(r'[(\\<\n\r]|BREAK');
+
+/// 文本以数值前缀 `N::` 收尾(前面是段首),而不是 `a::` 这种收口。
+final _sdNumPrefixEndRe = RegExp(r'(?:^|[\s,，{\[(~|])-?\d+(?:\.\d+)?::$');
+
+bool _isDigit(String c) {
+  final u = c.codeUnitAt(0);
+  return u >= 0x30 && u <= 0x39;
+}
+
+/// 一键转换的结果。[sdCount] = 改写的 SD 写法处数,[newlineCount] = 改成逗号的
+/// 换行段数;两者皆 0 即没有可转换的(提示条不出现)。
+class SdConvertResult {
+  const SdConvertResult(this.text, this.sdCount, this.newlineCount);
+
+  final String text;
+  final int sdCount;
+  final int newlineCount;
+
+  bool get changed => sdCount > 0 || newlineCount > 0;
+}
+
+/// 整串 SD → NAI,规则见上。折叠占位符([foldBodies] 里挂了号的)原样跳过。
+/// 幂等:转换结果再转一次不会再有改动,提示条转完即收。
+SdConvertResult convertSdPrompt(
+  String text, {
+  bool newlines = false,
+  Map<String, String> foldBodies = const {},
+}) {
+  // 提示条随每次按键重算:绝大多数正文一个可疑字符都没有,先筛掉
+  if (!(newlines ? _sdNlHintRe : _sdHintRe).hasMatch(text)) {
+    return SdConvertResult(text, 0, 0);
+  }
+  final w = _SdWalk(text, newlines: newlines);
+  final out = StringBuffer();
+  var at = 0;
+  for (final r in parseFoldRefs(text, foldBodies)) {
+    out.write(w.walk(at, r.start, inNum: false));
+    out.write(text.substring(r.start, r.end));
+    at = r.end;
+  }
+  out.write(w.walk(at, text.length, inNum: false));
+  final (tidy, nl) = _tidySdSeps(out.toString());
+  return SdConvertResult(tidy, w.sd, nl);
+}
+
+class _SdWalk {
+  _SdWalk(this.src, {required this.newlines})
+    : _naiNum = [
+        for (final g in _numGroupsOf(src))
+          (g.contentStart, g.closed ? g.end - 2 : g.end),
+      ];
+
+  final String src;
+  final bool newlines;
+
+  /// 原文里已有的 NAI 数值组内容区间:SD 权重落在里面算嵌套。
+  final List<(int, int)> _naiNum;
+
+  /// 改写了几处 SD 写法。
+  int sd = 0;
+
+  bool _inNaiNum(int p) => _naiNum.any((r) => p >= r.$1 && p < r.$2);
+
+  static bool _isSepChar(String c) =>
+      c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',' || c == '，';
+
+  /// `\n` `\r` `\t` 这类写成两个字符的转义。
+  bool _escNlAt(int i) =>
+      i >= 0 &&
+      i + 1 < src.length &&
+      src[i] == r'\' &&
+      'nrt'.contains(src[i + 1]);
+
+  /// 独立成词的 `BREAK`(两侧是分隔、转义换行或文本边界)。
+  bool _breakAt(int i, int b) {
+    if (i + 5 > b || !src.startsWith('BREAK', i)) return false;
+    final before = i == 0 || _isSepChar(src[i - 1]) || _escNlAt(i - 2);
+    final j = i + 5;
+    final after = j >= src.length || _isSepChar(src[j]) || _escNlAt(j);
+    return before && after;
+  }
+
+  /// 段首:前面(本层内)没有字,或最近的字是分隔 / 开括号 / 禁用号。
+  static bool _segStart(String? prev) =>
+      prev == null || ',，\n|{[~'.contains(prev);
+
+  /// [i] 处 `(` 的配对 `)`(不越过 [b],跳过转义),没有返回 -1。
+  int _closeParen(int i, int b) {
+    var depth = 0;
+    for (var j = i; j < b; j++) {
+      final c = src[j];
+      if (c == r'\' && j + 1 < b && '()'.contains(src[j + 1])) {
+        j++;
+        continue;
+      }
+      if (c == '(') depth++;
+      if (c == ')' && --depth == 0) return j;
+    }
+    return -1;
+  }
+
+  /// `(内容:数字)` 的最后一个顶层冒号与权重;不是这种写法返回 null。
+  (int, double)? _weightSplit(int a, int b) {
+    var depth = 0;
+    var colon = -1;
+    for (var j = a; j < b; j++) {
+      final c = src[j];
+      if (c == r'\' && j + 1 < b) {
+        j++;
+        continue;
+      }
+      if (c == '(') depth++;
+      if (c == ')') depth--;
+      if (c == ':' && depth == 0) colon = j;
+    }
+    if (colon <= a) return null;
+    final right = src.substring(colon + 1, b);
+    if (!_sdWeightNumRe.hasMatch(right)) return null;
+    if (src.substring(a, colon).trim().isEmpty) return null;
+    return (colon, double.parse(right.trim()));
+  }
+
+  /// 转 [a, b) 一段。[inNum]:外面已经套着数值权重(SD 转出来的或原有的 NAI)。
+  String walk(int a, int b, {required bool inNum}) {
+    final out = StringBuffer();
+    String? prev; // 本层最近一个非空白原文字符,null = 本层开头
+    var openEsc = 0; // 还没收口的 `\(` / `\[` 个数(只为计数)
+    var i = a;
+    while (i < b) {
+      final c = src[i];
+      if (c == r'\' && i + 1 < b) {
+        final d = src[i + 1];
+        // Danbooru 本来就叫 `\(^o^)/` 的那枚颜文字标签,反斜杠是名字的一部分
+        if (i + _kCheerTag.length <= b && src.startsWith(_kCheerTag, i)) {
+          out.write(_kCheerTag);
+          prev = '/';
+          i += _kCheerTag.length;
+          continue;
+        }
+        if ('()[]'.contains(d)) {
+          // 成对的 `\(…\)` 算一处:收口那半边只在前面没有开着的转义时才计数
+          if (d == '(' || d == '[') {
+            openEsc++;
+            sd++;
+          } else if (openEsc > 0) {
+            openEsc--;
+          } else {
+            sd++;
+          }
+          out.write(d);
+          prev = d;
+          i += 2;
+          continue;
+        }
+        if (newlines && 'nrt'.contains(d)) {
+          out.write(_kSdNl);
+          prev = '\n';
+          i += 2;
+          continue;
+        }
+      }
+      if (newlines && (c == '\n' || c == '\r')) {
+        out.write(_kSdNl);
+        prev = '\n';
+        i++;
+        continue;
+      }
+      if (c == '<') {
+        final m = _sdNetRe.matchAsPrefix(src, i);
+        if (m != null && m.end <= b) {
+          out.write(_kSdCut);
+          prev = ',';
+          sd++;
+          i = m.end;
+          continue;
+        }
+      }
+      if (c == 'B' && _breakAt(i, b)) {
+        out.write(_kSdCut);
+        prev = ',';
+        sd++;
+        i += 5;
+        continue;
+      }
+      if (c == '(') {
+        final j = _closeParen(i, b);
+        if (j > i) {
+          final nested = inNum || _inNaiNum(i);
+          final split = _weightSplit(i + 1, j);
+          if (split != null) {
+            final (colon, weight) = split;
+            final numeric = !nested && _numericWeight(weight);
+            final content = walk(i + 1, colon, inNum: nested || numeric).trim();
+            out.write(_weighted(content, weight, nested: nested));
+            prev = ')';
+            sd++;
+            i = j + 1;
+            continue;
+          }
+          if (_segStart(prev)) {
+            final content = walk(i + 1, j, inNum: nested).trim();
+            if (content.isNotEmpty) {
+              out.write('{$content}');
+              prev = '}';
+              sd++;
+              i = j + 1;
+              continue;
+            }
+          }
+        }
+      }
+      out.write(c);
+      if (c != ' ' && c != '\t' && c != '\r') prev = c;
+      i++;
+    }
+    return out.toString();
+  }
+
+  /// 这个权重在 NAI 里得写成数值(≈1 / ≈1.05 / ≈1/1.05 都有更短的写法)。
+  static bool _numericWeight(double w) =>
+      (w - 1).abs() >= 0.001 &&
+      (w - 1.05).abs() >= 0.001 &&
+      (w - 0.95).abs() >= 0.001 &&
+      (w - 0.952381).abs() >= 0.001;
+
+  static String _weighted(String content, double w, {required bool nested}) {
+    if (nested) {
+      // 数值组里不能再套数值:折成等效括号档(×1.05 一档),≤0 的权重没有括号写法
+      if (w <= 0) return content;
+      final n = (math.log(w) / math.log(1.05)).round();
+      return n >= 0
+          ? '${'{' * n}$content${'}' * n}'
+          : '${'[' * -n}$content${']' * -n}';
+    }
+    if ((w - 1).abs() < 0.001) return content;
+    if ((w - 1.05).abs() < 0.001) return '{$content}';
+    if (!_numericWeight(w)) return '[$content]';
+    final text = w == w.roundToDouble() ? w.toInt().toString() : w.toString();
+    return naiNumWeight(text, content);
+  }
+}
+
+/// 收拾占位留下的分隔:含占位的一段「空白 / 逗号 / 换行」整体换成一个分隔。
+/// 文本首尾、括号内侧、数值前缀之后不留分隔;这一段里还有保留下来的真换行
+/// (换行开关关着)就保留换行,别把用户的分行打平。返回 (结果, 换行段数)。
+(String, int) _tidySdSeps(String s) {
+  if (!s.contains(_kSdCut) && !s.contains(_kSdNl)) return (s, 0);
+  bool isRun(String c) =>
+      c == ' ' ||
+      c == '\t' ||
+      c == ',' ||
+      c == '，' ||
+      c == '\n' ||
+      c == '\r' ||
+      c == _kSdCut ||
+      c == _kSdNl;
+  final out = StringBuffer();
+  var nlRuns = 0;
+  var i = 0;
+  while (i < s.length) {
+    if (!isRun(s[i])) {
+      out.write(s[i]);
+      i++;
+      continue;
+    }
+    var j = i;
+    var mark = false, nl = false, keptNl = false, comma = false;
+    while (j < s.length && isRun(s[j])) {
+      switch (s[j]) {
+        case _kSdCut:
+          mark = true;
+        case _kSdNl:
+          mark = nl = true;
+        case '\n' || '\r':
+          keptNl = true;
+        case ',' || '，':
+          comma = true;
+      }
+      j++;
+    }
+    if (!mark) {
+      out.write(s.substring(i, j));
+    } else {
+      if (nl) nlRuns++;
+      final String rep;
+      if (i == 0 || j == s.length) {
+        rep = '';
+      } else if (s.startsWith('::', j)) {
+        // 贴着收口:`bar, ::` 收成 `bar::`;数字结尾得隔一格(见 naiNumWeight)
+        rep = _isDigit(s[i - 1]) ? ' ' : '';
+      } else if ('{[('.contains(s[i - 1]) ||
+          '}])'.contains(s[j]) ||
+          _sdNumPrefixEndRe.hasMatch(s.substring(0, i))) {
+        rep = '';
+      } else {
+        rep = keptNl ? (comma ? ',\n' : '\n') : ', ';
+      }
+      out.write(rep);
+    }
+    i = j;
+  }
+  return (out.toString(), nlRuns);
+}
+
 (String, int) deleteTok(String text, Tok t) {
   final infos = <_GroupInfo>[];
   final toks = _parse(text, groupInfos: infos);

@@ -1648,6 +1648,43 @@ class _EditorPageState extends ConsumerState<EditorPage>
     );
   }
 
+  /// 提示条「一键转为 NAI」:整串 SD 写法转 NAI(规则见 [convertSdPrompt]),
+  /// 设置里开了换行开关时换行一并改成逗号。整次一步,可撤销。
+  void _convertAllSd() {
+    final text = _controller.text;
+    final newlines = _settings.sdConvertNewlines;
+    final r = convertSdPrompt(
+      text,
+      newlines: newlines,
+      foldBodies: _foldBodies,
+    );
+    if (!r.changed) return;
+    // 光标:把它前面那截单独转一遍,新位置就是那截转完的长度(近似即可 ——
+    // 括号组被光标劈开时两边各转各的,差一两个字)。
+    final sel = _controller.selection.baseOffset;
+    final cursor = sel < 0 || sel > text.length
+        ? r.text.length
+        : convertSdPrompt(
+            text.substring(0, sel),
+            newlines: newlines,
+            foldBodies: _foldBodies,
+          ).text.length.clamp(0, r.text.length);
+    if (_chipMode) _setChipSel({});
+    _applyText(r.text, cursor);
+    Haptics.medium();
+    final parts = [
+      if (r.sdCount > 0) '${r.sdCount} 处 SD 写法',
+      if (r.newlineCount > 0) '${r.newlineCount} 处换行',
+    ];
+    hintSnack(
+      context,
+      '已转换 ${parts.join('、')}',
+      icon: Icons.swap_horiz,
+      actionLabel: '撤销',
+      onAction: _notifier.undo,
+    );
+  }
+
   /// 将当前正/负提示词中的下划线转换为空格。
   ///
   /// 折叠占位符是编辑器内部的引用,其中的名字不能被改写,否则无法再从
@@ -2016,6 +2053,34 @@ class _EditorPageState extends ConsumerState<EditorPage>
                                                     count: count,
                                                     onDeleteAll:
                                                         _deleteAllBlacklisted,
+                                                  ),
+                                          );
+                                        },
+                                      ),
+                                    // 正文里混进了 SD 写法:一键整串转 NAI。
+                                    // 提示条在 = 转换真有改动(同一个函数判)。
+                                    if (settings.sdConvertBar)
+                                      AnimatedBuilder(
+                                        animation: _controller,
+                                        builder: (context, _) {
+                                          final sd = convertSdPrompt(
+                                            _controller.text,
+                                            newlines:
+                                                settings.sdConvertNewlines,
+                                            foldBodies: foldBodies,
+                                          );
+                                          return AnimatedSwitcher(
+                                            duration: Motion.fast,
+                                            child: !sd.changed
+                                                ? const SizedBox.shrink()
+                                                : SdConvertBar(
+                                                    key: const ValueKey(
+                                                      'sd-convert-bar',
+                                                    ),
+                                                    sdCount: sd.sdCount,
+                                                    newlineCount:
+                                                        sd.newlineCount,
+                                                    onConvert: _convertAllSd,
                                                   ),
                                           );
                                         },
