@@ -1747,31 +1747,37 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   /// 曾经是「不在过场就原样递出去、过场中才包一层」—— 包与不包换的是父节点类型,
   /// 过场一开始、一结束整个滚动视图都被拆掉重挂(每张缩略图重建一遍)。结束那一下
   /// 正好落在面板长高的动画中间,看着就是掉帧。
-  Widget _openLayer(Widget child) => AnimatedBuilder(
-    animation: _open,
-    child: child,
-    builder: (_, child) {
-      final on = _open.isAnimating || _held;
-      final v = _open.value;
-      final fading = v < _kFadeOut;
-      final t = fading ? 1 - v / _kFadeOut : (v - _kFadeOut) / (1 - _kFadeOut);
-      return IgnorePointer(
-        ignoring: on,
-        child: Opacity(
-          opacity: on
-              ? (fading ? t : Curves.easeIn.transform(t)).clamp(0.0, 1.0)
-              : 1,
-          // 淡出的那一半不缩放:旧内容要走干净,再动一下只是噪音
-          child: Transform.scale(
-            scale: on && !fading
-                ? .94 + .06 * Motion.emphasized.transform(t)
+  Widget _openLayer(Widget child) {
+    // 减弱动态效果:只淡出淡入,不放大
+    final zoom = !Motion.reduced(context);
+    return AnimatedBuilder(
+      animation: _open,
+      child: child,
+      builder: (_, child) {
+        final on = _open.isAnimating || _held;
+        final v = _open.value;
+        final fading = v < _kFadeOut;
+        final t = fading
+            ? 1 - v / _kFadeOut
+            : (v - _kFadeOut) / (1 - _kFadeOut);
+        return IgnorePointer(
+          ignoring: on,
+          child: Opacity(
+            opacity: on
+                ? (fading ? t : Curves.easeIn.transform(t)).clamp(0.0, 1.0)
                 : 1,
-            child: child,
+            // 淡出的那一半不缩放:旧内容要走干净,再动一下只是噪音
+            child: Transform.scale(
+              scale: zoom && on && !fading
+                  ? .94 + .06 * Motion.emphasized.transform(t)
+                  : 1,
+              child: child,
+            ),
           ),
-        ),
-      );
-    },
-  );
+        );
+      },
+    );
+  }
 
   /// 网格几何的插值代理:没在两级之间就用当前列数的普通代理,不绕路。
   SliverGridDelegate _zoomDelegate(SliverGridDelegate Function(int cols) of) {
@@ -3735,11 +3741,12 @@ class _ThumbMenuRoute extends PopupRoute<String> {
   @override
   String? get barrierLabel => l10nNow.closeMenu;
 
+  // 浮起稍慢、落回更快;与灵感卡长按的抬起层(showLiftMenu)同一个节奏
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 230);
+  Duration get transitionDuration => Motion.fast;
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 150);
+  Duration get reverseTransitionDuration => Motion.quick;
 
   @override
   Widget buildPage(

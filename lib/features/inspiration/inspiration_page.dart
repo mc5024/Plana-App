@@ -1697,7 +1697,14 @@ class _SkeletonGridState extends State<_SkeletonGrid>
   late final AnimationController _c = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1100),
-  )..repeat(reverse: true);
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 减弱动态效果时停在半亮,不呼吸
+    _c.loopUnlessReduced(context, reverse: true);
+  }
 
   @override
   void dispose() {
@@ -1875,7 +1882,7 @@ class _LetterRailState extends State<_LetterRail>
                             scale:
                                 .6 +
                                 .4 *
-                                    Curves.easeOutBack.transform(
+                                    Motion.snappy.transform(
                                       r.clamp(0.0, 1.0),
                                     ),
                             alignment: Alignment.centerRight,

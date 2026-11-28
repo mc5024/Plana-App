@@ -374,10 +374,13 @@ class _RiseState extends State<_Rise> with SingleTickerProviderStateMixin {
     return FadeTransition(
       opacity: curved,
       child: SlideTransition(
-        position: Tween(
-          begin: const Offset(0, .1),
-          end: Offset.zero,
-        ).animate(curved),
+        // 减弱动态效果:原地淡入,不往上浮
+        position: Motion.reduced(context)
+            ? const AlwaysStoppedAnimation(Offset.zero)
+            : Tween(
+                begin: const Offset(0, .1),
+                end: Offset.zero,
+              ).animate(curved),
         child: widget.child,
       ),
     );
@@ -1102,6 +1105,9 @@ class _DoneStep extends StatelessWidget {
 }
 
 /// 弹入:回弹式放大 + 淡入(庆祝页的对勾用)。
+///
+/// 回弹用 SpringCurve.bouncy:一次约 5% 的过冲就落定。原先的 elasticOut 要来回
+/// 抖三四下,像弹簧玩具,不像 iOS 的「完成」。
 class _Pop extends StatefulWidget {
   const _Pop({required this.child, required this.active});
 
@@ -1115,7 +1121,7 @@ class _Pop extends StatefulWidget {
 class _PopState extends State<_Pop> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 620),
+    duration: Motion.slow,
   );
 
   @override
@@ -1142,7 +1148,11 @@ class _PopState extends State<_Pop> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) => ScaleTransition(
-    scale: CurvedAnimation(parent: _c, curve: Curves.elasticOut),
+    scale: CurvedAnimation(
+      parent: _c,
+      // 减弱动态效果:不放大、不回弹,只淡入
+      curve: Motion.reduced(context) ? const Threshold(0) : SpringCurve.bouncy,
+    ),
     child: FadeTransition(
       opacity: CurvedAnimation(
         parent: _c,

@@ -90,6 +90,35 @@ void main() {
     });
   });
 
+  group('MotionLoop', () {
+    testWidgets('平时循环;减弱动态效果时停在静止值,设置改回来接着转', (tester) async {
+      final c = AnimationController(
+        vsync: const TestVSync(),
+        duration: const Duration(milliseconds: 900),
+      );
+      addTearDown(c.dispose);
+      Future<void> sync({required bool reduced}) => tester.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData(reduceMotion: reduced),
+          child: Builder(
+            builder: (context) {
+              c.loopUnlessReduced(context, reverse: true, rest: .5);
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      await sync(reduced: false);
+      expect(c.isAnimating, isTrue);
+      await sync(reduced: true);
+      expect(c.isAnimating, isFalse);
+      expect(c.value, .5);
+      await sync(reduced: false);
+      expect(c.isAnimating, isTrue);
+      c.stop();
+    });
+  });
+
   group('iOS 二级页转场', () {
     Future<void> pushHalfway(WidgetTester tester) async {
       await tester.pumpWidget(

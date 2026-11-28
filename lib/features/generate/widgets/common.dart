@@ -1013,13 +1013,16 @@ class _TopToastState extends State<_TopToast>
       left: 16,
       right: 16,
       child: SlideTransition(
-        position: Tween(begin: const Offset(0, -0.8), end: Offset.zero).animate(
-          CurvedAnimation(
-            parent: _c,
-            curve: Motion.emphasized,
-            reverseCurve: Motion.standard,
-          ),
-        ),
+        // 减弱动态效果:原地淡入淡出,不从顶上滑下来
+        position: Motion.reduced(context)
+            ? const AlwaysStoppedAnimation(Offset.zero)
+            : Tween(begin: const Offset(0, -0.8), end: Offset.zero).animate(
+                CurvedAnimation(
+                  parent: _c,
+                  curve: Motion.emphasized,
+                  reverseCurve: Motion.standard,
+                ),
+              ),
         child: FadeTransition(
           opacity: _c,
           child: Center(

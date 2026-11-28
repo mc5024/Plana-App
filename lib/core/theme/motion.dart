@@ -108,6 +108,24 @@ abstract final class Motion {
   }
 }
 
+/// 装饰性循环动画(骨架呼吸这类)的起停:平时循环,「减弱动态效果」时停在 [rest]。
+/// 在 didChangeDependencies 里调 —— 系统设置中途改了会再走一遍。
+/// 只给纯装饰的循环用;转圈、进度这种「还在跑」的信号别停。
+extension MotionLoop on AnimationController {
+  void loopUnlessReduced(
+    BuildContext context, {
+    bool reverse = false,
+    double rest = .5,
+  }) {
+    if (Motion.reduced(context)) {
+      stop();
+      value = rest;
+    } else if (!isAnimating) {
+      repeat(reverse: reverse);
+    }
+  }
+}
+
 /// 弹簧曲线:一根从静止出发的阻尼弹簧(0 → 1)的位移,压进 [0, 1] 的时间轴。
 ///
 /// 隐式动画只收「定长 + Curve」,接不了真弹簧;这条曲线取同一根弹簧在这段时长里

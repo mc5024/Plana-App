@@ -7,7 +7,8 @@ import '../theme/app_theme.dart';
 /// 带顺圆角外框进度环的生图容器(图库胶片条与 AI 助手内联图框共用):
 /// - 有确定进度时,进度弧沿外框从顶边正中顺时针平滑生长;
 /// - 无确定进度(准备 / 排队 / 超分 / 图像模型重绘)时,流光弧沿外框环绕,
-///   内容区叠加轻暗纱与斜向扫光。
+///   内容区叠加轻暗纱与斜向扫光。「减弱动态效果」开着时不扫光(暗纱照旧),
+///   外框流光留着 —— 它和系统转圈一样是「还在跑」的唯一信号。
 class GenProgressFrame extends StatefulWidget {
   const GenProgressFrame({
     super.key,
@@ -88,7 +89,11 @@ class _GenProgressFrameState extends State<GenProgressFrame>
     super.dispose();
   }
 
-  Widget _content({Animation<double>? shimmer, required bool dark}) => Padding(
+  Widget _content({
+    Animation<double>? shimmer,
+    bool sweep = true,
+    required bool dark,
+  }) => Padding(
     padding: EdgeInsets.all(widget.inset),
     child: ClipRRect(
       borderRadius: BorderRadius.circular(widget.innerRadius),
@@ -100,7 +105,9 @@ class _GenProgressFrameState extends State<GenProgressFrame>
             IgnorePointer(
               child: CustomPaint(
                 painter: _ShimmerVeilPainter(
-                  t: shimmer,
+                  // 不扫光就不跟着转动重画
+                  t: sweep ? shimmer : kAlwaysDismissedAnimation,
+                  sweep: sweep,
                   hasPreview: widget.hasPreview,
                   dark: dark,
                 ),
@@ -128,7 +135,11 @@ class _GenProgressFrameState extends State<GenProgressFrame>
           trackColor: widget.trackColor,
           progressColor: widget.progressColor,
         ),
-        child: _content(shimmer: orbit, dark: dark),
+        child: _content(
+          shimmer: orbit,
+          sweep: !Motion.reduced(context),
+          dark: dark,
+        ),
       );
     }
     return TweenAnimationBuilder<double>(
@@ -251,12 +262,16 @@ class _BorderProgressPainter extends CustomPainter {
 class _ShimmerVeilPainter extends CustomPainter {
   _ShimmerVeilPainter({
     required this.t,
+    required this.sweep,
     required this.hasPreview,
     required this.dark,
   }) : super(repaint: t);
 
   /// 扫光走到哪,画的时候现读。
   final Animation<double> t;
+
+  /// 画不画斜向扫光;false 只铺暗纱。
+  final bool sweep;
   final bool hasPreview;
   final bool dark;
 
@@ -270,6 +285,7 @@ class _ShimmerVeilPainter extends CustomPainter {
       bounds,
       Paint()..color = Colors.black.withValues(alpha: dimAlpha),
     );
+    if (!sweep) return;
 
     const skew = 0.32;
     final bandW = math.max(size.width * .65, 36.0);
@@ -298,5 +314,8 @@ class _ShimmerVeilPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ShimmerVeilPainter old) =>
-      old.t != t || old.hasPreview != hasPreview || old.dark != dark;
+      old.t != t ||
+      old.sweep != sweep ||
+      old.hasPreview != hasPreview ||
+      old.dark != dark;
 }
