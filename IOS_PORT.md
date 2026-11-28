@@ -119,6 +119,16 @@ shasum -a 256 build/ios/Plana-App-unsigned.ipa > build/ios/Plana-App-unsigned.sh
 `version: 1.2.5+25`）。App 内「检查更新」查本仓库的 Releases，按版本号、再按构建号判断
 有没有新版；同一版本重新发包请升构建号，否则已装的包看不出它是新的。
 
+## iOS 专属的实现
+
+- **网络**：HTTP 走系统 URLSession（`cupertino_http`，见 `lib/core/net/url_session.dart`）：
+  HTTP/2 多路复用、跟随系统代理与描述文件证书。第三方中转仍走 dart:io 的短保活池，
+  Bot 的 WebSocket 仍是 dart:io。
+- **自动打码**：检测模型是 Core ML 包（`assets/models/censor_n.mlpackage`，由
+  `tool/coreml/convert_censor.py` 从上游 YOLOv8n 权重转出），首次使用时在设备上编译并缓存，
+  推理可以排到神经网络引擎上；包里不再带 ONNX Runtime。
+- **后台收尾、导出、iCloud 文件夹、拖放导入**：都是 `tool/ios/SceneDelegate.swift` 里的原生桥。
+
 ## Flutter 版本与 material_ui
 
 工程跟 Flutter 3.50.1。3.50 起 `package:flutter/material.dart` / `cupertino.dart` 标为弃用、

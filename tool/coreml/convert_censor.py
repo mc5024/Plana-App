@@ -40,7 +40,12 @@ def build_traced(pt_path: str) -> torch.jit.ScriptModule:
             m.dynamic = False
     x = torch.zeros(1, 3, 640, 640)
     with torch.no_grad():
-        return torch.jit.trace(net, x, strict=False)
+        # 先空跑两遍(同 ultralytics 的导出流程):Detect 头第一次见到输入尺寸时才算
+        # 锚点并缓存,不先跑的话追踪出来的是「算锚点」那条分支。逐元素核对交给
+        # 下面的 ONNX 比对,不靠 jit 自带的检查(它会把缓存命中前后当成不一致)。
+        for _ in range(2):
+            net(x)
+        return torch.jit.trace(net, x, strict=False, check_trace=False)
 
 
 def check_against_onnx(traced, onnx_path: str) -> None:

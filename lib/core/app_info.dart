@@ -32,7 +32,7 @@ const kOfflineTagSourceUrl =
 /// NovelAI 官网。本应用是第三方客户端,出图能力全部来自它。
 const kNovelAiUrl = 'https://novelai.net/';
 
-/// 自动打码的检测模型(`assets/models/censor_n.ort`,随包分发)。
+/// 自动打码的检测模型(`assets/models/censor_n.mlpackage`,Core ML,随包分发)。
 /// deepghs 在二次元数据上训练的 YOLOv8,MIT —— 详见 THIRD_PARTY_NOTICES.md。
 const kCensorModelUrl = 'https://huggingface.co/deepghs/anime_censor_detection';
 

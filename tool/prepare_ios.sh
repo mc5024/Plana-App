@@ -112,7 +112,8 @@ plist_bool "ITSAppUsesNonExemptEncryption" false
 "$PB" -c "Delete :NSAppTransportSecurity:NSAllowsLocalNetworking" "$PLIST" >/dev/null 2>&1 || true
 "$PB" -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
 
-# flutter_onnxruntime 的 iOS 包要求 iOS 16；统一 Runner、测试 target 与 Flutter framework 的下限。
+# 最低 iOS 16(打码模型是 iOS 16 规格的 Core ML 包,推理用到 iOS 15.4+ 的接口);
+# 统一 Runner、测试 target 与 Flutter framework 的下限。
 perl -0pi -e 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;/IPHONEOS_DEPLOYMENT_TARGET = 16.0;/g; s/com\.sora214\.planaApp/com.sora214.plana.app/g; s/com\.sora214\.plana_app/com.sora214.plana.app/g' "$PBX"
 FRAMEWORK_PLIST="ios/Flutter/AppFrameworkInfo.plist"
 if [[ -f "$FRAMEWORK_PLIST" ]]; then
