@@ -7,6 +7,7 @@ class SceneDelegate: FlutterSceneDelegate, UIDropInteractionDelegate {
   private var dropChannel: FlutterMethodChannel?
   private var imageDropInteraction: UIDropInteraction?
   private var cloudFolderBridge: CloudFolderBridge?
+  private var documentExportBridge: DocumentExportBridge?
 
   override func scene(
     _ scene: UIScene,
@@ -29,6 +30,7 @@ class SceneDelegate: FlutterSceneDelegate, UIDropInteractionDelegate {
   private func installPlatformBridges() {
     installImageDropInteraction()
     installCloudFolderBridge()
+    installDocumentExportBridge()
   }
 
   private func installCloudFolderBridge() {
@@ -36,6 +38,13 @@ class SceneDelegate: FlutterSceneDelegate, UIDropInteractionDelegate {
           let controller = window?.rootViewController as? FlutterViewController
     else { return }
     cloudFolderBridge = CloudFolderBridge(controller: controller)
+  }
+
+  private func installDocumentExportBridge() {
+    guard documentExportBridge == nil,
+          let controller = window?.rootViewController as? FlutterViewController
+    else { return }
+    documentExportBridge = DocumentExportBridge(controller: controller)
   }
 
   private func installImageDropInteraction() {
@@ -473,5 +482,131 @@ final class CloudFolderBridge: NSObject, UIDocumentPickerDelegate {
       }
     }
     if let thrown { throw thrown }
+  }
+}
+
+/// 当前最上层、能再弹一层的控制器;界面还不在窗口里时为 nil。
+private func topPresenter(from root: UIViewController?) -> UIViewController? {
+  guard var top = root, top.viewIfLoaded?.window != nil else { return nil }
+  while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+  return top
+}
+
+/// 把磁盘上的文件经系统「存储到文件」面板导出(Dart 侧 `saveFileAs`)。
+///
+/// **只收路径**:file_picker 的 saveFile 在 iOS 上要整份字节过通道,还会先在
+/// App 的 Documents 里落一份、事后不删 —— 几百 MB 的图库包内存翻倍,
+/// 每导出一次磁盘就多占一份,用户在「文件」里还看不到、删不掉。
+/// 这里交给系统直接从路径拷到用户挑的位置(asCopy),不经 Dart 堆。
+final class DocumentExportBridge: NSObject, UIDocumentPickerDelegate,
+  UIAdaptivePresentationControllerDelegate
+{
+  private let channel: FlutterMethodChannel
+  private weak var controller: UIViewController?
+  private var pending: FlutterResult?
+  private var activePicker: UIDocumentPickerViewController?
+  /// 为了让面板显示想要的文件名临时建的硬链接,导出结束(含取消)就删。
+  private var staged: URL?
+
+  init(controller: FlutterViewController) {
+    channel = FlutterMethodChannel(
+      name: "plana/document",
+      binaryMessenger: controller.binaryMessenger
+    )
+    self.controller = controller
+    super.init()
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { return result(FlutterMethodNotImplemented) }
+      switch call.method {
+      case "saveAs":
+        let args = call.arguments as? [String: Any]
+        guard let path = args?["path"] as? String,
+              let name = args?["name"] as? String
+        else {
+          return result(FlutterError(code: "args", message: "缺少路径或文件名", details: nil))
+        }
+        self.saveAs(path: path, name: name, result: result)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private func saveAs(path: String, name: String, result: @escaping FlutterResult) {
+    if pending != nil {
+      if activePicker?.presentingViewController != nil {
+        return result(FlutterError(code: "busy", message: "保存面板已打开", details: nil))
+      }
+      // 面板被下滑关掉又没回调时,旧请求留着会让之后每次都报「已打开」
+      finish(nil)
+    }
+    guard let presenter = topPresenter(from: controller) else {
+      return result(FlutterError(code: "no_window", message: "界面还没准备好，请稍后再试", details: nil))
+    }
+    let url: URL
+    do {
+      url = try stage(URL(fileURLWithPath: path), as: name)
+    } catch {
+      return result(FlutterError(code: "io", message: error.localizedDescription, details: nil))
+    }
+    let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+    picker.delegate = self
+    picker.presentationController?.delegate = self
+    pending = result
+    activePicker = picker
+    presenter.present(picker, animated: true)
+    // 同 CloudFolderBridge.pick:UIKit 拒绝弹出时只打一行警告,Dart 那边会永远等下去
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+      guard let self, self.activePicker === picker,
+            picker.presentingViewController == nil
+      else { return }
+      self.finish(FlutterError(code: "present", message: "保存面板没能弹出来，请再试一次", details: nil))
+    }
+  }
+
+  /// 面板里显示的文件名取自 URL 的最后一段。源文件名不对时在临时目录建个
+  /// 同盘硬链接改名(不多占空间),建不了才整份拷贝。
+  private func stage(_ source: URL, as name: String) throws -> URL {
+    let clean = (name as NSString).lastPathComponent
+    if clean.isEmpty || source.lastPathComponent == clean { return source }
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent("plana_export", isDirectory: true)
+    try? fm.removeItem(at: dir)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    let target = dir.appendingPathComponent(clean, isDirectory: false)
+    do {
+      try fm.linkItem(at: source, to: target)
+    } catch {
+      try fm.copyItem(at: source, to: target)
+    }
+    staged = target
+    return target
+  }
+
+  private func finish(_ value: Any?) {
+    let result = pending
+    pending = nil
+    activePicker = nil
+    if let staged { try? FileManager.default.removeItem(at: staged) }
+    staged = nil
+    result?(value)
+  }
+
+  func documentPicker(
+    _ controller: UIDocumentPickerViewController,
+    didPickDocumentsAt urls: [URL]
+  ) {
+    guard controller === activePicker else { return }
+    finish(urls.first?.path)
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    guard controller === activePicker else { return }
+    finish(nil)
+  }
+
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    guard presentationController.presentedViewController === activePicker else { return }
+    finish(nil)
   }
 }

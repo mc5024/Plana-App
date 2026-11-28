@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/document_save.dart';
 import '../generate/widgets/common.dart' show confirmDialog, hintSnack;
 import 'presets/default_rules.dart';
 import 'presets/preset_rule.dart';
@@ -278,7 +279,7 @@ class RulesPresetPage extends ConsumerWidget {
     required String fileName,
   }) async {
     try {
-      final path = await FilePicker.platform.saveFile(
+      final path = await saveBytesAs(
         fileName: fileName,
         bytes: utf8.encode(
           encodeRulesFile(

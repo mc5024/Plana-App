@@ -12,6 +12,7 @@ import '../../features/generate/workspace_store.dart';
 import '../../features/local_gallery/local_gallery_store.dart';
 import '../../features/stats/key_ledger.dart';
 import '../net/remote_image.dart';
+import '../util/document_save.dart' show sweepLegacyExportCopies;
 import 'blob_store.dart';
 import 'cache_sweep.dart';
 import 'prefs_store.dart';
@@ -154,6 +155,7 @@ class AppStores {
     Future<void>(() async {
       await Future<void>.delayed(const Duration(seconds: 6));
       await sweepPickerCache();
+      await sweepLegacyExportCopies();
       await RemoteImageStore.trim();
       await clearRetiredRoleLexicon();
       await gallery.sweepCleared();

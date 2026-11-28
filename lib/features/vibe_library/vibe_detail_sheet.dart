@@ -2,11 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/util/document_save.dart';
 import '../generate/generate_state.dart';
 import '../generate/widgets/common.dart'
     show ParamSlider, confirmDialog, hintSnack;
@@ -97,7 +97,7 @@ class _VibeDetailSheetState extends ConsumerState<VibeDetailSheet> {
     try {
       final text = await ref.read(vibeLibraryProvider.notifier).exportText(e);
       final safe = e.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final path = await FilePicker.platform.saveFile(
+      final path = await saveBytesAs(
         fileName: '$safe.naiv4vibe',
         bytes: utf8.encode(text),
       );

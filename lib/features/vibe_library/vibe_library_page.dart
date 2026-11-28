@@ -15,6 +15,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/ui/fast_scroll_handle.dart';
 import '../../core/ui/scroll_memory.dart';
 import '../../core/ui/selection_bar.dart';
+import '../../core/util/document_save.dart';
 import '../../core/util/image_pick.dart';
 import '../generate/generate_state.dart';
 import '../generate/models.dart' show CharRefItem, VibeItem;
@@ -405,10 +406,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
         text = await _lib.exportBundleText(checked);
         name = 'vibes_${checked.length}.naiv4vibebundle';
       }
-      final path = await FilePicker.platform.saveFile(
-        fileName: name,
-        bytes: utf8.encode(text),
-      );
+      final path = await saveBytesAs(fileName: name, bytes: utf8.encode(text));
       if (path != null && mounted) {
         hintSnack(
           context,
@@ -549,7 +547,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
     try {
       final text = await _lib.exportText(e);
       final safe = e.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final path = await FilePicker.platform.saveFile(
+      final path = await saveBytesAs(
         fileName: '$safe.naiv4vibe',
         bytes: utf8.encode(text),
       );
@@ -849,7 +847,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
         }
         return;
       }
-      final path = await FilePicker.platform.saveFile(
+      final path = await saveBytesAs(
         fileName: 'public_vibes_${raws.length}.naiv4vibebundle',
         bytes: utf8.encode(buildBundleText(raws)),
       );
