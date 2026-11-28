@@ -90,17 +90,23 @@ class _Img2ImgCardState extends ConsumerState<Img2ImgCard> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(generateProvider);
+    final (cfg, job, expanded, model) = ref.watch(
+      generateProvider.select(
+        (s) => (
+          s.img2img,
+          s.inpaint,
+          s.openPanels.contains(Panel.i2i),
+          s.params.model,
+        ),
+      ),
+    );
     final notifier = ref.read(generateProvider.notifier);
-    final cfg = state.img2img;
-    final job = state.inpaint;
-    final expanded = state.openPanels.contains(Panel.i2i);
     final hasImage = cfg?.image != null;
     final hasMask = job != null;
 
-    if (hasMask) return _maskBody(state, notifier, job, expanded);
+    if (hasMask) return _maskBody(model, notifier, job, expanded);
     if (cfg?.upscale case final up? when hasImage) {
-      return _upscaleBody(state, notifier, cfg!, up, expanded);
+      return _upscaleBody(model, notifier, cfg!, up, expanded);
     }
 
     return SectionCard(
@@ -186,24 +192,24 @@ class _Img2ImgCardState extends ConsumerState<Img2ImgCard> {
                     Expanded(
                       child: Column(
                         children: [
-                          ParamSlider(
+                          LiveParamSlider(
                             label: context.l10n.paramStrength,
                             help: Help.img2imgStrength,
                             value: cfg.strength,
                             min: 0.01, // 对齐 web:0 对 img2img 无效
                             max: 0.99,
                             divisions: 98, // step 0.01
-                            onChanged: (v) =>
+                            onCommit: (v) =>
                                 notifier.updateImg2Img(strength: v),
                           ),
                           const SizedBox(height: 6),
-                          ParamSlider(
+                          LiveParamSlider(
                             label: context.l10n.paramNoise,
                             help: Help.img2imgNoise,
                             value: cfg.noise,
                             max: 0.99, // 对齐 web(min 0 可)
                             divisions: 99, // step 0.01
-                            onChanged: (v) => notifier.updateImg2Img(noise: v),
+                            onCommit: (v) => notifier.updateImg2Img(noise: v),
                           ),
                         ],
                       ),
@@ -219,14 +225,13 @@ class _Img2ImgCardState extends ConsumerState<Img2ImgCard> {
   /// 标题栏读数是发送尺寸(Max 档由服务端放大,读数写 Max)。倍率按当前模型
   /// 列,存的那档给不了时显示实际生效的那档。主分辨率不动。
   Widget _upscaleBody(
-    GenerateState state,
+    String model,
     GenerateNotifier notifier,
     Img2ImgConfig cfg,
     Img2ImgUpscale up,
     bool expanded,
   ) {
     final scheme = context.scheme;
-    final model = state.params.model;
     final scales = enhanceScaleOptions(up.srcW, up.srcH, model);
     final scale = effectiveEnhanceScale(up, model);
     final t = img2imgUpscaleSendSize(scale, up.srcW, up.srcH);
@@ -281,25 +286,25 @@ class _Img2ImgCardState extends ConsumerState<Img2ImgCard> {
               Expanded(
                 child: Column(
                   children: [
-                    ParamSlider(
+                    LiveParamSlider(
                       label: context.l10n.paramStrength,
                       help: Help.img2imgStrength,
                       value: cfg.strength.clamp(kStrengthMin, kStrengthMax),
                       min: kStrengthMin,
                       max: kStrengthMax,
                       divisions: ((kStrengthMax - kStrengthMin) / 0.05).round(),
-                      valueText: cfg.strength.toStringAsFixed(2),
-                      onChanged: (v) => notifier.updateImg2Img(strength: v),
+                      valueTextOf: (v) => v.toStringAsFixed(2),
+                      onCommit: (v) => notifier.updateImg2Img(strength: v),
                     ),
                     const SizedBox(height: 6),
-                    ParamSlider(
+                    LiveParamSlider(
                       label: context.l10n.paramNoise,
                       help: Help.img2imgNoise,
                       value: cfg.noise.clamp(0, kNoiseMax),
                       max: kNoiseMax,
                       divisions: (kNoiseMax / 0.01).round(),
-                      valueText: cfg.noise.toStringAsFixed(2),
-                      onChanged: (v) => notifier.updateImg2Img(noise: v),
+                      valueTextOf: (v) => v.toStringAsFixed(2),
+                      onCommit: (v) => notifier.updateImg2Img(noise: v),
                     ),
                   ],
                 ),
@@ -356,13 +361,12 @@ class _Img2ImgCardState extends ConsumerState<Img2ImgCard> {
   /// 这里**不给「更换底图」** —— 遮罩是画在这张底图上的,换了图遮罩就对不上位。
   /// 要换就回图库对新图涂一遍。
   Widget _maskBody(
-    GenerateState state,
+    String model,
     GenerateNotifier notifier,
     InpaintJob job,
     bool expanded,
   ) {
     final scheme = context.scheme;
-    final model = state.params.model;
     final strengthOk = inpaintStrengthSupported(model);
     final size = switch (job.sendSize) {
       (final w, final h) => '$w×$h',
@@ -411,6 +415,9 @@ class _Img2ImgCardState extends ConsumerState<Img2ImgCard> {
                           job.mask,
                           fit: BoxFit.cover,
                           gaplessPlayback: true,
+                          cacheWidth:
+                              (90 * MediaQuery.devicePixelRatioOf(context))
+                                  .round(),
                         ),
                       ),
                     ),
@@ -455,14 +462,14 @@ class _Img2ImgCardState extends ConsumerState<Img2ImgCard> {
                               modelName(model),
                               context.l10n.inpaintStrength,
                             ),
-                      child: ParamSlider(
+                      child: LiveParamSlider(
                         label: context.l10n.paramStrength,
                         help: Help.img2imgStrength,
                         value: strengthOk ? job.strength : 1,
                         min: 0.01,
                         max: 1,
                         divisions: 99,
-                        onChanged: notifier.updateInpaintStrength,
+                        onCommit: notifier.updateInpaintStrength,
                       ),
                     ),
                     const SizedBox(height: 6),

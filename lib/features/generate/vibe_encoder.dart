@@ -42,12 +42,12 @@ final vibeEncodeFeeProvider = FutureProvider.autoDispose.family<int, String>((
     if (i <= 0) continue;
     final ie = double.tryParse(row.substring(i + 1));
     if (ie == null) continue;
-    final hit = await encoder.cached(
+    final hit = await encoder.hasCached(
       imageHash: row.substring(0, i),
       model: model,
       infoExtracted: ie,
     );
-    if (hit == null) miss++;
+    if (!hit) miss++;
   }
   return miss * 2;
 });
@@ -80,6 +80,16 @@ class VibeEncoder {
   VibeEncoder(this._ref);
 
   final Ref _ref;
+
+  /// 只查内存索引判断缓存是否命中，不读盘。
+  Future<bool> hasCached({
+    required String imageHash,
+    required String model,
+    required double infoExtracted,
+  }) async {
+    final cache = await _ref.read(vibeCacheProvider.future);
+    return cache.contains(imageHash, model, infoExtracted);
+  }
 
   /// 只查缓存,不发起编码。
   Future<String?> cached({

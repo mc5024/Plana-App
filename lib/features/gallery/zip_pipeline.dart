@@ -296,7 +296,7 @@ class _EntryWorker {
   Future<_Entry> encode((String, Uint8List, int) job) async {
     if (_closed) throw StateError('打包 worker 已关');
     final (name, data, mtime) = job;
-    _tx.send([name, data, mtime]);
+    _tx.send([name, TransferableTypedData.fromList([data]), mtime]);
     if (!await _reply.moveNext()) {
       dispose();
       throw StateError(l10nNow.zipInterrupted);
@@ -304,13 +304,19 @@ class _EntryWorker {
     final r = _reply.current;
     // 回的不是两段字节:要么 worker 报错(['err', 说明]),要么它自己挂了
     // (onExit 的 null / onError 的 [错误, 栈])
-    if (r is! List || r.length != 2 || r[0] is! Uint8List) {
+    if (r is! List ||
+        r.length != 2 ||
+        r[0] is! TransferableTypedData ||
+        r[1] is! TransferableTypedData) {
       dispose();
       throw StateError(
         r is List && r.length == 2 ? '${r[1]}' : l10nNow.zipInterrupted,
       );
     }
-    return (local: r[0] as Uint8List, cd: r[1] as Uint8List);
+    return (
+      local: (r[0] as TransferableTypedData).materialize().asUint8List(),
+      cd: (r[1] as TransferableTypedData).materialize().asUint8List(),
+    );
   }
 
   void dispose() {
@@ -334,11 +340,14 @@ Future<void> _entryWorkerMain(List<Object?> arg) async {
     if (msg == null) break; // 主侧 dispose 了
     try {
       final cmd = msg as List<Object?>;
+      final data = (cmd[1] as TransferableTypedData)
+          .materialize()
+          .asUint8List();
       final out = OutputMemoryStream();
       ZipEncoder(password: password)
         ..startEncode(out)
         ..add(
-          ArchiveFile.typedData(cmd[0] as String, cmd[1] as Uint8List)
+          ArchiveFile.typedData(cmd[0] as String, data)
             ..compression = CompressionType.none
             ..lastModTime = cmd[2] as int,
         )
@@ -353,10 +362,11 @@ Future<void> _entryWorkerMain(List<Object?> arg) async {
       }
       final cdSize = d.getUint32(eocd + 12, Endian.little);
       final cdStart = d.getUint32(eocd + 16, Endian.little);
-      // sublist 而不是 view:要过端口,带着整个大 buffer 走没意义
       tx.send([
-        zip.sublist(0, cdStart),
-        zip.sublist(cdStart, cdStart + cdSize),
+        TransferableTypedData.fromList([Uint8List.sublistView(zip, 0, cdStart)]),
+        TransferableTypedData.fromList([
+          Uint8List.sublistView(zip, cdStart, cdStart + cdSize),
+        ]),
       ]);
     } catch (e) {
       tx.send(['err', '$e']);

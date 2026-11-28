@@ -66,7 +66,7 @@ Future<String> naiLoginWithKey(
 }) async {
   final http.Response resp;
   try {
-    resp = await http
+    resp = await naiHttpClient(longIdle: base.isEmpty)
         .post(
           Uri.parse('${naiBaseOf(base, proxy: proxy)}/user/login'),
           headers: {'Content-Type': 'application/json'},

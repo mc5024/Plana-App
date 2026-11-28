@@ -100,6 +100,41 @@ class GenStatus {
   double? get progress => sampling
       ? (step / total).clamp(0.0, 1.0)
       : (prepPct >= 0 ? (prepPct / 100).clamp(0.0, 1.0) : null);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GenStatus &&
+          busy == other.busy &&
+          saving == other.saving &&
+          error == other.error &&
+          step == other.step &&
+          total == other.total &&
+          prepPct == other.prepPct &&
+          width == other.width &&
+          height == other.height &&
+          identical(preview, other.preview) &&
+          identical(pasteUnder, other.pasteUnder) &&
+          pasteAt == other.pasteAt &&
+          pasteSize == other.pasteSize &&
+          note == other.note;
+
+  @override
+  int get hashCode => Object.hash(
+    busy,
+    saving,
+    error,
+    step,
+    total,
+    prepPct,
+    width,
+    height,
+    preview,
+    pasteUnder,
+    pasteAt,
+    pasteSize,
+    note,
+  );
 }
 
 /// 单张生成的结局 —— 关键是**能不能安全重试**。

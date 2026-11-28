@@ -53,9 +53,28 @@ class CodexIndexNotifier extends AsyncNotifier<List<CodexMeta>> {
       jsonEncode([for (final m in b) m.raw]);
 }
 
+const _kCodexKeepMax = 2;
+final _codexDataLinks = <String, void Function()>{};
+final _codexTagZhLinks = <String, void Function()>{};
+
+/// 仅保活最近访问的 2 部法典缓存，防止连续翻看多部法典时常驻内存无限增长。
+void _pinCodexLru(Map<String, void Function()> links, Ref ref, String id) {
+  links.remove(id)?.call();
+  final link = ref.keepAlive();
+  void close() => link.close();
+  links[id] = close;
+  while (links.length > _kCodexKeepMax) {
+    final oldest = links.keys.first;
+    links.remove(oldest)?.call();
+  }
+  ref.onDispose(() {
+    if (identical(links[id], close)) links.remove(id);
+  });
+}
+
 /// 一部法典的完整数据(按 id)。只随这部的版本号重建;失败不自动重试(每次都是
 /// 整部重下,界面上有重试按钮)。
-final codexDataProvider = FutureProvider.family<CodexData, String>((
+final codexDataProvider = FutureProvider.autoDispose.family<CodexData, String>((
   ref,
   id,
 ) async {
@@ -69,9 +88,11 @@ final codexDataProvider = FutureProvider.family<CodexData, String>((
     (m) => m.id == id,
     orElse: () => throw CodexException(l10nNow.codexNotFound(id)),
   );
-  return ref
+  final data = await ref
       .read(codexServiceProvider)
       .fetchCodex(meta, stamp: codexIndexStamp(index));
+  _pinCodexLru(_codexDataLinks, ref, id);
+  return data;
 }, retry: (_, _) => null);
 
 /// 对照表的缓存戳(见 [codexIndexStamp])。索引出错(含 Riverpod 自动重试中)
@@ -94,19 +115,21 @@ final codexTagZhCoreProvider = FutureProvider<TagZhShard?>((ref) async {
 
 /// 一部法典查译名用的表(core + 该书分片);null = 对照表不可用。
 /// 收藏夹打开单条也走这里:只拉两张译名表,不必把整部法典拉起来。
-final codexTagZhProvider = FutureProvider.family<CodexTagZh?, String>((
-  ref,
-  id,
-) async {
-  final core = await ref.watch(codexTagZhCoreProvider.future);
-  if (core == null) return null;
-  if (!core.shards.contains(id)) return CodexTagZh(core);
-  final stamp = await _tagZhStamp(ref);
-  final shard = stamp == null
-      ? null
-      : await ref.read(codexServiceProvider).fetchTagZh(id, stamp);
-  return CodexTagZh(core, shard);
-});
+final codexTagZhProvider = FutureProvider.autoDispose
+    .family<CodexTagZh?, String>((ref, id) async {
+      final core = await ref.watch(codexTagZhCoreProvider.future);
+      if (core == null) return null;
+      if (!core.shards.contains(id)) {
+        _pinCodexLru(_codexTagZhLinks, ref, id);
+        return CodexTagZh(core);
+      }
+      final stamp = await _tagZhStamp(ref);
+      final shard = stamp == null
+          ? null
+          : await ref.read(codexServiceProvider).fetchTagZh(id, stamp);
+      _pinCodexLru(_codexTagZhLinks, ref, id);
+      return CodexTagZh(core, shard);
+    });
 
 /// 当前选中的法典 id(会话内记忆;为空时 UI 默认取索引首个非 R18)。
 final selectedCodexProvider = NotifierProvider<SelectedCodexNotifier, String?>(

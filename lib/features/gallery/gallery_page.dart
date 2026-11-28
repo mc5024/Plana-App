@@ -348,38 +348,40 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
                     right: 0,
                     bottom: 22,
                     child: Center(
-                      child: AnimatedSwitcher(
-                        duration: Motion.medium,
-                        switchInCurve: Motion.emphasized,
-                        switchOutCurve: Motion.standard,
-                        transitionBuilder: (child, anim) => FadeTransition(
-                          opacity: anim,
-                          child: SlideTransition(
-                            position: Tween<Offset>(
-                              begin: const Offset(0, 0.5),
-                              end: Offset.zero,
-                            ).animate(anim),
-                            child: child,
+                      child: RepaintBoundary(
+                        child: AnimatedSwitcher(
+                          duration: Motion.medium,
+                          switchInCurve: Motion.emphasized,
+                          switchOutCurve: Motion.standard,
+                          transitionBuilder: (child, anim) => FadeTransition(
+                            opacity: anim,
+                            child: SlideTransition(
+                              position: Tween<Offset>(
+                                begin: const Offset(0, 0.5),
+                                end: Offset.zero,
+                              ).animate(anim),
+                              child: child,
+                            ),
                           ),
+                          // 切看历史图时胶囊让位(进度看占位卡),不挡图
+                          child: showGen
+                              ? ProgressPill(
+                                  key: const ValueKey('pill'),
+                                  status: gen,
+                                  // 取消**跟随的这一条**,不动循环/队列 ——
+                                  // 那是「停这一条」,不是「别再续了」(后者在
+                                  // 创作页那颗生成按钮内部的停止区)。
+                                  onCancel: () {
+                                    final id = pool.selectedId;
+                                    if (id != null) {
+                                      ref
+                                          .read(generationProvider.notifier)
+                                          .cancelJob(id);
+                                    }
+                                  },
+                                )
+                              : const SizedBox.shrink(key: ValueKey('nopill')),
                         ),
-                        // 切看历史图时胶囊让位(进度看占位卡),不挡图
-                        child: showGen
-                            ? ProgressPill(
-                                key: const ValueKey('pill'),
-                                status: gen,
-                                // 取消**跟随的这一条**,不动循环/队列 ——
-                                // 那是「停这一条」,不是「别再续了」(后者在
-                                // 创作页那颗生成按钮内部的停止区)。
-                                onCancel: () {
-                                  final id = pool.selectedId;
-                                  if (id != null) {
-                                    ref
-                                        .read(generationProvider.notifier)
-                                        .cancelJob(id);
-                                  }
-                                },
-                              )
-                            : const SizedBox.shrink(key: ValueKey('nopill')),
                       ),
                     ),
                   ),

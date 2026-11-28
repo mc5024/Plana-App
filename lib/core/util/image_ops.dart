@@ -9,14 +9,19 @@ import 'package:image/image.dart' as img;
 import 'transparency.dart' show rgbaHasAlpha;
 import 'webp_to_png.dart' show isWebp, webpToPng;
 
-/// 解码图片像素尺寸 (宽, 高)。
+/// 解码图片像素尺寸 (宽, 高),仅读文件头不解码像素。
 Future<(int, int)> decodeImageSize(Uint8List bytes) async {
-  final codec = await ui.instantiateImageCodec(bytes);
-  final frame = await codec.getNextFrame();
-  final img = frame.image;
-  final size = (img.width, img.height);
-  img.dispose();
-  return size;
+  final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+  try {
+    final desc = await ui.ImageDescriptor.encoded(buffer);
+    try {
+      return (desc.width, desc.height);
+    } finally {
+      desc.dispose();
+    }
+  } finally {
+    buffer.dispose();
+  }
 }
 
 /// NAI 收的图片格式(PNG / JPEG / WebP),只看文件头。
@@ -49,12 +54,17 @@ Future<Uint8List> ensurePng(Uint8List src) async {
     } catch (_) {} // 有损 / 动图之类 webpToPng 解不了的,走下面通用那条
   }
   final codec = await ui.instantiateImageCodec(src);
-  final frame = await codec.getNextFrame();
-  final img = frame.image;
-  final data = await img.toByteData(format: ui.ImageByteFormat.png);
-  img.dispose();
-  if (data == null) throw StateError('PNG 编码失败');
-  return data.buffer.asUint8List();
+  ui.Image? img;
+  try {
+    final frame = await codec.getNextFrame();
+    img = frame.image;
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    if (data == null) throw StateError('PNG 编码失败');
+    return data.buffer.asUint8List();
+  } finally {
+    img?.dispose();
+    codec.dispose();
+  }
 }
 
 /// img2img 目标分辨率(与 web `setImg2imgWithAutoRes` 一致):
@@ -86,41 +96,47 @@ Future<Uint8List> coverResizePng(
   bool keepAlpha = false,
 }) async {
   final codec = await ui.instantiateImageCodec(src);
-  final frame = await codec.getNextFrame();
-  final img = frame.image;
+  ui.Image? img;
+  ui.Picture? picture;
+  ui.Image? out;
+  try {
+    final frame = await codec.getNextFrame();
+    img = frame.image;
 
-  final iw = img.width.toDouble();
-  final ih = img.height.toDouble();
-  final tw = targetW.toDouble();
-  final th = targetH.toDouble();
-  final scale = math.max(tw / iw, th / ih); // cover
-  final sw = iw * scale;
-  final sh = ih * scale;
-  final dx = (tw - sw) / 2;
-  final dy = (th - sh) / 2;
+    final iw = img.width.toDouble();
+    final ih = img.height.toDouble();
+    final tw = targetW.toDouble();
+    final th = targetH.toDouble();
+    final scale = math.max(tw / iw, th / ih); // cover
+    final sw = iw * scale;
+    final sh = ih * scale;
+    final dx = (tw - sw) / 2;
+    final dy = (th - sh) / 2;
 
-  final recorder = ui.PictureRecorder();
-  final canvas = ui.Canvas(recorder, ui.Rect.fromLTWH(0, 0, tw, th));
-  if (!keepAlpha) {
-    canvas.drawRect(
-      ui.Rect.fromLTWH(0, 0, tw, th),
-      ui.Paint()..color = const ui.Color(0xFF000000),
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder, ui.Rect.fromLTWH(0, 0, tw, th));
+    if (!keepAlpha) {
+      canvas.drawRect(
+        ui.Rect.fromLTWH(0, 0, tw, th),
+        ui.Paint()..color = const ui.Color(0xFF000000),
+      );
+    }
+    canvas.drawImageRect(
+      img,
+      ui.Rect.fromLTWH(0, 0, iw, ih),
+      ui.Rect.fromLTWH(dx, dy, sw, sh),
+      ui.Paint()..filterQuality = ui.FilterQuality.high,
     );
+    picture = recorder.endRecording();
+    out = await picture.toImage(targetW, targetH);
+    final data = await out.toByteData(format: ui.ImageByteFormat.png);
+    return data!.buffer.asUint8List();
+  } finally {
+    out?.dispose();
+    picture?.dispose();
+    img?.dispose();
+    codec.dispose();
   }
-  canvas.drawImageRect(
-    img,
-    ui.Rect.fromLTWH(0, 0, iw, ih),
-    ui.Rect.fromLTWH(dx, dy, sw, sh),
-    ui.Paint()..filterQuality = ui.FilterQuality.high,
-  );
-  final picture = recorder.endRecording();
-  final out = await picture.toImage(targetW, targetH);
-  final data = await out.toByteData(format: ui.ImageByteFormat.png);
-
-  img.dispose();
-  out.dispose();
-  picture.dispose();
-  return data!.buffer.asUint8List();
 }
 
 /// 缩略图短边像素。
@@ -129,51 +145,70 @@ const kThumbShortSide = 512;
 /// 缩略图:等比缩到短边 [kThumbShortSide]、长边不超过三倍短边(不放大、不裁切)。
 /// 不透明的编 JPEG,带透明的编 PNG。
 Future<({Uint8List bytes, bool jpeg})> makeThumb(Uint8List src) async {
-  final codec = await ui.instantiateImageCodec(src);
-  final frame = await codec.getNextFrame();
-  final image = frame.image;
-
-  final iw = image.width, ih = image.height;
-  final scale = math.min(
-    1.0,
-    math.min(
-      kThumbShortSide / math.min(iw, ih),
-      kThumbShortSide * 3 / math.max(iw, ih),
-    ),
-  );
-  final tw = math.max(1, (iw * scale).round());
-  final th = math.max(1, (ih * scale).round());
-
-  final recorder = ui.PictureRecorder();
-  final canvas = ui.Canvas(
-    recorder,
-    ui.Rect.fromLTWH(0, 0, tw.toDouble(), th.toDouble()),
-  );
-  canvas.drawImageRect(
-    image,
-    ui.Rect.fromLTWH(0, 0, iw.toDouble(), ih.toDouble()),
-    ui.Rect.fromLTWH(0, 0, tw.toDouble(), th.toDouble()),
-    ui.Paint()..filterQuality = ui.FilterQuality.high,
-  );
-  final picture = recorder.endRecording();
-  final out = await picture.toImage(tw, th);
+  ui.ImmutableBuffer? buffer;
+  ui.ImageDescriptor? desc;
+  ui.Codec? codec;
+  ui.Image? image;
+  ui.Picture? picture;
+  ui.Image? out;
   try {
-    final raw = (await out.toByteData(format: ui.ImageByteFormat.rawRgba))!;
-    final rgba = raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes);
-    if (!rgbaHasAlpha(rgba)) {
-      return (bytes: await compute(_thumbJpg, (rgba, tw, th)), jpeg: true);
+    buffer = await ui.ImmutableBuffer.fromUint8List(src);
+    desc = await ui.ImageDescriptor.encoded(buffer);
+    final iw = desc.width, ih = desc.height;
+    final scale = math.min(
+      1.0,
+      math.min(
+        kThumbShortSide / math.min(iw, ih),
+        kThumbShortSide * 3 / math.max(iw, ih),
+      ),
+    );
+    final tw = math.max(1, (iw * scale).round());
+    final th = math.max(1, (ih * scale).round());
+
+    codec = await desc.instantiateCodec(targetWidth: tw, targetHeight: th);
+    image = (await codec.getNextFrame()).image;
+
+    final ui.Image targetImg;
+    if (image.width == tw && image.height == th) {
+      targetImg = image;
+    } else {
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(
+        recorder,
+        ui.Rect.fromLTWH(0, 0, tw.toDouble(), th.toDouble()),
+      );
+      canvas.drawImageRect(
+        image,
+        ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+        ui.Rect.fromLTWH(0, 0, tw.toDouble(), th.toDouble()),
+        ui.Paint()..filterQuality = ui.FilterQuality.high,
+      );
+      picture = recorder.endRecording();
+      out = await picture.toImage(tw, th);
+      targetImg = out;
     }
-    final png = (await out.toByteData(format: ui.ImageByteFormat.png))!;
+
+    final raw = (await targetImg.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+    final rgba = raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes);
+    final transfer = TransferableTypedData.fromList([rgba]);
+    final jpg = await compute(_thumbJpgIfOpaque, (transfer, tw, th));
+    if (jpg != null) return (bytes: jpg, jpeg: true);
+    final png = (await targetImg.toByteData(format: ui.ImageByteFormat.png))!;
     return (bytes: png.buffer.asUint8List(), jpeg: false);
   } finally {
-    image.dispose();
-    out.dispose();
-    picture.dispose();
+    out?.dispose();
+    picture?.dispose();
+    image?.dispose();
+    codec?.dispose();
+    desc?.dispose();
+    buffer?.dispose();
   }
 }
 
-Uint8List _thumbJpg((Uint8List, int, int) arg) {
-  final (rgba, w, h) = arg;
+Uint8List? _thumbJpgIfOpaque((TransferableTypedData, int, int) arg) {
+  final (data, w, h) = arg;
+  final rgba = data.materialize().asUint8List();
+  if (rgbaHasAlpha(rgba)) return null;
   final image = img.Image.fromBytes(
     width: w,
     height: h,
@@ -257,43 +292,49 @@ bool shouldPreferRawCharRef({
 /// 方形(0.8≤AR≤1.25)→1472²;横图→1536×1024;竖图→1024×1536。
 Future<Uint8List> crResizePng(Uint8List src) async {
   final codec = await ui.instantiateImageCodec(src);
-  final frame = await codec.getNextFrame();
-  final img = frame.image;
+  ui.Image? img;
+  ui.Picture? picture;
+  ui.Image? out;
+  try {
+    final frame = await codec.getNextFrame();
+    img = frame.image;
 
-  final iw = img.width.toDouble();
-  final ih = img.height.toDouble();
-  final size = cr45CanvasSize(img.width, img.height);
-  final cw = size.w;
-  final ch = size.h;
+    final iw = img.width.toDouble();
+    final ih = img.height.toDouble();
+    final size = cr45CanvasSize(img.width, img.height);
+    final cw = size.w;
+    final ch = size.h;
 
-  final twd = cw.toDouble();
-  final thd = ch.toDouble();
-  final scale = math.min(twd / iw, thd / ih); // contain
-  final sw = iw * scale;
-  final sh = ih * scale;
-  final dx = (twd - sw) / 2;
-  final dy = (thd - sh) / 2;
+    final twd = cw.toDouble();
+    final thd = ch.toDouble();
+    final scale = math.min(twd / iw, thd / ih); // contain
+    final sw = iw * scale;
+    final sh = ih * scale;
+    final dx = (twd - sw) / 2;
+    final dy = (thd - sh) / 2;
 
-  final recorder = ui.PictureRecorder();
-  final canvas = ui.Canvas(recorder, ui.Rect.fromLTWH(0, 0, twd, thd));
-  canvas.drawRect(
-    ui.Rect.fromLTWH(0, 0, twd, thd),
-    ui.Paint()..color = const ui.Color(0xFF000000),
-  );
-  canvas.drawImageRect(
-    img,
-    ui.Rect.fromLTWH(0, 0, iw, ih),
-    ui.Rect.fromLTWH(dx, dy, sw, sh),
-    ui.Paint()..filterQuality = ui.FilterQuality.high,
-  );
-  final picture = recorder.endRecording();
-  final out = await picture.toImage(cw, ch);
-  final data = await out.toByteData(format: ui.ImageByteFormat.png);
-
-  img.dispose();
-  out.dispose();
-  picture.dispose();
-  return data!.buffer.asUint8List();
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder, ui.Rect.fromLTWH(0, 0, twd, thd));
+    canvas.drawRect(
+      ui.Rect.fromLTWH(0, 0, twd, thd),
+      ui.Paint()..color = const ui.Color(0xFF000000),
+    );
+    canvas.drawImageRect(
+      img,
+      ui.Rect.fromLTWH(0, 0, iw, ih),
+      ui.Rect.fromLTWH(dx, dy, sw, sh),
+      ui.Paint()..filterQuality = ui.FilterQuality.high,
+    );
+    picture = recorder.endRecording();
+    out = await picture.toImage(cw, ch);
+    final data = await out.toByteData(format: ui.ImageByteFormat.png);
+    return data!.buffer.asUint8List();
+  } finally {
+    out?.dispose();
+    picture?.dispose();
+    img?.dispose();
+    codec.dispose();
+  }
 }
 
 /// V5 精确参考官方 97 档分辨率桶表 (宽, 高)。
@@ -451,9 +492,10 @@ v5CrBucketLayout(int width, int height) {
 /// (不填黑底,保留透明通道)。源图尺寸恰好命中目标桶时直接走 [ensurePng] 不重绘。
 Future<Uint8List> crBucketResizePng(Uint8List src) async {
   final codec = await ui.instantiateImageCodec(src);
-  final frame = await codec.getNextFrame();
-  final image = frame.image;
+  ui.Image? image;
   try {
+    final frame = await codec.getNextFrame();
+    image = frame.image;
     final layout = v5CrBucketLayout(image.width, image.height);
     if (image.width == layout.bucketW && image.height == layout.bucketH) {
       return ensurePng(src);
@@ -487,7 +529,8 @@ Future<Uint8List> crBucketResizePng(Uint8List src) async {
       picture.dispose();
     }
   } finally {
-    image.dispose();
+    image?.dispose();
+    codec.dispose();
   }
 }
 

@@ -21,12 +21,14 @@ class ResultThumb extends ConsumerWidget {
     required this.width,
     required this.height,
     this.radius = 10,
+    this.maxDecodeWidth,
   });
 
   final ResultImage result;
   final double width;
   final double height;
   final double radius;
+  final int? maxDecodeWidth;
 
   /// 解码宽度按 64px 一档取整:捏合换列时不至于每一帧都换一份解码。
   static int _bucket(double px) => math.max(64, (px / 64).ceil() * 64);
@@ -43,7 +45,10 @@ class ResultThumb extends ConsumerWidget {
     final scale = w > 0 && h > 0
         ? math.max(width / w, height / h)
         : math.max(width, height);
-    final decodeW = _bucket((w > 0 ? w * scale : scale) * dpr);
+    final rawW = _bucket((w > 0 ? w * scale : scale) * dpr);
+    final decodeW = maxDecodeWidth != null
+        ? math.min(rawW, maxDecodeWidth!)
+        : rawW;
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: Image(

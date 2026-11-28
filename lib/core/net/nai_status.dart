@@ -216,12 +216,12 @@ class NaiStatusNotifier extends Notifier<NaiStatusData?> {
     return null;
   }
 
-  /// 前台:立即拉一次,之后每 [kNaiStatusPoll] 拉一次;后台:停止。
+  /// 前台:距上次成功满 1 分钟才立即拉一次,之后每 [kNaiStatusPoll] 拉一次;后台:停止。
   void setForeground(bool on) {
     _timer?.cancel();
     _timer = null;
     if (!on) return;
-    unawaited(refresh());
+    unawaited(refresh(maxAge: const Duration(minutes: 1)));
     _timer = Timer.periodic(kNaiStatusPoll, (_) => unawaited(refresh()));
   }
 

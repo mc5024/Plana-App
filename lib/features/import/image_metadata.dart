@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io' show gzip;
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -1199,17 +1201,39 @@ class _LsbExtractor {
   }
 }
 
-Future<Map<String, dynamic>?> _extractLsb(Uint8List bytes) async {
-  try {
-    final codec = await ui.instantiateImageCodec(bytes);
-    final frame = await codec.getNextFrame();
-    final img = frame.image;
-    final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
-    final w = img.width, h = img.height;
-    img.dispose();
-    if (bd == null) return null;
-    final rgba = bd.buffer.asUint8List();
+/// 只有可能带无损 Alpha 通道的格式(PNG colorType 4/6、WebP VP8L 或带 Alpha 位的 VP8X)
+/// 才可能藏有 stealth_pngcomp 隐写;JPEG / 无透明 PNG 直接跳过,避免全分辨率解码。
+bool _canHaveStealthAlpha(Uint8List bytes) {
+  if (bytes.length >= 26 &&
+      bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4E &&
+      bytes[3] == 0x47 &&
+      bytes[4] == 0x0D &&
+      bytes[5] == 0x0A &&
+      bytes[6] == 0x1A &&
+      bytes[7] == 0x0A &&
+      bytes[12] == 0x49 &&
+      bytes[13] == 0x48 &&
+      bytes[14] == 0x44 &&
+      bytes[15] == 0x52) {
+    final colorType = bytes[25];
+    return colorType == 4 || colorType == 6;
+  }
+  if (isWebp(bytes) && bytes.length >= 21) {
+    final c0 = bytes[12], c1 = bytes[13], c2 = bytes[14], c3 = bytes[15];
+    // VP8L (无损)
+    if (c0 == 0x56 && c1 == 0x50 && c2 == 0x38 && c3 == 0x4C) return true;
+    // VP8X (扩展头第 0 字节 bit 4 = Alpha)
+    if (c0 == 0x56 && c1 == 0x50 && c2 == 0x38 && c3 == 0x58) {
+      return (bytes[20] & 0x10) != 0;
+    }
+  }
+  return false;
+}
 
+Map<String, dynamic>? _decodeLsbFromRgba(Uint8List rgba, int w, int h) {
+  try {
     final reader = _LsbExtractor(rgba, w, h);
     const magic = 'stealth_pngcomp';
     final magicBytes = reader.getBytes(magic.length);
@@ -1222,7 +1246,7 @@ Future<Map<String, dynamic>?> _extractLsb(Uint8List bytes) async {
 
     List<int>? raw;
     try {
-      raw = GZipDecoder().decodeBytes(compressed);
+      raw = gzip.decode(compressed);
     } catch (_) {
       try {
         raw = const ZLibDecoder().decodeBytes(compressed, raw: true);
@@ -1238,63 +1262,95 @@ Future<Map<String, dynamic>?> _extractLsb(Uint8List bytes) async {
   }
 }
 
+Future<Map<String, dynamic>?> _extractLsb(Uint8List bytes) async {
+  if (!_canHaveStealthAlpha(bytes)) return null;
+  ui.Codec? codec;
+  ui.Image? img;
+  try {
+    codec = await ui.instantiateImageCodec(bytes);
+    final frame = await codec.getNextFrame();
+    img = frame.image;
+    final w = img.width, h = img.height;
+    final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+    if (bd == null) return null;
+    final rgba = bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes);
+    final transfer = TransferableTypedData.fromList([rgba]);
+    return await Isolate.run(
+      () => _decodeLsbFromRgba(transfer.materialize().asUint8List(), w, h),
+    );
+  } catch (_) {
+    return null;
+  } finally {
+    img?.dispose();
+    codec?.dispose();
+  }
+}
+
 // ============ 入口 ============
+
+const _kIsolateParseThreshold = 32 * 1024;
+
+({ImageMetadata? meta, String? sections}) _extractPureBytes(
+  Uint8List bytes,
+) {
+  final chunks = _extractPngTextChunks(bytes);
+  final layout = chunks.sections;
+  ImageMetadata? r;
+  if (chunks.prompt != null) {
+    final comfy = _parseComfy(chunks.prompt!, chunks.workflow);
+    if (comfy != null) {
+      // 本项目出的图两块都有:ComfyUI 图给准确的生成参数,A1111 parameters 块给
+      // LoRA 的**真名 + 哈希**(工作流里的 lora_name 只是内部编号 web/LRxx,
+      // 换个部署就认不出是什么)。
+      if (chunks.parameters != null) {
+        try {
+          final sd = _parseSd(chunks.parameters!);
+          if (sd != null && sd.loras.isNotEmpty) {
+            r = comfy.copyWith(loras: sd.loras);
+          }
+        } catch (_) {}
+      }
+      r ??= comfy;
+    }
+  }
+  if (r == null && chunks.comment != null) {
+    try {
+      final j = jsonDecode(chunks.comment!);
+      if (j is Map && (j['prompt'] != null || j['Comment'] != null)) {
+        r = _parseNai({'Source': chunks.source, 'Comment': j});
+      }
+    } catch (_) {}
+  }
+  if (r == null && chunks.parameters != null) {
+    r = _parseSd(chunks.parameters!);
+  }
+  r ??= _parseExif(bytes);
+  return (meta: r, sections: layout);
+}
 
 /// 从图片字节解析元数据;无法解析返回 null。
 Future<ImageMetadata?> extractImageMetadata(Uint8List bytes) async {
   try {
-    final chunks = _extractPngTextChunks(bytes);
-    final r = await _extract(bytes, chunks);
-    final layout = chunks.sections;
+    final ({ImageMetadata? meta, String? sections}) pure;
+    if (bytes.length >= _kIsolateParseThreshold) {
+      final transfer = TransferableTypedData.fromList([bytes]);
+      pure = await Isolate.run(
+        () => _extractPureBytes(transfer.materialize().asUint8List()),
+      );
+    } else {
+      pure = _extractPureBytes(bytes);
+    }
+    var r = pure.meta;
+    if (r == null) {
+      final lsb = await _extractLsb(bytes);
+      if (lsb != null) {
+        r = await Isolate.run(() => _parseNai(lsb));
+      }
+    }
+    final layout = pure.sections;
     return r != null && r.isNovelAI && layout != null
         ? r.copyWith(sectionLayout: layout)
         : r;
-  } catch (_) {
-    return null;
-  }
-}
-
-Future<ImageMetadata?> _extract(Uint8List bytes, _PngTextChunks chunks) async {
-  try {
-    if (chunks.prompt != null) {
-      final r = _parseComfy(chunks.prompt!, chunks.workflow);
-      if (r != null) {
-        // 本项目出的图两块都有:ComfyUI 图给准确的生成参数,A1111 parameters 块给
-        // LoRA 的**真名 + 哈希**(工作流里的 lora_name 只是内部编号 web/LRxx,
-        // 换个部署就认不出是什么)。
-        if (chunks.parameters != null) {
-          try {
-            final sd = _parseSd(chunks.parameters!);
-            if (sd != null && sd.loras.isNotEmpty) {
-              return r.copyWith(loras: sd.loras);
-            }
-          } catch (_) {}
-        }
-        return r;
-      }
-    }
-    if (chunks.comment != null) {
-      try {
-        final j = jsonDecode(chunks.comment!);
-        if (j is Map && (j['prompt'] != null || j['Comment'] != null)) {
-          return _parseNai({'Source': chunks.source, 'Comment': j});
-        }
-      } catch (_) {}
-    }
-    if (chunks.parameters != null) {
-      final r = _parseSd(chunks.parameters!);
-      if (r != null) return r;
-    }
-
-    final exif = _parseExif(bytes);
-    if (exif != null) return exif;
-
-    final lsb = await _extractLsb(bytes);
-    if (lsb != null) {
-      final r = _parseNai(lsb);
-      if (r != null) return r;
-    }
-    return null;
   } catch (_) {
     return null;
   }

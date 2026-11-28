@@ -90,31 +90,44 @@ class PrefsStore {
     return map;
   }
 
+  static const _migratedMarker = '_secure_migrated';
+
   /// 一次性迁移:本地没有、secure storage 里有 → 搬过来,并从 secure storage 删掉。
   ///
   /// 逐键各自 try:某一项读不出来(那正是 Keystore 故障的表现)不能连累其余项 ——
   /// 这个迁移本身就是为了应对 Keystore 不可靠,不能假设它一定能读。
+  /// 已成功核查的键记进 [_migratedMarker],后续冷启动直接跳过 Keystore 读取。
   Future<void> _migrateFromSecure(
     Future<String?> Function(String key) legacyRead,
     Future<void> Function(String key) legacyDelete,
   ) async {
+    final prevMarker = _map[_migratedMarker] ?? '';
+    final done = prevMarker.isEmpty
+        ? <String>{}
+        : prevMarker.split(',').where((s) => s.isNotEmpty).toSet();
     var moved = 0;
     for (final k in migrateKeys) {
-      if (_map.containsKey(k)) continue; // 已迁过
+      if (_map.containsKey(k) || done.contains(k)) {
+        done.add(k);
+        continue;
+      }
       try {
         final v = await legacyRead(k);
-        if (v == null || v.isEmpty) continue;
-        _map[k] = v;
-        moved++;
-        await legacyDelete(k);
+        if (v != null && v.isNotEmpty) {
+          _map[k] = v;
+          moved++;
+          await legacyDelete(k);
+        }
+        done.add(k);
       } catch (_) {
         // 这一项读不出来就算了,下次启动再试;不影响其余项
       }
     }
-    if (moved > 0) {
-      logd('[prefs] 已从 secure storage 迁出 $moved 项设置');
-      await _flush();
-    }
+    final nextMarker = migrateKeys.where(done.contains).join(',');
+    final markerChanged = nextMarker.isNotEmpty && nextMarker != prevMarker;
+    if (markerChanged) _map[_migratedMarker] = nextMarker;
+    if (moved > 0) logd('[prefs] 已从 secure storage 迁出 $moved 项设置');
+    if (moved > 0 || markerChanged) await _flush();
   }
 
   /// 已下线的设置项,开机从本地删掉。

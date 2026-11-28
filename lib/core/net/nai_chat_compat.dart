@@ -125,8 +125,11 @@ String _baseModel(String m) => m.endsWith('-inpainting')
 
 final _dataImage = RegExp(r'data:image/\w+;base64,([A-Za-z0-9+/=]+)');
 
-/// chat 响应 → 图片字节。内容里没有图时把那段文字当错误报出来。
-Uint8List naiChatImage(String responseBody) {
+/// 纯 Dart 解析 chat 响应里的 base64 图片(可在后台 isolate 运行,不依赖 l10n)。
+/// 返回 `image` 成功;失败时 `errKind` 为 `'not_json'` / `'no_image'`,或 `errText` 为模型原文。
+({Uint8List? image, String? errKind, String? errText}) parseNaiChatImage(
+  String responseBody,
+) {
   Object? content;
   try {
     final j = jsonDecode(responseBody);
@@ -135,13 +138,28 @@ Uint8List naiChatImage(String responseBody) {
     final msg = first is Map ? first['message'] : null;
     content = msg is Map ? msg['content'] : null;
   } catch (_) {
-    throw NaiException(l10nNow.notJsonResponse);
+    return (image: null, errKind: 'not_json', errText: null);
   }
-  if (content is! String) throw NaiException(l10nNow.noImageData);
+  if (content is! String) {
+    return (image: null, errKind: 'no_image', errText: null);
+  }
   final m = _dataImage.firstMatch(content);
   if (m == null) {
     final text = content.trim();
-    throw NaiException(text.isEmpty ? l10nNow.noImageData : text);
+    return (
+      image: null,
+      errKind: text.isEmpty ? 'no_image' : null,
+      errText: text.isEmpty ? null : text,
+    );
   }
-  return base64Decode(m.group(1)!);
+  return (image: base64Decode(m.group(1)!), errKind: null, errText: null);
+}
+
+/// chat 响应 → 图片字节。内容里没有图时把那段文字当错误报出来。
+Uint8List naiChatImage(String responseBody) {
+  final r = parseNaiChatImage(responseBody);
+  if (r.image != null) return r.image!;
+  if (r.errKind == 'not_json') throw NaiException(l10nNow.notJsonResponse);
+  if (r.errText != null) throw NaiException(r.errText!);
+  throw NaiException(l10nNow.noImageData);
 }

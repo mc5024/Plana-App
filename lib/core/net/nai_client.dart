@@ -36,6 +36,10 @@ final HttpClient _shortIdleHttp = HttpClient()
 final _longIdleIo = IOClient(_longIdleHttp);
 final _shortIdleIo = IOClient(_shortIdleHttp);
 
+/// NAI 域共用的连接池客户端(供登录续期等辅助请求复用 TCP/TLS 连接)。
+http.Client naiHttpClient({required bool longIdle}) =>
+    longIdle ? _longIdleIo : _shortIdleIo;
+
 /// 直连请求体编码结果:附带本次复用的缓存键与新上传的缓存键。
 typedef EncodedNaiBody = ({
   String contentType,
@@ -822,7 +826,7 @@ class NaiClient {
     Map<String, dynamic> body,
     GenAbort? abort,
   ) async {
-    final payload = jsonEncode(naiChatBody(body));
+    final payload = await Isolate.run(() => jsonEncode(naiChatBody(body)));
     final client = http.Client();
     abort?.whenAbort(() {
       try {
@@ -846,19 +850,41 @@ class NaiClient {
     } finally {
       client.close();
     }
-    final text = utf8.decode(resp.bodyBytes, allowMalformed: true);
     if (resp.statusCode != 200) {
+      final text = utf8.decode(resp.bodyBytes, allowMalformed: true);
       throw NaiException(
         _errorTextRaw(text, resp.statusCode),
         status: resp.statusCode,
       );
     }
-    return naiChatImage(text);
+    final rawTransfer = TransferableTypedData.fromList([resp.bodyBytes]);
+    final parsed = await Isolate.run<
+      ({TransferableTypedData? image, String? errKind, String? errText})
+    >(() {
+      final text = utf8.decode(
+        rawTransfer.materialize().asUint8List(),
+        allowMalformed: true,
+      );
+      final r = parseNaiChatImage(text);
+      return (
+        image: r.image == null
+            ? null
+            : TransferableTypedData.fromList([r.image!]),
+        errKind: r.errKind,
+        errText: r.errText,
+      );
+    });
+    if (parsed.image != null) return parsed.image!.materialize().asUint8List();
+    if (parsed.errKind == 'not_json') {
+      throw NaiException(l10nNow.notJsonResponse);
+    }
+    if (parsed.errText != null) throw NaiException(parsed.errText!);
+    throw NaiException(l10nNow.noImageData);
   }
 
   /// 从响应字节取成图:直接是 PNG / WebP(请求里 image_format 填了 webp)就用,
-  /// 否则当 zip 解出第一张。
-  Uint8List _pngFromMaybeZip(Uint8List bytes) {
+  /// 否则在后台 isolate 解压 zip 取第一张。
+  Future<Uint8List> _pngFromMaybeZip(Uint8List bytes) async {
     if ((bytes.length > 8 &&
             bytes[0] == 0x89 &&
             bytes[1] == 0x50 &&
@@ -867,17 +893,28 @@ class NaiClient {
         isWebp(bytes)) {
       return bytes;
     }
-    try {
-      final zip = ZipDecoder().decodeBytes(bytes);
-      for (final f in zip.files) {
-        final name = f.name.toLowerCase();
-        if (f.isFile && (name.endsWith('.png') || name.endsWith('.webp'))) {
-          return Uint8List.fromList(f.content as List<int>);
+    final transfer = TransferableTypedData.fromList([bytes]);
+    final res = await Isolate.run<({TransferableTypedData? data, String? err})>(
+      () {
+        final src = transfer.materialize().asUint8List();
+        try {
+          final zip = ZipDecoder().decodeBytes(src);
+          for (final f in zip.files) {
+            final name = f.name.toLowerCase();
+            if (f.isFile &&
+                (name.endsWith('.png') || name.endsWith('.webp'))) {
+              final out = f.content;
+              return (data: TransferableTypedData.fromList([out]), err: null);
+            }
+          }
+          return (data: null, err: null);
+        } catch (e) {
+          return (data: null, err: '$e');
         }
-      }
-    } catch (e) {
-      throw NaiException(l10nNow.unzipFailed('$e'));
-    }
+      },
+    );
+    if (res.data != null) return res.data!.materialize().asUint8List();
+    if (res.err != null) throw NaiException(l10nNow.unzipFailed(res.err!));
     throw NaiException(l10nNow.noImageInResult);
   }
 
@@ -894,7 +931,7 @@ class NaiClient {
     final uri = Uri.parse('https://api.novelai.net/ai/upscale');
     final http.Response resp;
     try {
-      resp = await http
+      resp = await _longIdleIo
           .post(
             uri,
             headers: {..._genHeaders(token), 'accept': 'application/zip'},
@@ -935,7 +972,7 @@ class NaiClient {
     final uri = Uri.parse('$_host/ai/upscale');
     final http.Response resp;
     try {
-      resp = await http
+      resp = await (_longIdle ? _longIdleIo : _shortIdleIo)
           .post(
             uri,
             headers: {..._genHeaders(token), 'accept': 'application/zip'},
@@ -963,7 +1000,7 @@ class NaiClient {
     final uri = Uri.parse('$_host/user/subscription');
     final http.Response resp;
     try {
-      resp = await http
+      resp = await (_longIdle ? _longIdleIo : _shortIdleIo)
           .get(uri, headers: {'Authorization': 'Bearer $token'})
           .timeout(const Duration(seconds: 20));
     } catch (e) {
@@ -1001,7 +1038,7 @@ class NaiClient {
     final uri = Uri.parse('$_host/ai/encode-vibe');
     final http.Response resp;
     try {
-      resp = await http
+      resp = await (_longIdle ? _longIdleIo : _shortIdleIo)
           .post(
             uri,
             headers: {

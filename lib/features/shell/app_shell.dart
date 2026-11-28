@@ -268,11 +268,15 @@ class _AppShellState extends ConsumerState<AppShell> {
         // (灵感页搜索框最容易中招),之后**在任何一页**切页都会把软键盘重新
         // 顶出来一下。放在动画开始前,不是切完再收 —— 否则过渡里照样闪一下。
         FocusManager.instance.primaryFocus?.unfocus();
-        _pc.animateToPage(
-          next,
-          duration: Motion.medium,
-          curve: Motion.emphasized,
-        );
+        if ((current - next).abs() > 1.0) {
+          _pc.jumpToPage(next);
+        } else {
+          _pc.animateToPage(
+            next,
+            duration: Motion.medium,
+            curve: Motion.emphasized,
+          );
+        }
       }
     });
 

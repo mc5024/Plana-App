@@ -80,6 +80,12 @@ class VibeEncodeCache {
     return VibeEncodeCache._(dir ?? Directory('vibe_encodings'), names);
   }
 
+  /// 仅查内存索引判断缓存是否存在，不触发磁盘读取。
+  bool contains(String imageHash, String model, double ie) {
+    final n = fileNameOf(imageHash, model, ie);
+    return _mem.containsKey(n) || _names.contains(n);
+  }
+
   Future<String?> get(String imageHash, String model, double ie) async {
     final n = fileNameOf(imageHash, model, ie);
     final mem = _mem[n];

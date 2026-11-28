@@ -88,6 +88,16 @@ class _InspirationPageState extends ConsumerState<InspirationPage>
 
   /// 上次停在哪一页记在偏好里的键。
   static const _kLastPage = 'inspiration';
+  int _codexIndex = -1;
+  Animation<double>? _addFade;
+
+  double _addOpacity(double pos) {
+    final ci = _codexIndex;
+    final hide = ci < 0
+        ? 0.0
+        : (1 - (pos - ci).abs()).clamp(0.0, 1.0).toDouble();
+    return Curves.easeOut.transform(1 - hide);
+  }
 
   @override
   void initState() {
@@ -395,30 +405,44 @@ class _InspirationPageState extends ConsumerState<InspirationPage>
             ),
           ),
           // 新建:翻向法典页时跟着翻页进度收起、淡出,翻回来再展开
-          ValueListenableBuilder(
-            valueListenable: _pagePos,
-            builder: (context, pos, child) {
+          Builder(
+            builder: (context) {
               final ci = keys.indexOf(_kCodexSel);
-              final hide = ci < 0
-                  ? 0.0
-                  : (1 - (pos - ci).abs()).clamp(0.0, 1.0).toDouble();
-              final t = Curves.easeOut.transform(1 - hide);
-              return IgnorePointer(
-                ignoring: hide > .5,
-                child: ClipRect(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    widthFactor: t,
-                    child: Opacity(opacity: t, child: child),
+              if (_codexIndex != ci || _addFade == null) {
+                _codexIndex = ci;
+                _addFade = Animation.fromValueListenable(
+                  _pagePos,
+                  transformer: _addOpacity,
+                );
+              }
+              return ValueListenableBuilder(
+                valueListenable: _pagePos,
+                builder: (context, pos, child) {
+                  final hide = ci < 0
+                      ? 0.0
+                      : (1 - (pos - ci).abs()).clamp(0.0, 1.0).toDouble();
+                  final t = Curves.easeOut.transform(1 - hide);
+                  return IgnorePointer(
+                    ignoring: hide > .5,
+                    child: ClipRect(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: t,
+                        child: child,
+                      ),
+                    ),
+                  );
+                },
+                child: FadeTransition(
+                  opacity: _addFade!,
+                  child: IconButton(
+                    tooltip: context.l10n.newLabel,
+                    icon: const Icon(Icons.add),
+                    onPressed: () => _openNew(_cat),
                   ),
                 ),
               );
             },
-            child: IconButton(
-              tooltip: context.l10n.newLabel,
-              icon: const Icon(Icons.add),
-              onPressed: () => _openNew(_cat),
-            ),
           ),
         ],
       ),

@@ -131,31 +131,42 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
       widget.cat == TagCategory.character || widget.cat == TagCategory.artist;
   bool get _generating => _genIndex != null;
 
+  bool _lastNameOk = false;
+  bool _lastPositiveOk = false;
+
   bool get _nameOk => _name.text.trim().isNotEmpty;
   bool get _positiveOk => _positive.text.trim().isNotEmpty;
   bool get _canSave => _locked || (_nameOk && _positiveOk);
+
+  void _onRequiredTextChanged() {
+    final nameOk = _nameOk;
+    final posOk = _positiveOk;
+    if (nameOk == _lastNameOk && posOk == _lastPositiveOk) return;
+    _lastNameOk = nameOk;
+    _lastPositiveOk = posOk;
+    setState(() {});
+  }
 
   @override
   void initState() {
     super.initState();
     _showNegative = _negative.text.trim().isNotEmpty;
-    // 必填联动进度环/校验态
-    _name.addListener(() => setState(() {}));
-    _positive.addListener(() => setState(() {}));
+    _lastNameOk = _nameOk;
+    _lastPositiveOk = _positiveOk;
+    // 仅在必填项空/非空状态切换时刷新保存与校验态，忽略光标与常规输入变动
+    _name.addListener(_onRequiredTextChanged);
+    _positive.addListener(_onRequiredTextChanged);
   }
 
   @override
   void dispose() {
+    _name.removeListener(_onRequiredTextChanged);
+    _positive.removeListener(_onRequiredTextChanged);
     _name.dispose();
     _positive.dispose();
     _negative.dispose();
     super.dispose();
   }
-
-  /// NAI 口径的 token 数(同创作页角色卡的读数);空着算 0。
-  int _tokens(String s) => s.trim().isEmpty
-      ? 0
-      : totalPromptTokens(ref.watch(naiTokenizerProvider).value, main: s);
 
   // ---- 构建与保存 ----
 
@@ -1044,18 +1055,6 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
     ),
   );
 
-  Widget _tokenPill(int n) {
-    final scheme = context.scheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(7),
-      ),
-      child: Text('$n tokens', style: mono(context, size: 10.5)),
-    );
-  }
-
   /// [shrink]:放不下时文字省略(调用处要给它有界宽度)。
   Widget _miniAction(
     IconData icon,
@@ -1342,7 +1341,7 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
               ),
             ),
             const SizedBox(width: 6),
-            _tokenPill(_tokens(_positive.text)),
+            _PromptTokenPill(controller: _positive),
             if (import != null)
               Expanded(
                 child: Align(
@@ -1373,7 +1372,6 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
           minLines: 4,
           style: mono(context, size: 12.5).copyWith(height: 1.6),
           decoration: _fieldDeco(context.l10n.exampleArtists),
-          onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: 6),
         _foldHeader(
@@ -1382,8 +1380,7 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
           suffix: '',
           onTap: () => setState(() => _showNegative = !_showNegative),
           actions: [
-            if (_negative.text.trim().isNotEmpty)
-              _tokenPill(_tokens(_negative.text)),
+            _PromptTokenPill(controller: _negative, hideWhenEmpty: true),
             if (_showNegative && !_locked)
               _miniAction(
                 Icons.content_paste,
@@ -1403,7 +1400,6 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
               minLines: 3,
               style: mono(context, size: 12.5).copyWith(height: 1.6),
               decoration: _fieldDeco(context.l10n.exampleNegative),
-              onChanged: (_) => setState(() {}),
             ),
           ),
         ),
@@ -1536,9 +1532,14 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
     final scheme = context.scheme;
     final s = _slots[0];
     final generating = _genIndex == 0;
+    final decodeW = (140 * MediaQuery.devicePixelRatioOf(context)).round();
     Widget content;
     if (s.bytes != null) {
-      content = Image.memory(s.bytes!, fit: BoxFit.cover);
+      content = Image.memory(
+        s.bytes!,
+        fit: BoxFit.cover,
+        cacheWidth: decodeW,
+      );
     } else if (s.ref?.isNotEmpty ?? false) {
       final r = s.ref!;
       content = r.startsWith('http')
@@ -1550,6 +1551,7 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
           : Image.file(
               File(r),
               fit: BoxFit.cover,
+              cacheWidth: decodeW,
               errorBuilder: (_, _, _) => _emptySlotIcon(scheme),
             );
     } else {
@@ -2201,6 +2203,83 @@ class _CategoryPickSheet extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 局部监听文本框内容并防抖计算 token 数，避免每次敲字或移动光标重建整个编辑页。
+class _PromptTokenPill extends ConsumerStatefulWidget {
+  const _PromptTokenPill({
+    required this.controller,
+    this.hideWhenEmpty = false,
+  });
+
+  final TextEditingController controller;
+  final bool hideWhenEmpty;
+
+  @override
+  ConsumerState<_PromptTokenPill> createState() => _PromptTokenPillState();
+}
+
+class _PromptTokenPillState extends ConsumerState<_PromptTokenPill> {
+  Timer? _debounce;
+  late String _text = widget.controller.text;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(_PromptTokenPill old) {
+    super.didUpdateWidget(old);
+    if (old.controller != widget.controller) {
+      old.controller.removeListener(_onChanged);
+      _debounce?.cancel();
+      _text = widget.controller.text;
+      widget.controller.addListener(_onChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    widget.controller.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    final next = widget.controller.text;
+    if (next == _text) return;
+    _debounce?.cancel();
+    if (next.trim().isEmpty || _text.trim().isEmpty) {
+      setState(() => _text = next);
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 200), () {
+      if (mounted && _text != widget.controller.text) {
+        setState(() => _text = widget.controller.text);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = _text.trim();
+    if (widget.hideWhenEmpty && trimmed.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final tok = ref.watch(naiTokenizerProvider).value;
+    final n = trimmed.isEmpty ? 0 : totalPromptTokens(tok, main: _text);
+    final scheme = context.scheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(7),
+      ),
+      child: Text('$n tokens', style: mono(context, size: 10.5)),
     );
   }
 }

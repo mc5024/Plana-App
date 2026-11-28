@@ -66,24 +66,52 @@ final _inputFocusGuard = InputFocusGuard();
 class PlanaApp extends ConsumerWidget {
   const PlanaApp({super.key});
 
+  static String? _cachedSeedKey;
+  static ThemeData? _cachedLight;
+  static ThemeData? _cachedDark;
+
+  static (ThemeData, ThemeData) _themesFor(ThemeSettings ts) {
+    if (_cachedSeedKey == ts.seedKey &&
+        _cachedLight != null &&
+        _cachedDark != null) {
+      return (_cachedLight!, _cachedDark!);
+    }
+    final light = switch (ts.floatAccent) {
+      final a? => AppTheme.float(Brightness.light, a),
+      null => AppTheme.light(ts.seed.color),
+    };
+    final dark = switch (ts.floatAccent) {
+      final a? => AppTheme.float(Brightness.dark, a),
+      null => AppTheme.dark(ts.seed.color),
+    };
+    _cachedSeedKey = ts.seedKey;
+    _cachedLight = light;
+    _cachedDark = dark;
+    return (light, dark);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final ts = ref.watch(themeSettingsProvider);
-    // 触感开关同步到全局出口:调用点在手势/绘制层,拿不到 ref,只能这样递。
-    Haptics.enabled = ts.haptics;
+    // 触感开关独立监听并同步到全局出口，避免切换触感或版式偏好时重建整个 MaterialApp。
+    Haptics.enabled = ref.read(themeSettingsProvider).haptics;
+    ref.listen<bool>(
+      themeSettingsProvider.select((s) => s.haptics),
+      (_, v) => Haptics.enabled = v,
+    );
+    final (mode, seedKey, language) = ref.watch(
+      themeSettingsProvider.select((s) => (s.mode, s.seedKey, s.language)),
+    );
+    final ts = ref.read(themeSettingsProvider);
+    final (lightTheme, darkTheme) = _themesFor(
+      ts.seedKey == seedKey ? ts : ThemeSettings(seedKey: seedKey),
+    );
     return MaterialApp(
       title: kAppName,
       debugShowCheckedModeBanner: false,
-      theme: switch (ts.floatAccent) {
-        final a? => AppTheme.float(Brightness.light, a),
-        null => AppTheme.light(ts.seed.color),
-      },
-      darkTheme: switch (ts.floatAccent) {
-        final a? => AppTheme.float(Brightness.dark, a),
-        null => AppTheme.dark(ts.seed.color),
-      },
-      themeMode: ts.mode,
-      locale: ts.locale,
+      theme: lightTheme,
+      darkTheme: darkTheme,
+      themeMode: mode,
+      locale: language.isEmpty ? null : Locale(language),
       supportedLocales: kSupportedLocales,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       navigatorObservers: [_inputFocusGuard],

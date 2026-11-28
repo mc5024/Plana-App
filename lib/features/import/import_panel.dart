@@ -381,6 +381,15 @@ class _ImportImagePanelState extends ConsumerState<ImportImagePanel> {
     useCoords: m.characters.isNotEmpty,
   );
 
+  ({
+    ImageMetadata meta,
+    bool convert,
+    ModelCategory target,
+    List<PromptPreset> presets,
+    ({PromptPreset preset, String positive, String negative})? result,
+  })?
+  _presetMatchCache;
+
   /// 认出这张图用的是哪条预设 —— 面板文案与导入落地共用同一次计算。
   ///
   /// **两边的证据都吃**,哪怕用户只勾了一边导入:少一半信息就认不准。
@@ -389,13 +398,30 @@ class _ImportImagePanelState extends ConsumerState<ImportImagePanel> {
     if (m == null || !m.isNovelAI) return null;
     final presets = ref.read(promptPresetsProvider).value?.presets;
     if (presets == null) return null;
-    return detectPromptPreset(
+    final target = _targetCategory;
+    final cached = _presetMatchCache;
+    if (cached != null &&
+        identical(cached.meta, m) &&
+        cached.convert == _convertPrompt &&
+        cached.target == target &&
+        identical(cached.presets, presets)) {
+      return cached.result;
+    }
+    final result = detectPromptPreset(
       presets,
       _preparedPositive(m),
       _prep(m.negativePrompt),
       hintQt: m.tagHintQt,
       hintUcPreset: m.tagHintUcPreset,
     );
+    _presetMatchCache = (
+      meta: m,
+      convert: _convertPrompt,
+      target: target,
+      presets: presets,
+      result: result,
+    );
+    return result;
   }
 
   /// 这张图认出预设了没有。**在这里 watch**:预设是异步载入的,载入完成前
@@ -1962,6 +1988,7 @@ class _ImportImagePanelState extends ConsumerState<ImportImagePanel> {
               width: 56,
               height: 70,
               fit: BoxFit.cover,
+              cacheWidth: (56 * MediaQuery.devicePixelRatioOf(context)).round(),
             ),
           ),
           const SizedBox(width: 13),

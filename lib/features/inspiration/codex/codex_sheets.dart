@@ -837,23 +837,28 @@ class _DetailSheetState extends ConsumerState<_DetailSheet>
   /// 收藏开关。**图标自己就是反馈**,不弹 snack —— 翻词条时会连点很多下,
   /// 每下都弹一条反而糊住正在看的图。只有加不进去(满了)才出声。
   Widget _favButton(ColorScheme scheme, CodexEntry e) {
-    final on = ref
-        .watch(codexFavKeysProvider)
-        .contains(codexFavKey(widget.codex.id, e.id));
-    return FilledButton(
-      onPressed: () => _toggleFav(e),
-      // 只有图标色是动的,尺寸走 [_iconOnlyStyle](54 收到 44:那 10px 给了
-      // 「加入提示词」)
-      style: _iconOnlyStyle.merge(
-        FilledButton.styleFrom(
-          backgroundColor: scheme.surfaceContainerHighest,
-          foregroundColor: on ? scheme.primary : scheme.onSurfaceVariant,
-        ),
-      ),
-      child: Icon(
-        on ? Icons.star_rounded : Icons.star_outline_rounded,
-        size: 22,
-      ),
+    final key = codexFavKey(widget.codex.id, e.id);
+    return Consumer(
+      builder: (context, ref, _) {
+        final on = ref.watch(
+          codexFavKeysProvider.select((s) => s.contains(key)),
+        );
+        return FilledButton(
+          onPressed: () => _toggleFav(e),
+          // 只有图标色是动的,尺寸走 [_iconOnlyStyle](54 收到 44:那 10px 给了
+          // 「加入提示词」)
+          style: _iconOnlyStyle.merge(
+            FilledButton.styleFrom(
+              backgroundColor: scheme.surfaceContainerHighest,
+              foregroundColor: on ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+          ),
+          child: Icon(
+            on ? Icons.star_rounded : Icons.star_outline_rounded,
+            size: 22,
+          ),
+        );
+      },
     );
   }
 
@@ -969,6 +974,45 @@ class _CodexHeroImagesState extends ConsumerState<_CodexHeroImages>
   bool _teasing = false; // 首次示范进行中;用户一碰就作废
   bool _teaseScheduled = false;
   bool _showHint = false; // 首次的文字提示,跟着示范一起来一起走
+  late Animation<double> _dragOpacity;
+  late Animation<double> _behindOpacity;
+
+  static Animation<double> _makeDragOpacity(Animation<double> drag) =>
+      Animation.fromValueListenable(
+        drag,
+        transformer: (t) {
+          if (t == 0) return 1.0;
+          if (t > 0) return (1 - .45 * t).clamp(0.0, 1.0);
+          final fade = ((-t - .3) / .7).clamp(0.0, 1.0);
+          return (1 - fade).clamp(0.0, 1.0);
+        },
+      );
+
+  static Animation<double> _makeBehindOpacity(Animation<double> drag) =>
+      Animation.fromValueListenable(
+        drag,
+        transformer: (t) {
+          final f = t < 0 ? -t : 0.0;
+          final b = t > 0 ? t : 0.0;
+          return ((.55 + .45 * f) * (1 - b)).clamp(0.0, 1.0);
+        },
+      );
+
+  @override
+  void initState() {
+    super.initState();
+    _dragOpacity = _makeDragOpacity(widget.drag);
+    _behindOpacity = _makeBehindOpacity(widget.drag);
+  }
+
+  @override
+  void didUpdateWidget(_CodexHeroImages old) {
+    super.didUpdateWidget(old);
+    if (old.drag != widget.drag) {
+      _dragOpacity = _makeDragOpacity(widget.drag);
+      _behindOpacity = _makeBehindOpacity(widget.drag);
+    }
+  }
 
   @override
   void dispose() {
@@ -1127,7 +1171,10 @@ class _CodexHeroImagesState extends ConsumerState<_CodexHeroImages>
           child: AnimatedBuilder(
             animation: widget.drag,
             builder: (context, child) => _dragged(context, child!),
-            child: _topCard(n, scheme),
+            child: FadeTransition(
+              opacity: _dragOpacity,
+              child: _topCard(n, scheme),
+            ),
           ),
         ),
         if (widget.prev != null)
@@ -1211,18 +1258,14 @@ class _CodexHeroImagesState extends ConsumerState<_CodexHeroImages>
       // 差一点点都会在换人那一帧闪一下。
       return Transform.translate(
         offset: Offset(_peekDx * t, 0),
-        child: Transform.scale(
-          scale: 1 - .06 * t,
-          child: Opacity(opacity: 1 - .45 * t, child: child),
-        ),
+        child: Transform.scale(scale: 1 - .06 * t, child: child),
       );
     }
-    final fade = ((-t - .3) / .7).clamp(0.0, 1.0);
     return Transform.translate(
       offset: Offset(t * MediaQuery.sizeOf(context).width * _dragSpanRatio, 0),
       child: Transform.rotate(
         angle: t * .05, // 甩出去时微微歪一下,像真被拨走
-        child: Opacity(opacity: 1 - fade, child: child),
+        child: child,
       ),
     );
   }
@@ -1240,13 +1283,13 @@ class _CodexHeroImagesState extends ConsumerState<_CodexHeroImages>
         if (opacity <= .01) return const SizedBox.shrink();
         return Transform.translate(
           offset: Offset(_peekDx * (1 - f), 0),
-          child: Transform.scale(
-            scale: .94 + .06 * f,
-            child: Opacity(opacity: opacity, child: child),
-          ),
+          child: Transform.scale(scale: .94 + .06 * f, child: child),
         );
       },
-      child: _cardSurface(elevation: .35, child: _preview(e, scheme)),
+      child: FadeTransition(
+        opacity: _behindOpacity,
+        child: _cardSurface(elevation: .35, child: _preview(e, scheme)),
+      ),
     );
   }
 

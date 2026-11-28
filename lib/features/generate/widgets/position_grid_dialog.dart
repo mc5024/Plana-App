@@ -519,6 +519,13 @@ class _PositionDialogState extends ConsumerState<_PositionDialog> {
                                   child: Image.memory(
                                     bgBytes,
                                     fit: BoxFit.cover,
+                                    cacheWidth:
+                                        (w *
+                                                MediaQuery.devicePixelRatioOf(
+                                                  context,
+                                                ))
+                                            .round()
+                                            .clamp(1, 2048),
                                   ),
                                 ),
                                 Positioned.fill(

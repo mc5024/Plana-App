@@ -206,14 +206,27 @@ class LiveProgressService : Service() {
         return b.build()
     }
 
-    private fun openIntent(): PendingIntent = PendingIntent.getActivity(
-        this,
-        0,
-        packageManager.getLaunchIntentForPackage(packageName),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-    )
+    private var cachedOpenIntent: PendingIntent? = null
+    private var cachedNm: NotificationManager? = null
 
-    private fun nm() = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    private fun openIntent(): PendingIntent {
+        cachedOpenIntent?.let { return it }
+        val pi = PendingIntent.getActivity(
+            this,
+            0,
+            packageManager.getLaunchIntentForPackage(packageName),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        cachedOpenIntent = pi
+        return pi
+    }
+
+    private fun nm(): NotificationManager {
+        cachedNm?.let { return it }
+        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        cachedNm = mgr
+        return mgr
+    }
 
     private fun startInForeground(notif: Notification) {
         if (Build.VERSION.SDK_INT >= 29) {
@@ -281,8 +294,11 @@ class LiveProgressService : Service() {
             )
         }
 
+        @Volatile
+        private var channelsReady = false
+
         fun ensureChannels(ctx: Context) {
-            if (Build.VERSION.SDK_INT < 26) return
+            if (Build.VERSION.SDK_INT < 26 || channelsReady) return
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
                 val ch = NotificationChannel(CHANNEL_ID, "生成进度", NotificationManager.IMPORTANCE_LOW)
@@ -300,6 +316,7 @@ class LiveProgressService : Service() {
                 ch.setSound(null, null)
                 nm.createNotificationChannel(ch)
             }
+            channelsReady = true
         }
 
         @Volatile

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -102,9 +103,25 @@ class _CodexViewState extends ConsumerState<CodexView>
   String _resolveSelectedId(List<CodexMeta> index) =>
       resolveSelectedCodex(index, ref.watch(selectedCodexProvider)).id;
 
+  CodexData? _filtData;
+  CodexBlock? _filtBlock;
+  String? _filtSearch;
+  List<String>? _filtCat;
+  List<CodexEntry> _filtResult = const [];
+
   List<CodexEntry> _filtered(CodexData d, CodexBlock block) {
+    if (identical(d, _filtData) &&
+        identical(block, _filtBlock) &&
+        _search == _filtSearch &&
+        listEquals(_catPath, _filtCat)) {
+      return _filtResult;
+    }
     final q = _search.trim().toLowerCase();
-    return d.onePerArtist([
+    _filtData = d;
+    _filtBlock = block;
+    _filtSearch = _search;
+    _filtCat = List.of(_catPath);
+    return _filtResult = d.onePerArtist([
       for (final e in d.entries)
         if (_underCat(e) &&
             !block.hides(e.path) &&
@@ -341,48 +358,8 @@ class _CodexViewState extends ConsumerState<CodexView>
     );
   }
 
-  /// 收藏入口:进去是收藏夹(跨法典,不受当前筛选影响)。带条数,
-  /// 一眼知道里面有没有东西 —— 空收藏夹点进去再看到空页是白跑一趟。
-  Widget _favButton() {
-    final scheme = context.scheme;
-    final n = ref.watch(codexFavKeysProvider).length;
-    return Material(
-      color: context.pageControlFill,
-      borderRadius: BorderRadius.circular(20),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => showCodexFavoritesSheet(context),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                n > 0 ? Icons.star_rounded : Icons.star_outline_rounded,
-                size: 16,
-                color: n > 0 ? scheme.primary : scheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                context.l10n.favorites,
-                style: context.texts.labelMedium!.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-              if (n > 0) ...[
-                const SizedBox(width: 5),
-                Text(
-                  '$n',
-                  style: mono(context, size: 11, color: scheme.primary),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  /// 收藏入口:进去是收藏夹(跨法典,不受当前筛选影响)。独立 Consumer 隔离重建。
+  Widget _favButton() => const _CodexFavButton();
 
   /// 分类胶囊:点开层级树选;已选时显示末级名 + 清除叉,主色实底标记。
   /// 有屏蔽生效时名字后带闭眼 + 屏蔽数。
@@ -599,6 +576,53 @@ class _CodexViewState extends ConsumerState<CodexView>
         text,
         style: context.texts.bodyMedium!.copyWith(
           color: scheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
+/// 收藏夹入口胶囊:单独订阅收藏计数,切换收藏不触发整页瀑布流重建。
+class _CodexFavButton extends ConsumerWidget {
+  const _CodexFavButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = context.scheme;
+    final n = ref.watch(codexFavKeysProvider.select((s) => s.length));
+    return Material(
+      color: context.pageControlFill,
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => showCodexFavoritesSheet(context),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                n > 0 ? Icons.star_rounded : Icons.star_outline_rounded,
+                size: 16,
+                color: n > 0 ? scheme.primary : scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                context.l10n.favorites,
+                style: context.texts.labelMedium!.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              if (n > 0) ...[
+                const SizedBox(width: 5),
+                Text(
+                  '$n',
+                  style: mono(context, size: 11, color: scheme.primary),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );

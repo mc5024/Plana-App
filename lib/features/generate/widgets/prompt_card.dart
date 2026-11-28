@@ -66,10 +66,14 @@ class _PromptCardState extends ConsumerState<PromptCard> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(generateProvider);
+    final (prompt, negativePrompt, rawSections, model) = ref.watch(
+      generateProvider.select(
+        (s) => (s.prompt, s.negativePrompt, s.sections, s.params.model),
+      ),
+    );
     final notifier = ref.read(generateProvider.notifier);
     final scheme = context.scheme;
-    final sections = withMainRow(state.sections, state.prompt);
+    final sections = withMainRow(rawSections, prompt);
     // 切了画布就退出多选:勾的是那张画布的格子
     ref.listen(
       canvasWorkspaceProvider.select((w) => w.activeId),
@@ -84,7 +88,7 @@ class _PromptCardState extends ConsumerState<PromptCard> {
     final chars = ref.watch(countedCharactersProvider);
     final promptTokens = totalPromptTokens(
       tok,
-      main: mainEnabled(sections) ? state.prompt : '',
+      main: mainEnabled(sections) ? prompt : '',
       parts: [
         ...sectionTexts(sections, positive: true),
         for (final c in chars) c.positive,
@@ -93,7 +97,7 @@ class _PromptCardState extends ConsumerState<PromptCard> {
     );
     final negTokens = totalPromptTokens(
       tok,
-      main: state.negativePrompt,
+      main: negativePrompt,
       parts: [
         ...sectionTexts(sections, positive: false),
         for (final c in chars) c.negative,
@@ -101,7 +105,7 @@ class _PromptCardState extends ConsumerState<PromptCard> {
       preset: preset?.negative ?? '',
     );
     // 上限按当前模型取(NAI 5 抬到 703/1471,其余 512),读数与编辑器顶栏同源。
-    final limit = tokenLimitOf(state.params.model);
+    final limit = tokenLimitOf(model);
     final over = promptTokens > limit;
     final ratio = (promptTokens / limit).clamp(0.0, 1.0);
     final barColor = over ? scheme.error : scheme.primary;
@@ -120,7 +124,7 @@ class _PromptCardState extends ConsumerState<PromptCard> {
             Padding(
               padding: EdgeInsets.fromLTRB(selecting ? 9 : 15, 8, 13, 4),
               child: selecting
-                  ? _selectHeader(context, sections, state.prompt, actionSize)
+                  ? _selectHeader(context, sections, prompt, actionSize)
                   : Row(
                       children: [
                         const SkinIcon(Icons.subject),
@@ -158,7 +162,7 @@ class _PromptCardState extends ConsumerState<PromptCard> {
                             ).copyWith(color: scheme.outline),
                           ),
                         ),
-                        if (state.prompt.trim().isNotEmpty ||
+                        if (prompt.trim().isNotEmpty ||
                             sections.isNotEmpty) ...[
                           RoundIconBtn(
                             Icons.delete_sweep_outlined,
@@ -221,14 +225,14 @@ class _PromptCardState extends ConsumerState<PromptCard> {
                           child: Padding(
                             padding: const EdgeInsets.fromLTRB(15, 12, 15, 10),
                             child: Text(
-                              state.prompt.isEmpty
+                              prompt.isEmpty
                                   ? context.l10n.tapToEditPositive
-                                  : state.prompt,
+                                  : prompt,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: context.texts.bodyLarge!.copyWith(
                                 height: 1.5,
-                                color: state.prompt.isEmpty
+                                color: prompt.isEmpty
                                     ? scheme.outline
                                     : scheme.onSurface,
                               ),
@@ -256,7 +260,7 @@ class _PromptCardState extends ConsumerState<PromptCard> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            switch (negativePreview(state.negativePrompt)) {
+                            switch (negativePreview(negativePrompt)) {
                               '' => context.l10n.tapToEditNegative,
                               final s => s,
                             },
@@ -581,10 +585,14 @@ class _SectionRows extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(generateProvider);
+    final (rawSections, prompt, promptRaw, negativePrompt) = ref.watch(
+      generateProvider.select(
+        (s) => (s.sections, s.prompt, s.promptRaw, s.negativePrompt),
+      ),
+    );
     final notifier = ref.read(generateProvider.notifier);
     final tok = ref.watch(naiTokenizerProvider).value;
-    final sections = withMainRow(state.sections, state.prompt);
+    final sections = withMainRow(rawSections, prompt);
     var k = 0; // 非主体分区的序号,改名留空时的默认名用
     return ReorderableListView(
       shrinkWrap: true,
@@ -607,15 +615,15 @@ class _SectionRows extends ConsumerWidget {
                 ? '画风'
                 : '分区 ${++k}',
             draft: s.isMain
-                ? pickEditorText(state.promptRaw, state.prompt)
+                ? pickEditorText(promptRaw, prompt)
                 : pickEditorText(s.positiveRaw, s.positive),
             tokens: totalPromptTokens(
               tok,
-              main: s.isMain ? state.prompt : s.positive,
+              main: s.isMain ? prompt : s.positive,
             ),
             negTokens: totalPromptTokens(
               tok,
-              main: s.isMain ? state.negativePrompt : s.negative,
+              main: s.isMain ? negativePrompt : s.negative,
             ),
             selecting: selecting,
             picked: picked.contains(s.id),
