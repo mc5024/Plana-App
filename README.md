@@ -2,9 +2,9 @@
 
 <img src="assets/app_icon.png" width="96" alt="Plana App">
 
-# Plana App
+# Plana App For IOS
 
-**NovelAI 第三方移动客户端** —— 更舒适的 AI 绘图移动创作端
+**NovelAI 第三方IOS客户端** —— 更舒适的 AI 绘图IOS创作端
 
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/StingGrey/Plana-App-ios?include_prereleases&label=iOS%20release)](https://github.com/StingGrey/Plana-App-ios/releases)
@@ -27,8 +27,6 @@
 - **标签补全与翻译** 支持中英文搜词与搜角色,候选附 Danbooru 摘要与别名,标签自动翻译
 
 - **后台生成(Android)** 退至后台继续出图不中断,进度常驻通知栏,并适配灵动岛与状态栏胶囊(Android 16)
-
-- **iOS 前台版** 核心生成、图库、素材库与导入导出均可用;首版生成时需保持应用在前台
 
 - **队列与循环** 多组标签可连续入队依次生成;循环出图可指定张数或不限,随时暂停
 
@@ -102,25 +100,10 @@ NAI 网页端的常规能力 —— 多角色与位置、Vibe Transfer、角色�
 
 QQ 群:**1078261982**
 
-
-加入 QQ 群并不能获得 Bot 授权,不过欢迎在群内反馈建议。
-
-Bug 与功能建议走 [Issues](https://github.com/mc5024/Plana-App/issues)。
-
 ## 构建
 
 要求 Dart SDK ^3.12.2(Flutter 3.44 起)。
 
-### Android
-
-Android 7.0(API 24)以上,compileSdk 36(灵动岛进度需要)。
-
-```bash
-flutter pub get
-flutter build apk --release --target-platform android-arm64
-```
-
-产物为 `build/app/outputs/apk/release/Plana-<版本>-arm64-v8a.apk`,仅出 arm64-v8a。
 
 ### iOS
 
