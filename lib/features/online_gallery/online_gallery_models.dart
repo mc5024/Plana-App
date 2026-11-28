@@ -326,13 +326,25 @@ class OnlineGalleryState {
   /// source-neutral tag semantics used by the desktop client: source-side
   /// watermark/censor tags are hidden. Metadata-only rows remain eligible
   /// until a source's detail endpoint resolves the media.
-  List<OnlineGalleryItem> get displayItems => [
-    for (final item in items)
-      if ((!outputFilter || !_hasOutputNoise(item)) &&
-          (item.source != OnlineGallerySource.aiTag ||
-              !excludedPlatforms.contains(item.platform)))
-        item,
-  ];
+  ///
+  /// 按状态对象记住结果:页面一次重建里要取好几回,而瀑布流几何按这份列表的
+  /// 对象缓存,同一份状态得拿到同一个列表。
+  List<OnlineGalleryItem> get displayItems =>
+      _displayMemo[this] ??= List.unmodifiable([
+        for (final item in items)
+          if ((!outputFilter || !_hasOutputNoise(item)) &&
+              (item.source != OnlineGallerySource.aiTag ||
+                  !excludedPlatforms.contains(item.platform)))
+            item,
+      ]);
+
+  static final _displayMemo = Expando<List<OnlineGalleryItem>>();
+
+  static final _weightedTag = RegExp(
+    r'^[+-]?(?:\d+(?:\.\d+)?|\.\d+)::([\s\S]+)::$',
+  );
+  static final _spaces = RegExp(r'\s+');
+  static final _promptSeparators = RegExp(r'[,，\n]+');
 
   static String _normalizeOutputTag(String value) {
     var normalized = value.trim().toLowerCase();
@@ -343,9 +355,7 @@ class OnlineGalleryState {
         normalized = normalized.substring(1).trimLeft();
         changed = true;
       }
-      final weighted = RegExp(
-        r'^[+-]?(?:\d+(?:\.\d+)?|\.\d+)::([\s\S]+)::$',
-      ).firstMatch(normalized);
+      final weighted = _weightedTag.firstMatch(normalized);
       if (weighted != null) {
         normalized = weighted.group(1)!.trim();
         changed = true;
@@ -359,7 +369,7 @@ class OnlineGalleryState {
         }
       }
     }
-    return normalized.replaceAll(RegExp(r'\s+'), '_');
+    return normalized.replaceAll(_spaces, '_');
   }
 
   static bool _fullyWrapped(String value, String opening, String closing) {
@@ -390,17 +400,18 @@ class OnlineGalleryState {
     'pixelated',
   };
 
-  static bool _hasOutputNoise(OnlineGalleryItem item) {
-    final tags = item.tags.map(_normalizeOutputTag).toSet();
-    return tags.any(_outputNoiseTags.contains);
-  }
+  /// 条目不可变,判一次记在条目上:每次换筛选、翻页都要把整份列表再过一遍。
+  static bool _hasOutputNoise(OnlineGalleryItem item) => _noiseMemo[item] ??=
+      item.tags.map(_normalizeOutputTag).any(_outputNoiseTags.contains);
+
+  static final _noiseMemo = Expando<bool>();
 
   /// Removes exact source-side noise tags from copied prompt text. It avoids
   /// substring replacement so a tag such as `watermark_style` is preserved.
   String filterOutputPrompt(String prompt) {
     if (!outputFilter || prompt.trim().isEmpty) return prompt.trim();
     return prompt
-        .split(RegExp(r'[,，\n]+'))
+        .split(_promptSeparators)
         .map((part) => part.trim())
         .where((part) {
           final normalized = _normalizeOutputTag(part);
