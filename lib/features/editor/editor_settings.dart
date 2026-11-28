@@ -6,7 +6,7 @@ import '../../core/store/app_stores.dart';
 import '../../core/store/prefs_store.dart';
 import 'prompt_blacklist.dart';
 
-/// 编辑器行为开关(持久化),默认全开。
+/// 编辑器行为开关(持久化),默认全开(换行转换 [sdConvertNewlines] 除外)。
 class EditorSettings {
   const EditorSettings({
     this.showTranslation = true,
@@ -22,6 +22,8 @@ class EditorSettings {
     this.compactTagPanel = false,
     this.promptBlacklist = const [],
     this.promptBlacklistMode = PromptBlacklistMode.remove,
+    this.sdConvertBar = true,
+    this.sdConvertNewlines = false,
   });
 
   /// 字号的可调范围与步长(正文与芯片共用这套界限,各自独立取值)。
@@ -89,6 +91,14 @@ class EditorSettings {
   /// 命中黑名单时立即删除,或保留并标红供用户检查。
   final PromptBlacklistMode promptBlacklistMode;
 
+  /// 正文里有 SD 写法(`(tag:1.2)`、`\(`、`<lora:…>`、`BREAK`)时,底栏上方
+  /// 出一条「一键转换为 NAI」的提示条。
+  final bool sdConvertBar;
+
+  /// 换行(真换行与 `\n` `\r\n` 这类转义)也算待转换:提示条照样出,转换时
+  /// 一并改成逗号分隔。默认关 —— 不少人本来就用换行给提示词分段。
+  final bool sdConvertNewlines;
+
   EditorSettings copyWith({
     bool? showTranslation,
     bool? showWeightWash,
@@ -103,6 +113,8 @@ class EditorSettings {
     bool? compactTagPanel,
     List<String>? promptBlacklist,
     PromptBlacklistMode? promptBlacklistMode,
+    bool? sdConvertBar,
+    bool? sdConvertNewlines,
   }) => EditorSettings(
     showTranslation: showTranslation ?? this.showTranslation,
     showWeightWash: showWeightWash ?? this.showWeightWash,
@@ -119,6 +131,8 @@ class EditorSettings {
         ? this.promptBlacklist
         : canonicalPromptBlacklist(promptBlacklist),
     promptBlacklistMode: promptBlacklistMode ?? this.promptBlacklistMode,
+    sdConvertBar: sdConvertBar ?? this.sdConvertBar,
+    sdConvertNewlines: sdConvertNewlines ?? this.sdConvertNewlines,
   );
 
   /// 读回的数值夹回合法区间。缺省/NaN 回退默认 —— 越界(改小了上下界、
@@ -167,6 +181,8 @@ class EditorSettings {
       'highlight' => PromptBlacklistMode.highlight,
       _ => PromptBlacklistMode.remove,
     },
+    sdConvertBar: j['sdConvertBar'] as bool? ?? true,
+    sdConvertNewlines: j['sdConvertNewlines'] as bool? ?? false,
   );
 
   Map<String, dynamic> toJson() => {
@@ -183,6 +199,8 @@ class EditorSettings {
     'compactTagPanel': compactTagPanel,
     'promptBlacklist': promptBlacklist,
     'promptBlacklistMode': promptBlacklistMode.name,
+    'sdConvertBar': sdConvertBar,
+    'sdConvertNewlines': sdConvertNewlines,
   };
 
   @override
@@ -200,7 +218,9 @@ class EditorSettings {
       other.chipMode == chipMode &&
       other.compactTagPanel == compactTagPanel &&
       _sameStrings(other.promptBlacklist, promptBlacklist) &&
-      other.promptBlacklistMode == promptBlacklistMode;
+      other.promptBlacklistMode == promptBlacklistMode &&
+      other.sdConvertBar == sdConvertBar &&
+      other.sdConvertNewlines == sdConvertNewlines;
 
   @override
   int get hashCode => Object.hash(
@@ -217,6 +237,8 @@ class EditorSettings {
     compactTagPanel,
     Object.hashAll(promptBlacklist),
     promptBlacklistMode,
+    sdConvertBar,
+    sdConvertNewlines,
   );
 }
 
