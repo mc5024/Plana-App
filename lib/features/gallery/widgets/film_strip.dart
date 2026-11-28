@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
@@ -526,6 +528,30 @@ class _FilmStripState extends State<FilmStrip>
     }
   }
 
+  /// 上一次交给 [SliverPrefixExtentList] 的起点表。
+  List<double> _offsets = const [0];
+
+  /// 各条起点表。算出来和上次一样就交回同一个列表:那边按列表对象判要不要
+  /// 重排,而任务卡每个进度帧都会让这里重建一次,宽度却没变。
+  List<double> _offsetsOf(List<_Entry> display) {
+    final animating = _entering.isNotEmpty || _leaving.isNotEmpty;
+    double extent(_Entry e) => animating ? _extentOf(e) : e.slot + _thumbGap;
+    final old = _offsets;
+    if (old.length == display.length + 1) {
+      var x = 0.0, same = true;
+      for (var i = 0; i < display.length && same; i++) {
+        x += extent(display[i]);
+        same = x == old[i + 1];
+      }
+      if (same) return old;
+    }
+    final next = List<double>.filled(display.length + 1, 0);
+    for (var i = 0; i < display.length; i++) {
+      next[i + 1] = next[i] + extent(display[i]);
+    }
+    return _offsets = next;
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
@@ -547,13 +573,7 @@ class _FilmStripState extends State<FilmStrip>
       return i == null ? null : i + jobs;
     }
 
-    final animating = _entering.isNotEmpty || _leaving.isNotEmpty;
-    final offsets = List<double>.filled(display.length + 1, 0);
-    for (var i = 0; i < display.length; i++) {
-      offsets[i + 1] =
-          offsets[i] +
-          (animating ? _extentOf(display[i]) : display[i].slot + _thumbGap);
-    }
+    final offsets = _offsetsOf(display);
     return Docked(
       child: Material(
         color: context.raisedFill(scheme.surface),
@@ -770,7 +790,7 @@ class _StripController extends ScrollController {
 
 /// 在跑的任务卡:逐帧预览(未到帧显斜纹),外框直接承载进度环。
 /// 点卡片让画布跟随这条;active 时外框亮主色,后台态为中性灰。取消在画布的进度胶囊上,不在这儿。
-class _GenThumb extends StatelessWidget {
+class _GenThumb extends StatefulWidget {
   const _GenThumb({required this.job, required this.active, this.onTap});
 
   final GenJob job;
@@ -778,15 +798,69 @@ class _GenThumb extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
+  State<_GenThumb> createState() => _GenThumbState();
+}
+
+class _GenThumbState extends State<_GenThumb> {
+  // 逐帧预览按格子尺寸解码。每一步都是一份新缓冲 = 新的缓存键,不限尺寸的话
+  // 每帧都按出图尺寸整张解一遍塞进 ImageCache,几十帧就把历史缩略图挤出去。
+  // 换帧、卸载时把上一帧清掉:清的是缩到格子大小的那份,和画布按原尺寸解的
+  // 预览不是同一个键,碰不到画布;旧帧还挂在屏幕上也不要紧,Image 自己握着
+  // 那一帧的句柄,gaplessPlayback 照样等新帧解完才换。
+  ImageProvider? _image;
+  Uint8List? _bytes;
+  int _cacheW = 0, _cacheH = 0;
+
+  ImageProvider _imageOf(Uint8List bytes, double aspect, double w) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    // cover:比格子宽的图按格子高解码,比格子窄的按格子宽,另一边按比例
+    final wide = aspect >= w / _thumbH;
+    final cw = wide ? 0 : (w * dpr).round();
+    final ch = wide ? (_thumbH * dpr).round() : 0;
+    final image = _image;
+    if (image != null &&
+        identical(bytes, _bytes) &&
+        cw == _cacheW &&
+        ch == _cacheH) {
+      return image;
+    }
+    _drop();
+    _bytes = bytes;
+    _cacheW = cw;
+    _cacheH = ch;
+    return _image = ResizeImage(
+      MemoryImage(bytes),
+      width: cw > 0 ? cw : null,
+      height: ch > 0 ? ch : null,
+    );
+  }
+
+  void _drop() {
+    final image = _image;
+    if (image != null) unawaited(image.evict());
+    _image = null;
+    _bytes = null;
+  }
+
+  @override
+  void dispose() {
+    _drop();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final job = widget.job;
+    final active = widget.active;
     final scheme = context.scheme;
     const h = _thumbH;
     final aspect = _aspectOf(job.width, job.height);
     final w = _thumbImgW(aspect);
     final preview = job.preview;
+    if (preview == null) _drop();
     const inset = _thumbBorder + _thumbPad;
     return GestureDetector(
-      onTap: onTap,
+      onTap: widget.onTap,
       child: SizedBox(
         width: w + inset * 2,
         height: _thumbSlotH,
@@ -804,8 +878,8 @@ class _GenThumb extends StatelessWidget {
               ? scheme.primary
               : scheme.onSurfaceVariant.withValues(alpha: .72),
           child: preview != null
-              ? Image.memory(
-                  preview,
+              ? Image(
+                  image: _imageOf(preview, aspect, w),
                   fit: BoxFit.cover,
                   gaplessPlayback: true,
                 )
