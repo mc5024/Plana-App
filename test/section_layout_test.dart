@@ -66,7 +66,8 @@ void main() {
 
   test('快照只记进了载荷的格子,写进 PNG 读得回来', () async {
     final snap = composeSections(_state());
-    expect(snap.prompt, 'artist:wlop, smile, 1girl, night');
+    expect(snap.prompt, 'artist:wlop, smile, 1girl, smile, night');
+    expect(snap.negativePrompt, 'lowres, blurry, lowres');
     expect([for (final r in snap.composedSections) r.name], ['画风', '主体', '场景']);
     final comment = jsonEncode({
       'prompt': snap.prompt,
@@ -87,10 +88,23 @@ void main() {
       sectionLayoutMatches(rows, m.negativePrompt, positive: false),
       isTrue,
     );
+    // 兼容旧版跨格去重后拼出的图
+    expect(
+      sectionLayoutMatches(
+        rows,
+        'artist:wlop, smile, 1girl, night',
+        positive: true,
+      ),
+      isTrue,
+    );
+    expect(
+      sectionLayoutMatches(rows, 'lowres, blurry', positive: false),
+      isTrue,
+    );
     expect(sectionLayoutMatches(rows, '1girl, night', positive: true), isFalse);
   });
 
-  test('完全覆盖:换成勾的几格;新建分区:接在最后、已有的词不重复', () {
+  test('完全覆盖:换成勾的几格;新建分区:原样接在最后不去重', () {
     final rows = decodeSectionLayout(
       encodeSectionLayout(composeSections(_state()).composedSections),
     )!;
@@ -111,7 +125,7 @@ void main() {
     expect([for (final s in over.sections) s.name], ['画风', '主体', '场景']);
     expect(
       joinSections(over.sections, over.prompt, positive: true),
-      'artist:wlop, smile, 1girl, night',
+      'artist:wlop, smile, 1girl, smile, night',
     );
 
     final noMain = importSectionsInto(
@@ -125,17 +139,17 @@ void main() {
     expect([for (final s in noMain.sections) s.name], ['画风', '场景']);
 
     final add = importSectionsInto(
-      base.copyWith(prompt: 'cat'),
+      base.copyWith(prompt: '1girl, cat', negativePrompt: 'lowres'),
       rows,
       mainNegative: 'lowres, bad hands',
       append: true,
       newId: _id,
     );
-    expect(add.prompt, 'cat');
+    expect(add.prompt, '1girl, cat');
     expect([for (final s in add.sections) s.name], ['主体', '画风', '分区 1', '场景']);
     expect(add.sections[1].artist, isTrue);
-    // smile 已在画风格里、lowres 已在画风格负面里
-    expect(add.sections[2].positive, '1girl');
-    expect(add.sections[2].negative, 'bad hands');
+    expect(add.sections[1].positive, 'artist:wlop, smile');
+    expect(add.sections[2].positive, '1girl, smile');
+    expect(add.sections[2].negative, 'lowres, bad hands');
   });
 }

@@ -41,46 +41,21 @@ bool mainEnabled(List<PromptSection> list) => list
     .enabled;
 
 /// 按行序把主体和启用的分区拼成一整串。[main] 是主体那一侧的词(正或负)。
-///
-/// 前面几格已经有的普通词,后面的格子里不再重复 —— 画风条目自带的负面常和
-/// 主体负面撞(lowres、blurry),以前追加进同一串时就是去重的。
 String joinSections(
   List<PromptSection> sections,
   String main, {
   required bool positive,
 }) {
   if (sections.isEmpty) return main;
-  final seen = <String>{};
   return [
     for (final s in _withMain(sections))
       if (_on(s, positive: positive))
-        _dropSeen(
-          _clean(s.isMain ? main : (positive ? s.positive : s.negative)),
-          seen,
-        ),
+        _clean(s.isMain ? main : (positive ? s.positive : s.negative)),
   ].where((p) => p.isNotEmpty).join(', ');
 }
 
-/// 带记号(权重、折叠、禁用、换行)的词不参与去重:拆开比对会拆坏它们。
+/// 带记号(权重、折叠、禁用、换行)的词按原样比对。
 final _syntax = RegExp(r'[{}\[\]:~<>#|\n]');
-
-/// 去掉 [text] 里 [seen] 已有的普通词,再把这一格的普通词记进 [seen]。
-/// 同一格里自己重复的照原样留着。
-String _dropSeen(String text, Set<String> seen) {
-  if (text.isEmpty) return text;
-  final own = <String>{};
-  final kept = <String>[];
-  for (final piece in text.split(RegExp(r'[,，]'))) {
-    final key = _syntax.hasMatch(piece) ? '' : cleanPromptToken(piece);
-    if (key.isNotEmpty) {
-      if (seen.contains(key)) continue;
-      own.add(key);
-    }
-    kept.add(piece);
-  }
-  seen.addAll(own);
-  return _clean(kept.join(','));
-}
 
 /// 去重比对用的键:普通词按 [cleanPromptToken],带记号的按原样(空白归一)。
 String _wordKey(String piece) {
@@ -267,7 +242,7 @@ GenerateState composeSections(GenerateState s) {
     pickEditorText(s.negativePromptRaw, s.negativePrompt),
     positive: false,
   );
-  // 跨格去重删过词时草稿对不上定稿,不带(读取侧也会这么判,这里先省一份)
+  // 草稿对不上定稿时不带
   String draft(String d, String out) =>
       outputOf(d) == out ? draftOf(d, out) : '';
   return s.copyWith(
@@ -305,9 +280,8 @@ GenerateState composeSections(GenerateState s) {
 /// 读图导入的分区按 [append] 写进 [s]。[rows] 是图里存的那几格(主体的词写在
 /// 主体行里);[mainNegative] 为 null 时负面不动。
 ///
-/// 完全覆盖:主提示词换成这几格,主体没选就空着。新建分区:每格接在最后,
-/// 主体那格叫「分区 N」,已有的词不再写进去(同 [importPromptsInto]);
-/// [mainNegative] 跟着主体那格走,主体没选就跟第一格。
+/// 完全覆盖:主提示词换成这几格,主体没选就空着。新建分区:每格原样接在最后,
+/// 主体那格叫「分区 N」;[mainNegative] 跟着主体那格走,主体没选就跟第一格。
 GenerateState importSectionsInto(
   GenerateState s,
   List<PromptSection> rows, {
@@ -337,7 +311,10 @@ GenerateState importSectionsInto(
     );
   }
   final hasMain = rows.any((x) => x.isMain);
-  var out = s;
+  final base = s.sections.isEmpty
+      ? const [PromptSection.main()]
+      : withMainRow(s.sections, s.prompt);
+  final added = <PromptSection>[];
   for (var i = 0; i < rows.length; i++) {
     final x = rows[i];
     final neg = x.isMain
@@ -348,37 +325,19 @@ GenerateState importSectionsInto(
             x.negative,
           ].map(_clean).where((p) => p.isNotEmpty).join(', ')
         : x.negative;
-    final next = importPromptsInto(
-      out,
-      x.positive,
-      neg,
-      SectionImport.newSection,
-      newId: newId,
-      sectionName: x.isMain
-          ? nextSectionName(
-              out.sections.isEmpty
-                  ? const [PromptSection.main()]
-                  : withMainRow(out.sections, out.prompt),
-            )
-          : x.name,
+    if (x.positive.trim().isEmpty && neg.trim().isEmpty) continue;
+    added.add(
+      PromptSection(
+        id: newId(),
+        name: x.isMain ? nextSectionName([...base, ...added]) : x.name,
+        positive: x.positive,
+        negative: neg,
+        artist: x.artist,
+      ),
     );
-    if (identical(next, out)) continue;
-    out = x.artist
-        ? next.copyWith(
-            sections: [
-              ...next.sections.take(next.sections.length - 1),
-              PromptSection(
-                id: next.sections.last.id,
-                name: next.sections.last.name,
-                positive: next.sections.last.positive,
-                negative: next.sections.last.negative,
-                artist: true,
-              ),
-            ],
-          )
-        : next;
   }
-  return out;
+  if (added.isEmpty) return s;
+  return s.copyWith(sections: [...base, ...added]);
 }
 
 /// token 读数要算进去的分区词(启用、不含主体),[except] 那一格除外
