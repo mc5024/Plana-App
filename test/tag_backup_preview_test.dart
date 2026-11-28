@@ -214,6 +214,11 @@ void main() {
       expect(e.previews.single, startsWith('${root.path}/tag_previews/'));
       expect(File(e.previews.single).readAsBytesSync(), png);
     }
+    // 旧图在后台 isolate 里删,mergeBackup 不等它(不让用户等清理):给它一点时间,
+    // 直接断言是竞态,机器一忙就偶发失败
+    for (var i = 0; i < 100 && old.existsSync(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
     expect(old.existsSync(), isFalse);
   });
 }

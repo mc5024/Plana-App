@@ -122,7 +122,7 @@ Please report bugs and feature requests via [Issues](https://github.com/mc5024/P
 
 ## Building
 
-Requires Dart SDK ^3.12.2 (Flutter 3.44+).
+Requires Dart SDK ^3.14.0 (Flutter 3.50.1+).
 
 ### Android
 

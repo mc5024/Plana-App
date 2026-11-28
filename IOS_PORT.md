@@ -46,7 +46,7 @@ with an empty array of items`），根本不会回调 App。通配 App ID（`XXX
 
 - macOS；
 - Xcode（首次安装后至少启动一次）；
-- Flutter 3.44.9 或更新版本（Dart 3.12.2+）；
+- Flutter 3.50.1 或更新版本（Dart 3.14+，pubspec 的 `environment` 卡着）；
 - 若生成的工程含有 `ios/Podfile`，还需安装 CocoaPods。
 
 在项目根目录执行：
@@ -118,6 +118,14 @@ shasum -a 256 build/ios/Plana-App-unsigned.ipa > build/ios/Plana-App-unsigned.sh
 **Release 的 tag 用 `ios-v<版本>-<构建号>`**（如 `ios-v1.2.5-25`，即 pubspec 的
 `version: 1.2.5+25`）。App 内「检查更新」查本仓库的 Releases，按版本号、再按构建号判断
 有没有新版；同一版本重新发包请升构建号，否则已装的包看不出它是新的。
+
+## Flutter 版本与 material_ui
+
+工程跟 Flutter 3.50.1。3.50 起 `package:flutter/material.dart` / `cupertino.dart` 标为弃用、
+改由独立包 `material_ui` / `cupertino_ui` 提供，`flutter analyze` 会给两百多条
+`deprecated_member_use` 提示。**暂不迁移**：迁移要改到两百多个文件的 import，合并上游
+Plana-App 时会大面积冲突；旧库只是弃用、照常可用，等上游迁了再跟
+（`dart fix --apply --code=migrate_design_widgets`）。
 
 ## CI
 

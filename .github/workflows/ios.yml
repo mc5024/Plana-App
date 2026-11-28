@@ -17,8 +17,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # 与 IOS_PORT.md 要求的版本一致;升 Flutter 时一起改
-  FLUTTER_VERSION: 3.44.9
+  # 与 IOS_PORT.md、pubspec 的 environment 一致;升 Flutter 时一起改
+  FLUTTER_VERSION: 3.50.1
 
 jobs:
   test:
@@ -32,6 +32,7 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
+      # 不加 --no-fatal-infos 会被 material.dart 的弃用提示(两百多条,见 IOS_PORT.md)卡住
       - run: flutter analyze --no-fatal-infos
       - run: flutter test --reporter compact
 

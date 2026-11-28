@@ -109,7 +109,7 @@ Bug 与功能建议走 [Issues](https://github.com/mc5024/Plana-App/issues)。
 
 ## 构建
 
-要求 Dart SDK ^3.12.2(Flutter 3.44 起)。
+要求 Dart SDK ^3.14.0(Flutter 3.50.1 起)。
 
 ### Android
 
