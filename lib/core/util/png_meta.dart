@@ -1,27 +1,39 @@
-/// PNG 元数据写入端(移植自 web `processImageForSave`):
-/// 清除 = 重编码 + 抹掉 alpha 最低位(LSB 隐写连同 tEXt 一并消失,
-/// 但透明区照样透明 —— 见 [clearAlphaLsb]);
+/// PNG 元数据写入端(对齐 web `processImageForSave`):
+/// 清除 = 抹掉 alpha 最低位(LSB 隐写连同 tEXt 一并消失,透明区照样透明)后重编码;
 /// 覆写 = 清除后按 NAI 官方格式把自定义提示词 gzip 压缩写回 alpha LSB
 /// (stealth_pngcomp;位序与读取端 `_LsbExtractor` 镜像:列优先、字节高位在前)。
 library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate' show TransferableTypedData;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'transparency.dart';
+import 'webp_to_png.dart' show encodePngWithText;
 
-Future<(Uint8List, int, int)> _decodeRgba(Uint8List bytes) async {
+/// 解码为非预乘 RGBA8888，拿到像素后立即释放 native codec 与 ui.Image。
+Future<(Uint8List, int, int)> _decodeStraightRgba(Uint8List bytes) async {
   final codec = await ui.instantiateImageCodec(bytes);
-  final frame = await codec.getNextFrame();
-  final img = frame.image;
-  final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
-  final w = img.width, h = img.height;
-  img.dispose();
-  if (bd == null) throw StateError('图片解码失败');
-  return (bd.buffer.asUint8List(), w, h);
+  try {
+    final frame = await codec.getNextFrame();
+    final img = frame.image;
+    try {
+      final bd = await img.toByteData(
+        format: ui.ImageByteFormat.rawStraightRgba,
+      );
+      final w = img.width, h = img.height;
+      if (bd == null) throw StateError('图片解码失败');
+      return (bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes), w, h);
+    } finally {
+      img.dispose();
+    }
+  } finally {
+    codec.dispose();
+  }
 }
 
 /// RGBA → PNG(测试也用它造样张)。
@@ -29,17 +41,34 @@ Future<Uint8List> encodePngFromRgba(Uint8List rgba, int w, int h) async {
   final c = Completer<ui.Image>();
   ui.decodeImageFromPixels(rgba, w, h, ui.PixelFormat.rgba8888, c.complete);
   final img = await c.future;
-  final data = await img.toByteData(format: ui.ImageByteFormat.png);
-  img.dispose();
-  if (data == null) throw StateError('PNG 编码失败');
-  return data.buffer.asUint8List();
+  try {
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    if (data == null) throw StateError('PNG 编码失败');
+    return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  } finally {
+    img.dispose();
+  }
 }
 
-/// 清除元数据:抹掉 alpha 最低位的隐写载荷后重编码(见 [clearAlphaLsb])。
+/// 清除元数据:抹掉 alpha 最低位的隐写载荷并在后台 isolate 重编码 PNG。
 Future<Uint8List> cleanImagePng(Uint8List bytes) async {
-  final (rgba, w, h) = await _decodeRgba(bytes);
+  final (rgba, w, h) = await _decodeStraightRgba(bytes);
+  final transfer = TransferableTypedData.fromList([rgba]);
+  return compute(_cleanRgbaToPng, (transfer, w, h));
+}
+
+Uint8List _cleanRgbaToPng((TransferableTypedData, int, int) arg) {
+  final (data, w, h) = arg;
+  final rgba = data.materialize().asUint8List();
   clearAlphaLsb(rgba);
-  return encodePngFromRgba(rgba, w, h);
+  var hasAlpha = false;
+  for (var i = 3; i < rgba.length; i += 4) {
+    if (rgba[i] < 255) {
+      hasAlpha = true;
+      break;
+    }
+  }
+  return encodePngWithText(rgba, w, h, hasAlpha, const {});
 }
 
 class _LsbWriter {
@@ -134,12 +163,19 @@ Map<String, dynamic> _naiComment(String prompt, int w, int h) => {
   'request_type': 'PromptGenerateRequest',
 };
 
-/// 覆写元数据:抹掉旧数据后,把 [customPrompt] 按 NAI 格式写入 alpha LSB。
+/// 覆写元数据:抹掉旧数据后,在后台 isolate 按 NAI 格式把 [customPrompt] 写入 alpha LSB 并重编码。
 Future<Uint8List> writeCustomMetadataPng(
   Uint8List bytes,
   String customPrompt,
 ) async {
-  final (rgba, w, h) = await _decodeRgba(bytes);
+  final (rgba, w, h) = await _decodeStraightRgba(bytes);
+  final transfer = TransferableTypedData.fromList([rgba]);
+  return compute(_writeCustomRgbaToPng, (transfer, w, h, customPrompt));
+}
+
+Uint8List _writeCustomRgbaToPng((TransferableTypedData, int, int, String) arg) {
+  final (data, w, h, customPrompt) = arg;
+  final rgba = data.materialize().asUint8List();
   clearAlphaLsb(rgba);
 
   final metadata = {
@@ -159,7 +195,7 @@ Future<Uint8List> writeCustomMetadataPng(
     ..writeBytes(utf8.encode(magic))
     ..writeUint32(compressed.length * 8)
     ..writeBytes(compressed);
-  return encodePngFromRgba(writer.data, w, h);
+  return encodePngWithText(writer.data, w, h, true, const {});
 }
 
 /// 在 PNG 里写一个未压缩的 iTXt 块(UTF-8),同名的先去掉;插在 IEND 前,

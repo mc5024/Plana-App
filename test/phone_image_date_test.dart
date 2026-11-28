@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart' show getCrc32;
@@ -202,5 +203,53 @@ void main() {
       ),
       throwsFormatException,
     );
+  });
+
+  test('JPG 替换已有 EXIF 时保留其他字段', () {
+    final jpg = img.encodeJpg(source);
+    final exif = img.ExifData()..imageIfd[0x010e] = 'keep jpg desc';
+    final withDesc = img.injectJpgExif(jpg, exif)!;
+    final dated = withPhoneCaptureDate(
+      withDesc,
+      at.millisecondsSinceEpoch,
+      SaveFormat.jpg,
+    );
+    final parsed = img.decodeJpgExif(dated)!;
+    expectDate(parsed);
+    expect(parsed.imageIfd[0x010e]!.toString(), 'keep jpg desc');
+    expect(img.decodeJpg(dated)!.getBytes(), img.decodeJpg(jpg)!.getBytes());
+  });
+
+  test('长度预估与流式落盘结果和内存结果逐字节一致', () async {
+    final dir = Directory.systemTemp.createTempSync('plana_date_test');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final jpg = img.encodeJpg(source);
+    for (final (bytes, format, ext) in [
+      (png, SaveFormat.png, 'png'),
+      (jpg, SaveFormat.jpg, 'jpg'),
+    ]) {
+      final expected = withPhoneCaptureDate(
+        bytes,
+        at.millisecondsSinceEpoch,
+        format,
+      );
+      expect(
+        estimatePhoneCaptureDateLength(
+          bytes,
+          at.millisecondsSinceEpoch,
+          format,
+        ),
+        expected.length,
+      );
+      final file = File('${dir.path}/out.$ext');
+      final written = await writeWithPhoneCaptureDateToFile(
+        bytes,
+        at.millisecondsSinceEpoch,
+        format,
+        file,
+      );
+      expect(written, expected.length);
+      expect(file.readAsBytesSync(), expected);
+    }
   });
 }

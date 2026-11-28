@@ -5,6 +5,9 @@ import 'package:path_provider/path_provider.dart';
 /// 这里再兜一道:分享到一半退出的残留、以及存储管理里手动清理。
 const kShareCacheDir = 'plana_share';
 
+/// 保存到相册 / 原生编解码的临时文件中转目录。
+const kGallerySaveCacheDir = 'plana_save';
+
 // file_picker 建的 UUID 目录 / image_picker 落的 UUID 文件
 final _uuidLike = RegExp(
   r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(\..*)?$',
@@ -35,7 +38,8 @@ Future<void> sweepPickerCache({
           name.startsWith('image_picker') ||
           name.startsWith('scaled_') ||
           name == 'file_picker' ||
-          name == kShareCacheDir;
+          name == kShareCacheDir ||
+          name == kGallerySaveCacheDir;
       if (!junk) {
         kept++;
         continue;
