@@ -84,10 +84,6 @@ class AssistantState {
     this.sessions = const [],
     this.running = false,
     this.queue = const [],
-    this.liveTools = const [],
-    this.stage = '',
-    this.liveText = '',
-    this.liveReasoning = '',
     this.changedUnseen = false,
     this.jobs = const {},
     this.imageRuns = const {},
@@ -111,18 +107,6 @@ class AssistantState {
   /// 队首那句在用户消息真追进 [msgs] 的同一刻才出队。
   final List<QueuedAsk> queue;
 
-  /// 正在跑的那一轮已经查了哪些资料。跑完并进 [AssistantMsg.tools],这里清空。
-  final List<ToolTrace> liveTools;
-
-  /// 等待期的阶段文案。
-  final String stage;
-
-  /// 正在写的这一跳的正文(见 [AgentDelta])。每帧整块替换;跑完并进 [AssistantMsg.text]。
-  final String liveText;
-
-  /// 同上,模型这一跳的思考过程。跑完不留。
-  final String liveReasoning;
-
   /// 正在为某条消息出的图:消息 id → 出图任务 id。只在「图片显示在对话里」开着时才记。
   /// 不落盘:任务 id 是本次运行内的序号。
   final Map<String, String> jobs;
@@ -143,10 +127,6 @@ class AssistantState {
     List<ArchivedSession>? sessions,
     bool? running,
     List<QueuedAsk>? queue,
-    List<ToolTrace>? liveTools,
-    String? stage,
-    String? liveText,
-    String? liveReasoning,
     bool? changedUnseen,
     Map<String, String>? jobs,
     Set<String>? imageRuns,
@@ -157,10 +137,6 @@ class AssistantState {
     sessions: sessions ?? this.sessions,
     running: running ?? this.running,
     queue: queue ?? this.queue,
-    liveTools: liveTools ?? this.liveTools,
-    stage: stage ?? this.stage,
-    liveText: liveText ?? this.liveText,
-    liveReasoning: liveReasoning ?? this.liveReasoning,
     changedUnseen: changedUnseen ?? this.changedUnseen,
     jobs: jobs ?? this.jobs,
     imageRuns: imageRuns ?? this.imageRuns,
@@ -168,6 +144,47 @@ class AssistantState {
     mode: mode ?? this.mode,
   );
 }
+
+/// 正在运行的单轮高频流式状态,与主消息列表解耦,仅由等待气泡订阅。
+class AssistantLiveState {
+  const AssistantLiveState({
+    this.liveTools = const [],
+    this.stage = '',
+    this.liveText = '',
+    this.liveReasoning = '',
+  });
+
+  final List<ToolTrace> liveTools;
+  final String stage;
+  final String liveText;
+  final String liveReasoning;
+
+  AssistantLiveState copyWith({
+    List<ToolTrace>? liveTools,
+    String? stage,
+    String? liveText,
+    String? liveReasoning,
+  }) => AssistantLiveState(
+    liveTools: liveTools ?? this.liveTools,
+    stage: stage ?? this.stage,
+    liveText: liveText ?? this.liveText,
+    liveReasoning: liveReasoning ?? this.liveReasoning,
+  );
+}
+
+class AssistantLiveNotifier extends Notifier<AssistantLiveState> {
+  @override
+  AssistantLiveState build() => const AssistantLiveState();
+
+  void set(AssistantLiveState next) => state = next;
+
+  void reset() => state = const AssistantLiveState();
+}
+
+final assistantLiveProvider =
+    NotifierProvider<AssistantLiveNotifier, AssistantLiveState>(
+      AssistantLiveNotifier.new,
+    );
 
 final assistantProvider = NotifierProvider<AssistantController, AssistantState>(
   AssistantController.new,
@@ -468,6 +485,9 @@ class AssistantController extends Notifier<AssistantState> {
     final hashes = [for (final i in images) ?await _repo.putImage(i)];
 
     final seq = ++_seq;
+    ref
+        .read(assistantLiveProvider.notifier)
+        .set(AssistantLiveState(stage: l10nNow.thinking));
     _set(
       state.copyWith(
         msgs: [
@@ -487,10 +507,6 @@ class AssistantController extends Notifier<AssistantState> {
             if (q.id != queuedId) q,
         ],
         running: true,
-        liveTools: const [],
-        liveText: '',
-        liveReasoning: '',
-        stage: l10nNow.thinking,
       ),
     );
     // 跟出图共用那条前台服务:退到后台等回复时进程不被冻结 / 回收
@@ -597,13 +613,15 @@ class AssistantController extends Notifier<AssistantState> {
               case AgentToolCall(:final name, :final args):
                 // 参数里的「查什么」当场留下 —— tool_result 只回计数
                 tools.add(ToolTrace(name: name, subject: toolSubject(args)));
-                _set(
-                  state.copyWith(
-                    liveTools: List.of(tools),
-                    stage: l10nNow.lookingUp,
-                  ),
-                  persist: false,
-                );
+                final live = ref.read(assistantLiveProvider);
+                ref
+                    .read(assistantLiveProvider.notifier)
+                    .set(
+                      live.copyWith(
+                        liveTools: List.of(tools),
+                        stage: l10nNow.lookingUp,
+                      ),
+                    );
               case AgentToolResult(:final name, :final summary):
                 // 同一跳的结果按调用顺序回来,配最早那个还没结果的
                 final i = tools.indexWhere((t) => t.name == name && !t.done);
@@ -612,19 +630,24 @@ class AssistantController extends Notifier<AssistantState> {
                 } else {
                   tools.add(ToolTrace(name: name, summary: summary));
                 }
-                _set(
-                  state.copyWith(
-                    liveTools: List.of(tools),
-                    stage: l10nNow.thinking,
-                  ),
-                  persist: false,
-                );
+                final live = ref.read(assistantLiveProvider);
+                ref
+                    .read(assistantLiveProvider.notifier)
+                    .set(
+                      live.copyWith(
+                        liveTools: List.of(tools),
+                        stage: l10nNow.thinking,
+                      ),
+                    );
               case AgentDelta(:final text, :final reasoning):
-                // 整块替换,不落盘
-                _set(
-                  state.copyWith(liveText: text, liveReasoning: reasoning),
-                  persist: false,
-                );
+                final live = ref.read(assistantLiveProvider);
+                if (text == live.liveText && reasoning == live.liveReasoning) {
+                  break;
+                }
+                // 整块替换,仅刷新等待气泡,不落盘
+                ref
+                    .read(assistantLiveProvider.notifier)
+                    .set(live.copyWith(liveText: text, liveReasoning: reasoning));
               case AgentDone(:final result):
                 _finish(result, tools, canvas, picked, noDraw, sourceCanvasId);
             }
@@ -684,6 +707,7 @@ class AssistantController extends Notifier<AssistantState> {
     _sub?.cancel();
     _sub = null;
     LiveProgress.instance.endAssistant(success: false, keep: !_appForeground);
+    ref.read(assistantLiveProvider.notifier).reset();
     _set(
       state.copyWith(
         msgs: [
@@ -691,10 +715,6 @@ class AssistantController extends Notifier<AssistantState> {
           AssistantMsg(id: _newId(), role: MsgRole.error, text: msg, at: _now),
         ],
         running: false,
-        liveTools: const [],
-        stage: '',
-        liveText: '',
-        liveReasoning: '',
       ),
     );
   }
@@ -735,6 +755,7 @@ class AssistantController extends Notifier<AssistantState> {
               ? l10nNow.replyDoneFallback
               : l10nNow.replyEmptyFallback);
     final id = _newId();
+    ref.read(assistantLiveProvider.notifier).reset();
     _set(
       state.copyWith(
         msgs: [
@@ -753,10 +774,6 @@ class AssistantController extends Notifier<AssistantState> {
           ),
         ],
         running: false,
-        liveTools: const [],
-        stage: '',
-        liveText: '',
-        liveReasoning: '',
       ),
     );
     // 纯文本那种只给复制:不自动导入、不自动出图
@@ -778,6 +795,9 @@ class AssistantController extends Notifier<AssistantState> {
     final hashes = [for (final i in images) ?await _repo.putImage(i)];
     final settings = assistantSettingsOf(ref);
     final seq = ++_seq;
+    ref
+        .read(assistantLiveProvider.notifier)
+        .set(AssistantLiveState(stage: l10nNow.drawingImage));
     _set(
       state.copyWith(
         msgs: [
@@ -796,10 +816,6 @@ class AssistantController extends Notifier<AssistantState> {
             if (q.id != queuedId) q,
         ],
         running: true,
-        liveTools: const [],
-        liveText: '',
-        liveReasoning: '',
-        stage: l10nNow.drawingImage,
       ),
     );
     if (ref.read(genSettingsProvider).value?.genNotify ?? true) {
@@ -831,6 +847,7 @@ class AssistantController extends Notifier<AssistantState> {
       if (seq != _seq) return;
       LiveProgress.instance.endAssistant(success: true, keep: !_appForeground);
       final id = _newId();
+      ref.read(assistantLiveProvider.notifier).reset();
       _set(
         state.copyWith(
           msgs: [
@@ -847,7 +864,6 @@ class AssistantController extends Notifier<AssistantState> {
             ),
           ],
           running: false,
-          stage: '',
           // 没出齐:出成的照挂,原因写在图下面
           imageErrors: partial == null
               ? null
@@ -1045,16 +1061,13 @@ class AssistantController extends Notifier<AssistantState> {
     LiveProgress.instance.cancelAssistant();
     final last = state.msgs.lastOrNull;
     final ask = last?.role == MsgRole.user ? last : null;
+    ref.read(assistantLiveProvider.notifier).reset();
     _set(
       state.copyWith(
         msgs: ask == null
             ? state.msgs
             : state.msgs.sublist(0, state.msgs.length - 1),
         running: false,
-        liveTools: const [],
-        stage: '',
-        liveText: '',
-        liveReasoning: '',
       ),
       persist: ask != null,
     );

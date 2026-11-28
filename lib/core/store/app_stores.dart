@@ -53,6 +53,9 @@ class AppStores {
   /// 后端翻回来的译名,见 [TransCacheStore]。
   final TransCacheStore transCache;
 
+  /// AI 助手规则预设独立文件(`<support>/assistant/rule_presets.json`),不与 settings.json 混存。
+  File get rulesFile => File('${_root.path}/assistant/rule_presets.json');
+
   /// 测试用空档:临时目录、不读盘;写入尽力而为。
   factory AppStores.ephemeral() {
     final root = Directory.systemTemp.createTempSync('plana_stores');

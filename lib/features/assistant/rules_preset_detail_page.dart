@@ -795,12 +795,13 @@ class _RulesEditorPageState extends State<_RulesEditorPage> {
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _save() async {
     final RulesFile file;
     try {
-      file = decodeRulesFile(_ctl.text);
+      file = await decodeRulesFileAsync(_ctl.text);
+      if (!mounted) return;
     } on FormatException catch (e) {
-      hintSnack(context, e.message, icon: Icons.error_outline);
+      if (mounted) hintSnack(context, e.message, icon: Icons.error_outline);
       return;
     }
     // 导入时这两样能在弹层里补,这里没有弹层,文本里就得写全

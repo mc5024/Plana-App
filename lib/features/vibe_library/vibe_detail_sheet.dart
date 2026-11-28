@@ -1,12 +1,12 @@
 import 'dart:async';
-import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/util/document_save.dart';
 import '../generate/generate_state.dart';
 import '../generate/widgets/common.dart'
     show ParamSlider, confirmDialog, hintSnack;
@@ -94,12 +94,14 @@ class _VibeDetailSheetState extends ConsumerState<VibeDetailSheet> {
   }
 
   Future<void> _export(VibeEntry e) async {
+    File? tmp;
     try {
-      final text = await ref.read(vibeLibraryProvider.notifier).exportText(e);
       final safe = e.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final path = await FilePicker.platform.saveFile(
+      tmp = await ref.read(vibeLibraryProvider.notifier).exportToTempFile([e]);
+      final path = await saveFileAs(
+        tmp,
         fileName: '$safe.naiv4vibe',
-        bytes: utf8.encode(text),
+        mime: 'application/octet-stream',
       );
       if (path != null && mounted) {
         hintSnack(
@@ -116,6 +118,10 @@ class _VibeDetailSheetState extends ConsumerState<VibeDetailSheet> {
           icon: Icons.error_outline,
         );
       }
+    } finally {
+      try {
+        await tmp?.delete();
+      } catch (_) {}
     }
   }
 
@@ -333,7 +339,12 @@ class _VibeDetailSheetState extends ConsumerState<VibeDetailSheet> {
                 ),
               );
             }
-            return Image.memory(bytes, fit: BoxFit.contain);
+            return Image.memory(
+              bytes,
+              fit: BoxFit.contain,
+              cacheHeight:
+                  (240 * MediaQuery.devicePixelRatioOf(context)).round(),
+            );
           },
         ),
       ),

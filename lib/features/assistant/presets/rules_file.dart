@@ -3,6 +3,8 @@
 library;
 
 import 'dart:convert';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:yaml/yaml.dart';
 
@@ -74,12 +76,17 @@ String encodeRulesFile({
   return b.toString();
 }
 
-/// 文件文本 → 规则文件。认四种:本 app 导出的预设(v2)、上一版导出的无名规则
-/// (v1,只有一个 `model`)、一整份服务端预设,以及酒馆(SillyTavern)的对话补全预设。
-///
-/// [fileName] 用来补缺:文件里没写名字就用文件名;服务端预设文件名里带着
-/// `nai5` / `nai45`,顺手认出支持的模型。
-RulesFile decodeRulesFile(String text, {String fileName = ''}) {
+Object? _plainDocValue(Object? v) => switch (v) {
+  Map() => <String, Object?>{
+    for (final e in v.entries) '${e.key}': _plainDocValue(e.value),
+  },
+  List() => [for (final e in v) _plainDocValue(e)],
+  _ => v,
+};
+
+({Object? doc, String? yamlError, int? yamlLine}) _parseRawRulesDoc(
+  String text,
+) {
   Object? doc;
   // 酒馆预设是 JSON,动辄几十万字:先按 JSON 读,比 YAML 解析器快得多
   if (text.trimLeft().startsWith('{')) {
@@ -89,19 +96,31 @@ RulesFile decodeRulesFile(String text, {String fileName = ''}) {
       doc = null;
     }
   }
-  if (doc == null) {
-    try {
-      doc = loadYaml(text);
-    } on YamlException catch (e) {
-      // 带上行号:全文编辑里改坏了,几万字的规则光说一句「格式不对」没法找
-      final line = e.span?.start.line;
-      throw FormatException(
-        line == null
-            ? l10nNow.badFileFormat(e.message)
-            : l10nNow.badFileFormatLine(line + 1, e.message),
-      );
-    }
+  if (doc != null) return (doc: doc, yamlError: null, yamlLine: null);
+  try {
+    return (
+      doc: _plainDocValue(loadYaml(text)),
+      yamlError: null,
+      yamlLine: null,
+    );
+  } on YamlException catch (e) {
+    return (doc: null, yamlError: e.message, yamlLine: e.span?.start.line);
   }
+}
+
+RulesFile _decodeRulesDoc(
+  ({Object? doc, String? yamlError, int? yamlLine}) parsed, {
+  String fileName = '',
+}) {
+  if (parsed.yamlError != null) {
+    final line = parsed.yamlLine;
+    throw FormatException(
+      line == null
+          ? l10nNow.badFileFormat(parsed.yamlError!)
+          : l10nNow.badFileFormatLine(line + 1, parsed.yamlError!),
+    );
+  }
+  final doc = parsed.doc;
   if (doc is! Map) throw FormatException(l10nNow.noSections);
   final base = fileName.replaceFirst(RegExp(r'\.[^.]*$'), '').trim();
 
@@ -150,6 +169,44 @@ RulesFile decodeRulesFile(String text, {String fileName = ''}) {
     models: models,
     rules: rules,
   );
+}
+
+/// 文件文本 → 规则文件。认四种:本 app 导出的预设(v2)、上一版导出的无名规则
+/// (v1,只有一个 `model`)、一整份服务端预设,以及酒馆(SillyTavern)的对话补全预设。
+///
+/// [fileName] 用来补缺:文件里没写名字就用文件名;服务端预设文件名里带着
+/// `nai5` / `nai45`,顺手认出支持的模型。
+RulesFile decodeRulesFile(String text, {String fileName = ''}) =>
+    _decodeRulesDoc(_parseRawRulesDoc(text), fileName: fileName);
+
+/// 后台 isolate 解析规则文本,避免大体积 YAML / 酒馆 JSON 阻塞 UI 线程。
+Future<RulesFile> decodeRulesFileAsync(
+  String text, {
+  String fileName = '',
+}) async {
+  final parsed = await Isolate.run(() => _parseRawRulesDoc(text));
+  return _decodeRulesDoc(parsed, fileName: fileName);
+}
+
+/// 后台 isolate 解码 UTF-8 并解析规则字节。UTF-8 损坏抛非 FormatException 以便区分提示。
+Future<RulesFile> decodeRulesBytesAsync(
+  Uint8List bytes, {
+  String fileName = '',
+}) async {
+  final ttd = TransferableTypedData.fromList([bytes]);
+  final res = await Isolate.run(() {
+    final String text;
+    try {
+      text = utf8.decode(ttd.materialize().asUint8List());
+    } catch (_) {
+      return (utf8Bad: true, parsed: null);
+    }
+    return (utf8Bad: false, parsed: _parseRawRulesDoc(text));
+  });
+  if (res.utf8Bad || res.parsed == null) {
+    throw StateError('invalid utf8');
+  }
+  return _decodeRulesDoc(res.parsed!, fileName: fileName);
 }
 
 /// 酒馆全局那份提示词顺序的 character_id(不跟角色卡走的那份)。

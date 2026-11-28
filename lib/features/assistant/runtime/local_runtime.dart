@@ -301,6 +301,8 @@ class _Turn {
     while (true) {
       final hopStart = trace?.sinceStart() ?? 0;
       var raw = '';
+      String? lastLiveText;
+      String? lastLiveReasoning;
       await for (final c in provider.chat(
         LlmRequest(
           system: system,
@@ -313,7 +315,15 @@ class _Turn {
       )) {
         raw = c.text;
         // 关着逐字显示时一帧都不推:气泡老老实实转圈到出结果
-        if (live) yield liveDeltaOf(c);
+        if (live) {
+          final delta = liveDeltaOf(c);
+          if (delta.text != lastLiveText ||
+              delta.reasoning != lastLiveReasoning) {
+            lastLiveText = delta.text;
+            lastLiveReasoning = delta.reasoning;
+            yield delta;
+          }
+        }
       }
       final hop = <String, Object?>{
         't': hopStart,

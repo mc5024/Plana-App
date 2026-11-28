@@ -46,6 +46,52 @@ const _maxH = 340.0;
 
 const _radius = 14.0;
 
+/// 按引用逐项比对图库匹配结果,避免无关图库变更触发历史消息内联图重建。
+class _InlineMatch {
+  const _InlineMatch(this.items);
+
+  final List<ResultImage> items;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! _InlineMatch || other.items.length != items.length) {
+      return false;
+    }
+    for (var i = 0; i < items.length; i++) {
+      if (!identical(items[i], other.items[i])) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hashAll(items);
+}
+
+_InlineMatch _resolveShown(
+  List<ResultImage> all,
+  List<String> ids,
+  int batch,
+) {
+  if (ids.isEmpty || all.isEmpty) return const _InlineMatch([]);
+  final wanted = ids.toSet();
+  final found = <String, ResultImage>{};
+  for (final r in all) {
+    if (wanted.contains(r.id)) {
+      found[r.id] = r;
+      if (found.length == wanted.length) break;
+    }
+  }
+  if (found.isEmpty) return const _InlineMatch([]);
+  final tail = ids.length - batch.clamp(0, ids.length);
+  final shown = [for (final id in ids.skip(tail)) ?found[id]];
+  if (shown.isNotEmpty) return _InlineMatch(shown);
+  for (var i = tail - 1; i >= 0; i--) {
+    if (found[ids[i]] case final r?) return _InlineMatch([r]);
+  }
+  return const _InlineMatch([]);
+}
+
 class InlineImages extends ConsumerWidget {
   const InlineImages({super.key, required this.msg});
 
@@ -60,25 +106,26 @@ class InlineImages extends ConsumerWidget {
     final error = ref.watch(
       assistantProvider.select((s) => s.imageErrors[msg.id]),
     );
-    GenJob? job;
-    if (jobId != null) {
-      for (final j in ref.watch(generationProvider).jobs) {
-        if (j.id == jobId) job = j;
-      }
-    }
+    final GenJob? job = jobId == null
+        ? null
+        : ref.watch(
+            generationProvider.select((s) {
+              for (final j in s.jobs) {
+                if (j.id == jobId) return j;
+              }
+              return null;
+            }),
+          );
     // 最近一批里还在库里的;一张都不在了就往前找还在的最新那张
-    var shown = const <ResultImage>[];
-    if (msg.imageIds.isNotEmpty) {
-      final all = ref.watch(galleryProvider).results;
-      ResultImage? find(String id) => all.where((r) => r.id == id).firstOrNull;
-      final ids = msg.imageIds;
-      final tail = ids.length - msg.imageBatch.clamp(0, ids.length);
-      shown = [for (final id in ids.skip(tail)) ?find(id)];
-      for (final id in ids.take(tail).toList().reversed) {
-        if (shown.isNotEmpty) break;
-        if (find(id) case final r?) shown = [r];
-      }
-    }
+    final shown = msg.imageIds.isEmpty
+        ? const <ResultImage>[]
+        : ref
+              .watch(
+                galleryProvider.select(
+                  (s) => _resolveShown(s.results, msg.imageIds, msg.imageBatch),
+                ),
+              )
+              .items;
     final latest = shown.firstOrNull;
     final running = job;
     final hasFrame = running != null || drawing || latest != null;

@@ -142,12 +142,13 @@ class VibeCloudSync {
   }) async {
     final sid = _sessionId;
     final cloud = await _client.listUserVibes(sid);
+    final localById = {for (final e in _entries) e.id: e};
     var added = 0, updated = 0, skipped = 0;
 
     for (var i = 0; i < cloud.length; i++) {
       onProgress?.call(i + 1, cloud.length);
       final c = cloud[i];
-      final local = {for (final e in _entries) e.id: e}[c.id];
+      final local = localById[c.id];
 
       if (local != null &&
           local.cloudImageHash == c.imageHash &&

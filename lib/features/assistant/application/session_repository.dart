@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import '../../../core/store/atomic_file.dart';
 import '../../../core/store/blob_store.dart';
 import '../../../core/util/log.dart';
 import '../agent_trace.dart';
@@ -78,7 +77,10 @@ class SessionRepository {
   }
 
   Future<void> load() async {
-    initialTraces = await _loadTraces();
+    await Future.wait([_loadSessions(), _loadTracesIntoInitial()]);
+  }
+
+  Future<void> _loadSessions() async {
     try {
       if (!await _file.exists()) return;
       final path = _file.path;
@@ -100,30 +102,30 @@ class SessionRepository {
     }
   }
 
-  Future<List<AgentTrace>> _loadTraces() async {
+  Future<void> _loadTracesIntoInitial() async {
     try {
-      if (!await _traceFile.exists()) return const [];
-      final j = jsonDecode(await _traceFile.readAsString());
-      return [
+      if (!await _traceFile.exists()) {
+        initialTraces = const [];
+        return;
+      }
+      final j = await _decodeFileInIsolate(_traceFile.path);
+      initialTraces = [
         for (final e in (j is Map ? j['traces'] : null) as List? ?? const [])
           if (e is Map<String, dynamic>) AgentTrace.fromJson(e),
       ];
     } catch (e) {
       logd('[assistant] 调试记录载入失败(当作没有): $e');
-      return const [];
+      initialTraces = const [];
     }
   }
 
   /// 调试记录落盘。一轮收尾才写一次,不必防抖;和对话存档排同一条写队列。
   Future<void> saveTraces(List<AgentTrace> traces) {
     final snapshot = [for (final t in traces) t.toJson()];
+    final path = _traceFile.path;
     return _chain = _chain.then((_) async {
       try {
-        await _traceFile.parent.create(recursive: true);
-        await writeStringAtomic(
-          _traceFile,
-          jsonEncode({'v': 1, 'traces': snapshot}),
-        );
+        await _writeJsonAtomicInIsolate(path, {'v': 1, 'traces': snapshot});
       } catch (e) {
         logd('[assistant] 调试记录保存失败: $e');
       }
@@ -169,18 +171,16 @@ class SessionRepository {
     _pendingCurrent = null;
     _pendingSessions = null;
     _timer?.cancel();
+    final path = _file.path;
+    final payload = {
+      'v': schemaVersion,
+      'refs': _refsOf(cur, ses).toList(),
+      'current': [for (final m in cur) m.toJson()],
+      'sessions': [for (final s in ses) s.toJson()],
+    };
     _chain = _chain.then((_) async {
       try {
-        await _file.parent.create(recursive: true);
-        await writeStringAtomic(
-          _file,
-          jsonEncode({
-            'v': schemaVersion,
-            'refs': _refsOf(cur, ses).toList(),
-            'current': [for (final m in cur) m.toJson()],
-            'sessions': [for (final s in ses) s.toJson()],
-          }),
-        );
+        await _writeJsonAtomicInIsolate(path, payload);
       } catch (e) {
         logd('[assistant] 保存失败: $e');
       }
@@ -209,6 +209,17 @@ class SessionRepository {
 
 Future<Object?> _decodeFileInIsolate(String path) =>
     Isolate.run(() => jsonDecode(File(path).readAsStringSync()));
+
+Future<void> _writeJsonAtomicInIsolate(
+  String path,
+  Map<String, dynamic> payload,
+) => Isolate.run(() {
+  final target = File(path);
+  target.parent.createSync(recursive: true);
+  final tmp = File('$path.tmp')
+    ..writeAsStringSync(jsonEncode(payload), flush: true);
+  tmp.renameSync(path);
+});
 
 Future<Set<String>> _refsInIsolate(String path) => Isolate.run(() {
   final j = jsonDecode(File(path).readAsStringSync());

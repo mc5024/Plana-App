@@ -30,6 +30,14 @@ import '../../l10n/l10n.dart';
 
 /// 云端条数与更新时间(unix 秒)。
 typedef _Cloud = ({int count, int updatedAt});
+typedef _TagBackup = ({
+  Map<String, dynamic> categories,
+  Map<String, dynamic>? custom,
+  Map<String, dynamic>? pools,
+  List<dynamic>? codexFavorites,
+  int updatedAt,
+  Map<String, int> counts,
+});
 
 Future<T?> _orNull<T>(Future<T> f) async {
   try {
@@ -55,6 +63,8 @@ class _BackupPageState extends ConsumerState<BackupPage> {
   /// 云端状态;null 且不在读取中 = 读取失败。
   _Cloud? _tagCloud;
   _Cloud? _vibeCloud;
+  _TagBackup? _tagBackupCache;
+  String? _tagBackupSid;
   bool _tagLoading = true;
   bool _vibeLoading = true;
 
@@ -95,11 +105,13 @@ class _BackupPageState extends ConsumerState<BackupPage> {
   Future<void> _loadTagCloud() async {
     final session = ref.read(botSessionProvider).value;
     _Cloud? c;
+    _TagBackup? fetched;
     if (session != null) {
       try {
         final r = await ref
             .read(backendClientProvider)
             .getTagBackup(session.sessionId);
+        fetched = r;
         c = (
           count: r.counts.values.fold(0, (a, b) => a + b),
           updatedAt: r.updatedAt,
@@ -109,6 +121,8 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     if (mounted) {
       setState(() {
         _tagCloud = c;
+        _tagBackupCache = fetched;
+        _tagBackupSid = fetched != null ? session?.sessionId : null;
         _tagLoading = false;
       });
     }
@@ -222,10 +236,17 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       _progress = '比对中…';
     });
     final client = ref.read(backendClientProvider);
+    final cachedTag = _tagBackupSid == sid ? _tagBackupCache : null;
     final (tag, vibe) = await (
-      _orNull(client.getTagBackup(sid)),
+      cachedTag != null
+          ? Future<_TagBackup?>.value(cachedTag)
+          : _orNull(client.getTagBackup(sid)),
       _orNull(ref.read(vibeCloudSyncProvider).previewRestore()),
     ).wait;
+    if (tag != null) {
+      _tagBackupCache = tag;
+      _tagBackupSid = sid;
+    }
     if (!mounted) return;
     setState(() {
       _busy = null;
@@ -622,14 +643,17 @@ class _BackupPageState extends ConsumerState<BackupPage> {
 
   /// 本 App 导出的备份包:灵感库 / Vibe 自选导入,按 id 合并。
   Future<WebBackupImportOutcome?> _importLocalBackup(String path) async {
-    final file = LocalBackupFile.open(path);
+    final file = await LocalBackupFile.openAsync(path);
     try {
+      if (!mounted) return null;
       final l = context.l10n;
       final tagN = file.inspirationCount, vibeN = file.vibeCount;
       if (tagN == 0 && vibeN == 0) throw FormatException(l.fileNoEntries);
       var conflict = 0;
+      Map<String, dynamic>? preloadedInsp;
       if (tagN > 0) {
-        final j = file.inspiration();
+        final j = await file.readInspiration();
+        preloadedInsp = j;
         if (j != null) {
           conflict = ref
               .read(tagLibraryProvider.notifier)
@@ -644,6 +668,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
               .overwrite;
         }
       }
+      if (!mounted) return null;
       final picked = await showImportPicker(
         context,
         title: l.chooseImportContent,
@@ -669,7 +694,12 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       final errors = <String>[];
       if (picked.contains('tag')) {
         try {
-          final r = await backup.importInspiration(file, onProgress: _tickTag);
+          final r = await backup.importInspiration(
+            file,
+            preloaded: preloadedInsp,
+            onProgress: _tickTag,
+          );
+          preloadedInsp = null;
           rows.add((
             l.inspirationLibrary,
             l.addedUpdated(
@@ -684,6 +714,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
           errors.add('灵感库导入失败:$e');
         }
       }
+      preloadedInsp = null;
       if (picked.contains('vibe')) {
         try {
           final n = await backup.importVibes(file, onProgress: _tick);

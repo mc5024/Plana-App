@@ -13,6 +13,7 @@ import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 
 import '../../core/store/atomic_file.dart';
+import '../../core/store/cache_sweep.dart' show kShareCacheDir;
 import '../../core/store/storage_settings.dart';
 import '../../core/util/image_ops.dart';
 import '../generate/vibe_cache.dart';
@@ -53,6 +54,35 @@ Map<String, dynamic> readRawMergedSync(VibeRawSource s) {
 
 Future<Map<String, dynamic>> _readRawMergedIsolate(VibeRawSource s) =>
     Isolate.run(() => readRawMergedSync(s));
+
+Future<void> _writeVibeExportInIsolate(
+  String outPath,
+  List<VibeRawSource> sources,
+) => Isolate.run(() => _writeVibeExportSync(outPath, sources));
+
+/// 后台 isolate:单条写 .naiv4vibe,多条流式逐条写入 .naiv4vibebundle,内存峰值恒为单条。
+void _writeVibeExportSync(String outPath, List<VibeRawSource> sources) {
+  final raf = File(outPath).openSync(mode: FileMode.write);
+  try {
+    if (sources.length == 1) {
+      raf.writeFromSync(utf8.encode(jsonEncode(readRawMergedSync(sources.single))));
+      return;
+    }
+    raf.writeFromSync(
+      utf8.encode(
+        '{"identifier":"novelai-vibe-transfer-bundle","version":1,"vibes":[',
+      ),
+    );
+    for (var i = 0; i < sources.length; i++) {
+      if (i > 0) raf.writeByteSync(0x2C /* , */);
+      final raw = readRawMergedSync(sources[i]);
+      raf.writeFromSync(utf8.encode(jsonEncode(raw)));
+    }
+    raf.writeFromSync(utf8.encode(']}'));
+  } finally {
+    raf.closeSync();
+  }
+}
 
 /// 重建索引时扫出的一条,不带原图。[newEncodings] 是编码缓存里还没有的那些。
 typedef _ScannedVibe = ({
@@ -942,6 +972,28 @@ class VibeLibrary extends AsyncNotifier<List<VibeEntry>> {
       raws.add(await _readRawMerged(e));
     }
     return buildBundleText(raws);
+  }
+
+  /// 后台 isolate 流式导出单条 .naiv4vibe 或多条 .naiv4vibebundle 到缓存临时文件,
+  /// 供原生流式保存通道写出,避免大包整份驻留内存。
+  Future<File> exportToTempFile(List<VibeEntry> entries) async {
+    final sources = [for (final e in entries) await rawSourceOf(e)];
+    final dir = Directory(
+      '${(await getTemporaryDirectory()).path}/$kShareCacheDir',
+    );
+    await dir.create(recursive: true);
+    final out = File(
+      '${dir.path}/vibe_export_${DateTime.now().microsecondsSinceEpoch}.tmp',
+    );
+    try {
+      await _writeVibeExportInIsolate(out.path, sources);
+      return out;
+    } catch (_) {
+      try {
+        await out.delete();
+      } catch (_) {}
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> _readRawMerged(VibeEntry e) async =>

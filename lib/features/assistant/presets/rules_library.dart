@@ -5,6 +5,8 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -162,19 +164,31 @@ final rulesLibraryProvider =
 
 class RulesLibraryNotifier extends AsyncNotifier<RulesLibrary> {
   var _idSeq = 0;
+  Future<void> _writeChain = Future.value();
+
+  File get _file => ref.read(appStoresProvider).rulesFile;
 
   @override
   Future<RulesLibrary> build() async {
     final prefs = ref.read(prefsStoreProvider);
+    final file = _file;
     try {
+      if (await file.exists()) {
+        final j = await _readJsonFileInIsolate(file.path);
+        return RulesLibrary.fromJson(j);
+      }
       final raw = await prefs.read(key: _key);
       if (raw != null && raw.isNotEmpty) {
-        return RulesLibrary.fromJson(jsonDecode(raw));
+        final j = await _decodeJsonStringInIsolate(raw);
+        final lib = RulesLibrary.fromJson(j);
+        await _write(lib);
+        await prefs.delete(key: _key);
+        return lib;
       }
-      // 上一版每个模型存一份无名规则:迁成「导入的 NAI 5 规则」这样的预设,并且照旧在用
+      // 上一版每个模型存一份无名规则:迁成预设并移出 settings.json
       final legacy = await prefs.read(key: _legacyKey);
       if (legacy == null || legacy.isEmpty) return const RulesLibrary();
-      final j = jsonDecode(legacy);
+      final j = await _decodeJsonStringInIsolate(legacy);
       final presets = <RulesPreset>[];
       final active = <RulesFamily, String>{};
       for (final f in RulesFamily.values) {
@@ -286,7 +300,30 @@ class RulesLibraryNotifier extends AsyncNotifier<RulesLibrary> {
     await _write(next);
   }
 
-  Future<void> _write(RulesLibrary lib) => ref
-      .read(prefsStoreProvider)
-      .write(key: _key, value: jsonEncode(lib.toJson()));
+  Future<void> _write(RulesLibrary lib) {
+    final path = _file.path;
+    final payload = lib.toJson();
+    return _writeChain = _writeChain.then(
+      (_) => _writeJsonAtomicInIsolate(path, payload),
+    );
+  }
+}
+
+Future<Object?> _decodeJsonStringInIsolate(String raw) =>
+    Isolate.run(() => jsonDecode(raw));
+
+Future<Object?> _readJsonFileInIsolate(String path) =>
+    Isolate.run(() => jsonDecode(File(path).readAsStringSync()));
+
+Future<void> _writeJsonAtomicInIsolate(
+  String path,
+  Map<String, dynamic> payload,
+) => Isolate.run(() => _writeJsonAtomicSync(path, payload));
+
+void _writeJsonAtomicSync(String path, Map<String, dynamic> payload) {
+  final target = File(path);
+  target.parent.createSync(recursive: true);
+  final tmp = File('$path.tmp')
+    ..writeAsStringSync(jsonEncode(payload), flush: true);
+  tmp.renameSync(path);
 }

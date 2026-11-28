@@ -595,11 +595,7 @@ class AssistantMsg {
 
 /// 一段归档的对话。
 class ArchivedSession {
-  const ArchivedSession({
-    required this.id,
-    required this.msgs,
-    required this.at,
-  });
+  ArchivedSession({required this.id, required this.msgs, required this.at});
 
   /// = 归档时刻的 UNIX 毫秒,同时作为列表键。
   final int id;
@@ -608,18 +604,28 @@ class ArchivedSession {
   /// 最后一条消息的时间(列表按它排)。
   final int at;
 
+  late final String? _firstUserText = _computeFirstUserText();
+  late final String preview = _computePreview();
+  late final int turns = msgs.where((m) => m.role == MsgRole.user).length;
+  late final bool hasError = msgs.any((m) => m.role == MsgRole.error);
+
+  /// 这段对话最终攒出多少 tag —— 用户回头找它的真正理由,所以列表上只显示这个数。
+  /// 和结果条上「生成了 N tag」同一个数法([countTags])。
+  late final int tagCount = _computeTagCount();
+
   /// 标题取第一句用户输入。
-  String get title {
+  String get title => _firstUserText ?? l10nNow.untitledChat;
+
+  String? _computeFirstUserText() {
     for (final m in msgs) {
       if (m.role == MsgRole.user && m.text.trim().isNotEmpty) {
         return m.text.trim();
       }
     }
-    return l10nNow.untitledChat;
+    return null;
   }
 
-  /// 副行取最后一句 AI 回复。
-  String get preview {
+  String _computePreview() {
     for (final m in msgs.reversed) {
       if (m.role == MsgRole.ai && m.text.trim().isNotEmpty) {
         return m.text.trim();
@@ -628,13 +634,7 @@ class ArchivedSession {
     return '';
   }
 
-  int get turns => msgs.where((m) => m.role == MsgRole.user).length;
-
-  bool get hasError => msgs.any((m) => m.role == MsgRole.error);
-
-  /// 这段对话最终攒出多少 tag —— 用户回头找它的真正理由,所以列表上只显示这个数。
-  /// 和结果条上「生成了 N tag」同一个数法([countTags])。
-  int get tagCount {
+  int _computeTagCount() {
     for (final m in msgs.reversed) {
       final c = m.change;
       if (c != null && !c.undone) {

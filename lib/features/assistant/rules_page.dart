@@ -167,12 +167,17 @@ class RulesPresetPage extends ConsumerWidget {
 
     final RulesFile file;
     try {
-      file = decodeRulesFile(utf8.decode(bytes), fileName: picked.name);
+      file = await decodeRulesBytesAsync(bytes, fileName: picked.name);
+      if (!context.mounted) return;
     } on FormatException catch (e) {
-      hintSnack(context, e.message, icon: Icons.error_outline);
+      if (context.mounted) {
+        hintSnack(context, e.message, icon: Icons.error_outline);
+      }
       return;
     } catch (_) {
-      hintSnack(context, context.l10n.notUtf8, icon: Icons.error_outline);
+      if (context.mounted) {
+        hintSnack(context, context.l10n.notUtf8, icon: Icons.error_outline);
+      }
       return;
     }
 
