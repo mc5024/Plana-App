@@ -228,6 +228,27 @@ class EditorSettingsSheet extends ConsumerWidget {
                         s.promptBlacklist,
                       ),
                     ),
+                    settingSection(context, 'SD 转换'),
+                    SettingRow(
+                      icon: Icons.swap_horiz,
+                      title: '检测 SD 格式',
+                      desc:
+                          r'出现 (tag:1.2)、\(…\)、<lora:…>、BREAK 时，'
+                          '提示一键转为 NAI 写法',
+                      value: s.sdConvertBar,
+                      onChanged: (v) =>
+                          notifier.patch((c) => c.copyWith(sdConvertBar: v)),
+                    ),
+                    SettingRow(
+                      icon: Icons.wrap_text,
+                      title: '换行也触发转换',
+                      desc: r'换行与 \n、\r\n 等转义也算待转换，转换时改成逗号分隔',
+                      value: s.sdConvertNewlines,
+                      enabled: s.sdConvertBar,
+                      onChanged: (v) => notifier.patch(
+                        (c) => c.copyWith(sdConvertNewlines: v),
+                      ),
+                    ),
                   ],
                 ),
               ),

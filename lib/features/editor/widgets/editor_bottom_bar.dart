@@ -62,6 +62,60 @@ class PromptBlacklistBar extends StatelessWidget {
   }
 }
 
+/// 正文里有 SD 写法(开了换行开关时也包括换行)的提示:一键整串转成 NAI。
+/// 检测与转换是同一个函数(`convertSdPrompt`),提示条在 = 转换真有改动。
+class SdConvertBar extends StatelessWidget {
+  const SdConvertBar({
+    super.key,
+    required this.sdCount,
+    required this.newlineCount,
+    required this.onConvert,
+  });
+
+  final int sdCount;
+  final int newlineCount;
+  final VoidCallback onConvert;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.scheme;
+    final label = sdCount > 0 && newlineCount > 0
+        ? '检测到 $sdCount 处 SD 写法、$newlineCount 处换行'
+        : sdCount > 0
+        ? '检测到 $sdCount 处 SD 写法'
+        : '检测到 $newlineCount 处换行';
+    return Material(
+      color: scheme.tertiaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+        child: Row(
+          children: [
+            Icon(Icons.swap_horiz, size: 20, color: scheme.tertiary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: context.texts.bodyMedium!.copyWith(
+                  color: scheme.onTertiaryContainer,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: onConvert,
+              icon: const Icon(Icons.auto_fix_high, size: 19),
+              label: const Text('一键转为 NAI'),
+              style: TextButton.styleFrom(foregroundColor: scheme.tertiary),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// 编辑器底栏:正/负 tab(左)+ 展开钮(中)+ 显示形态切换、撤销(右)。
 /// 左右两条胶囊等宽、同底色、同字号,展开钮落在正中;展开钮在栏上方拉出
 /// 收藏托盘。
