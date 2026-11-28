@@ -155,6 +155,89 @@ void main() {
     expect(c.takeLostNotice(), isFalse);
   });
 
+  group('iOS:始终走 Keychain', () {
+    Future<CredentialStore> openApple(
+      PrefsStore p, {
+      FlutterSecureStorage? secure,
+    }) => CredentialStore.open(
+      p,
+      root: root,
+      secure: secure ?? const FlutterSecureStorage(),
+      apple: true,
+    );
+
+    test('Keychain 一时读不出来:不改存文件,也不提示', () async {
+      final c = await openApple(await veteran(), secure: _Broken());
+
+      expect(c.usesFile, isFalse);
+      expect(c.takeLostNotice(), isFalse);
+      expect(
+        File('${root.path}/${CredentialStore.fileName}').existsSync(),
+        isFalse,
+      );
+    });
+
+    test('Keychain 被清过(不加密备份恢复):提示一次,照旧走 Keychain、重新种暗号', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final p = await veteran();
+      final c = await openApple(p);
+
+      expect(c.usesFile, isFalse);
+      expect(c.takeLostNotice(), isTrue);
+      final mark = p.get(CredentialStore.canaryKey);
+      expect(mark, isNot('abc'));
+      expect(await keystore.read(key: CredentialStore.canaryKey), mark);
+    });
+
+    test('暗号对不上但数据都在:不提示,补种暗号', () async {
+      final p = await veteran();
+      FlutterSecureStorage.setMockInitialValues({'nai_access_keys': '[1]'});
+      final c = await openApple(p);
+
+      expect(c.usesFile, isFalse);
+      expect(c.takeLostNotice(), isFalse);
+      expect(await c.read(key: 'nai_access_keys'), '[1]');
+      expect(
+        await keystore.read(key: CredentialStore.canaryKey),
+        p.get(CredentialStore.canaryKey),
+      );
+    });
+
+    test('老版本已改存文件:搬回 Keychain,删掉文件', () async {
+      final p = await veteran();
+      await p.write(key: CredentialStore.backendKey, value: 'file');
+      final file = File('${root.path}/${CredentialStore.fileName}');
+      final old = await PrefsStore.openFile(file);
+      await old.write(key: 'nai_access_keys', value: '[1]');
+      await old.write(key: 'bot_session', value: 's');
+      FlutterSecureStorage.setMockInitialValues({});
+
+      final c = await openApple(p);
+
+      expect(c.usesFile, isFalse);
+      expect(c.takeLostNotice(), isFalse);
+      expect(await keystore.read(key: 'nai_access_keys'), '[1]');
+      expect(await keystore.read(key: 'bot_session'), 's');
+      expect(p.get(CredentialStore.backendKey), isNull);
+      expect(file.existsSync(), isFalse);
+    });
+
+    test('搬回 Keychain 写不进去:先接着用文件', () async {
+      final p = await veteran();
+      await p.write(key: CredentialStore.backendKey, value: 'file');
+      final file = File('${root.path}/${CredentialStore.fileName}');
+      await (await PrefsStore.openFile(
+        file,
+      )).write(key: 'bot_session', value: 's');
+
+      final c = await openApple(p, secure: _Broken());
+
+      expect(c.usesFile, isTrue);
+      expect(await c.read(key: 'bot_session'), 's');
+      expect(p.get(CredentialStore.backendKey), 'file');
+    });
+  });
+
   test('接入方式存在 settings.json,不进加密存储', () async {
     FlutterSecureStorage.setMockInitialValues({});
     final stores = AppStores.ephemeral();

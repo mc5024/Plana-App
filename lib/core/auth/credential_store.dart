@@ -54,14 +54,18 @@ class CredentialStore extends FlutterSecureStorage {
 
   /// 必须在 [PrefsStore.open] 之后:判定要用到它刚从加密存储迁出来的接入方式。
   /// 任何一步出意外都照旧用加密存储,不挡启动。
+  ///
+  /// [apple] 仅供测试指定平台;默认跟着 `Platform.isIOS` 走。
   static Future<CredentialStore> open(
     PrefsStore prefs, {
     Directory? root,
     FlutterSecureStorage secure = kSecureStorage,
+    bool? apple,
   }) async {
     try {
       final dir = root ?? await getApplicationSupportDirectory();
       final file = File('${dir.path}/$fileName');
+      if (apple ?? Platform.isIOS) return await _openApple(prefs, secure, file);
       if (prefs.get(backendKey) == 'file') {
         return CredentialStore._(secure, await PrefsStore.openFile(file));
       }
@@ -83,6 +87,69 @@ class CredentialStore extends FlutterSecureStorage {
     } catch (e) {
       logi('[cred] 启动检查失败,照旧用加密存储: ${e.runtimeType}');
       return CredentialStore._(secure, null);
+    }
+  }
+
+  /// iOS 的出口:**始终用 Keychain,不改存文件**。
+  ///
+  /// 上面那条退路是给安卓 Keystore「冷启动静默清空」准备的。iOS 的 Keychain
+  /// 不会这样;读失败多半是一时的(锁屏期间的 errSecInteractionNotAllowed、
+  /// 偶发的 -34018),据此永久改存明文文件不划算 —— 那份文件还会跟着 iCloud /
+  /// 电脑备份走。暗号照旧种、照旧比:对不上说明 Keychain 真被清过(典型是从
+  /// 不加密的电脑备份恢复,`settings.json` 回来了 Keychain 没回来),只提示一次。
+  ///
+  /// 老版本在 iOS 上已经改存文件的,这里搬回 Keychain,搬完删文件。
+  static Future<CredentialStore> _openApple(
+    PrefsStore prefs,
+    FlutterSecureStorage secure,
+    File file,
+  ) async {
+    if (prefs.get(backendKey) == 'file' &&
+        !await _moveBackToKeychain(prefs, secure, file)) {
+      return CredentialStore._(secure, await PrefsStore.openFile(file));
+    }
+    final mark = prefs.get(canaryKey);
+    final String? seen;
+    try {
+      seen = await secure.read(key: canaryKey);
+    } catch (e) {
+      logi('[cred] Keychain 暂时读不出来,照旧用 Keychain: ${e.runtimeType}');
+      return CredentialStore._(secure, null);
+    }
+    if (mark != null && seen == mark) return CredentialStore._(secure, null);
+    var lost = false;
+    if (mark != null) {
+      try {
+        final left = (await secure.readAll()).keys.where((k) => k != canaryKey);
+        lost = left.isEmpty && notifyPrimedIn(prefs);
+      } catch (_) {}
+      if (lost) logi('[cred] Keychain 被清过,凭据需要重新填写');
+    }
+    await _plant(prefs, secure, null);
+    return CredentialStore._(secure, null, lost: lost);
+  }
+
+  /// 文件里的凭据逐条写回 Keychain;全写进去了才清标记、删文件(中途被杀下次
+  /// 重来,写同样的值无害)。写不进去返回 false,先接着用文件。
+  static Future<bool> _moveBackToKeychain(
+    PrefsStore prefs,
+    FlutterSecureStorage secure,
+    File file,
+  ) async {
+    try {
+      final entries = (await PrefsStore.openFile(file)).snapshot();
+      for (final e in entries.entries) {
+        await secure.write(key: e.key, value: e.value);
+      }
+      await prefs.delete(key: backendKey);
+      try {
+        await file.delete();
+      } catch (_) {}
+      logi('[cred] 凭据已从本机文件搬回 Keychain(${entries.length} 项)');
+      return true;
+    } catch (e) {
+      logi('[cred] 搬回 Keychain 失败,先接着用文件: ${e.runtimeType}');
+      return false;
     }
   }
 
@@ -142,9 +209,7 @@ class CredentialStore extends FlutterSecureStorage {
     if (primed && prefs.get(kAuthModeKey) == null) {
       await prefs.write(key: kAuthModeKey, value: AuthMode.token.name);
     }
-    logi(
-      '[cred] 加密存储${wiped ? '被清过' : '写不进去'},凭据改存本机文件(救回 $rescued 项)',
-    );
+    logi('[cred] 加密存储${wiped ? '被清过' : '写不进去'},凭据改存本机文件(救回 $rescued 项)');
     return CredentialStore._(
       secure,
       store,

@@ -36,6 +36,9 @@ Future<void> main() async {
   // 启动装载持久化状态(工作台存档 + 图库索引 + 设置;失败按首启空档降级)。
   // 外观预读(首帧不闪色)现在直接取内存态 —— 设置已随 AppStores 一次读全,
   // 不再需要第二笔 I/O,也不必再解一次 Keystore。
+  // iOS:老版本存下的 Keychain 条目改成「首次解锁后可读」。要赶在设置迁移
+  // (AppStores 里的 PrefsStore)之前 —— 级别不同的条目它读不到。
+  await migrateAppleKeychainAccessibility();
   final stores = await AppStores.open();
   // 凭据出口:平时走 Keystore 加密存储,这台机留不住时改存文件。要排在 AppStores
   // 之后 —— 判定用得上它刚从加密存储迁出来的接入方式。

@@ -9,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:plana_app/core/auth/nai_keys.dart';
+import 'package:plana_app/core/auth/secure_storage.dart';
 import 'package:plana_app/core/auth/token_store.dart';
 import 'package:plana_app/core/net/nai_endpoint.dart';
 
@@ -263,6 +264,29 @@ void main() {
     });
   });
 
+  test('开机没读出列表、之后加 Key:先重读并上,不盖掉存着的那几把', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'nai_access_keys':
+          '[{"id":"k1","token":"pst-old","primary":true},'
+          '{"id":"k2","token":"pst-second"}]',
+    });
+    final c = ProviderContainer(
+      overrides: [secureStorageProvider.overrideWithValue(_FlakyOnce())],
+    );
+    addTearDown(c.dispose);
+    expect(await c.read(naiKeysStoreProvider.future), isEmpty);
+
+    await c.read(naiKeysStoreProvider.notifier).add('pst-new');
+
+    final keys = c.read(naiKeysStoreProvider).value!;
+    expect(keys.map((k) => k.token), ['pst-old', 'pst-second', 'pst-new']);
+    expect(keys.first.primary, isTrue, reason: '主账号仍是原来那把');
+    final stored = await const FlutterSecureStorage().read(
+      key: 'nai_access_keys',
+    );
+    expect(stored, contains('pst-old'));
+  });
+
   group('对老接口的兼容', () {
     test('tokenProvider = 主账号;naiKeysProvider = 全部', () async {
       final c = _container();
@@ -441,4 +465,26 @@ void main() {
     expect(naiKeyTitle(a), '主号');
     expect(naiKeyTitle(b), '…123456');
   });
+}
+
+/// 头一次读抛(开机那会儿 Keychain 还没就绪),之后正常。
+class _FlakyOnce extends FlutterSecureStorage {
+  var _failed = false;
+
+  @override
+  Future<String?> read({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) {
+    if (!_failed) {
+      _failed = true;
+      throw StateError('keychain');
+    }
+    return super.read(key: key);
+  }
 }
