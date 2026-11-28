@@ -6022,6 +6022,12 @@ abstract class AppLocalizations {
   /// **'没有可分享的图片'**
   String get nothingToShare;
 
+  /// No description provided for @shareFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'分享面板没能打开,请重试'**
+  String get shareFailed;
+
   /// No description provided for @backToHistory.
   ///
   /// In zh, this message translates to:

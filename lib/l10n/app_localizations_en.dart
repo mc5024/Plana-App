@@ -3667,6 +3667,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get nothingToShare => 'No images to share';
 
   @override
+  String get shareFailed => 'Couldn\'t open the share sheet. Please try again';
+
+  @override
   String get backToHistory => 'Back to History';
 
   @override

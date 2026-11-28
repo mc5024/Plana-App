@@ -3380,6 +3380,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get nothingToShare => '没有可分享的图片';
 
   @override
+  String get shareFailed => '分享面板没能打开,请重试';
+
+  @override
   String get backToHistory => '返回历史';
 
   @override

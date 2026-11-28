@@ -8,10 +8,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:share_plus/share_plus.dart' show XFile;
 
 import '../../core/store/app_stores.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/share_sheet.dart';
 import '../../core/util/gallery_save.dart';
 import '../../core/util/file_read.dart';
 import '../../core/util/image_pick.dart';
@@ -230,7 +231,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
     hintSnack(context, '已保存 $saved 张到相册', icon: Icons.check_circle_outline);
   }
 
-  Future<void> _shareSelected() async {
+  Future<void> _shareSelected({Rect? origin}) async {
     final ids = _selected.toSet();
     if (ids.isEmpty || _busy) return;
     setState(() => _busy = true);
@@ -258,7 +259,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
       hintSnack(context, '没有可分享的图片', icon: Icons.error_outline);
       return;
     }
-    await SharePlus.instance.share(ShareParams(files: files));
+    await shareFiles(context, files, origin: origin);
   }
 
   Future<void> _setCategory() async {
@@ -824,7 +825,13 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
                 label: Text(_selected.length == visible.length ? '取消全选' : '全选'),
               ),
               _actionPill(Icons.download_outlined, '保存', _saveSelected),
-              _actionPill(Icons.share_outlined, '分享', _shareSelected),
+              Builder(
+                builder: (pill) => _actionPill(
+                  Icons.share_outlined,
+                  '分享',
+                  () => _shareSelected(origin: shareOriginOf(pill)),
+                ),
+              ),
               _actionPill(Icons.folder_outlined, '分类', _setCategory),
               _actionPill(Icons.star_outline, '收藏', () {
                 final allFavorite = _selected.every(

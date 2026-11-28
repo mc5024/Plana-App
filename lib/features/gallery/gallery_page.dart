@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:share_plus/share_plus.dart';
+import '../../core/ui/share_sheet.dart';
 
 import '../../core/store/app_stores.dart';
 import '../../core/theme/app_skin.dart';
@@ -192,7 +192,7 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
       settings: settings,
     );
     if (!mounted || prepared.files.isEmpty) return;
-    await SharePlus.instance.share(ShareParams(files: prepared.files));
+    await shareFiles(context, prepared.files);
   }
 
   @override

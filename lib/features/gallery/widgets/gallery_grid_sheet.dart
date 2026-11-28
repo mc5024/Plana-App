@@ -15,7 +15,7 @@ import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
-import 'package:share_plus/share_plus.dart';
+import '../../../core/ui/share_sheet.dart';
 
 import '../../../core/store/app_stores.dart';
 import '../../../core/store/ui_prefs.dart';
@@ -2290,9 +2290,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
         final r = _resultOf(id);
         if (r == null) return;
         nav.pop();
-        unawaited(
-          nav.push(sharedAxisRoute(ResultDetailPage(result: r))),
-        );
+        unawaited(nav.push(sharedAxisRoute(ResultDetailPage(result: r))));
       case 'import':
         await _importOne(id);
       case 'save':
@@ -2404,7 +2402,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   /// 分享:按保存设置处理后落进缓存,交给系统分享面板(管线见
   /// [prepareShareFiles],胶片条的上滑分享也走那条)。
   /// [only] 指定就只分享这几张(长按菜单那条单张的路),否则分享多选选中的。
-  Future<void> _sharePicked({Set<String>? only}) async {
+  Future<void> _sharePicked({Set<String>? only, Rect? origin}) async {
     final want = only ?? _picked;
     final items = [
       for (final r in ref.read(galleryProvider).results)
@@ -2438,7 +2436,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
       );
       return;
     }
-    await SharePlus.instance.share(ShareParams(files: prep.files));
+    await shareFiles(context, prep.files, origin: origin);
     if (prep.failed > 0 && mounted) {
       hintSnack(
         context,
@@ -3246,35 +3244,42 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                       child: Row(
                                         children: [
                                           Expanded(
-                                            child: OutlinedButton.icon(
-                                              style: _subActBtn,
-                                              onPressed: canAct
-                                                  ? () => _sharePicked()
-                                                  : null,
-                                              icon: _sharing
-                                                  ? const SizedBox(
-                                                      width: 15,
-                                                      height: 15,
-                                                      child:
-                                                          CircularProgressIndicator(
-                                                            strokeWidth: 2,
-                                                          ),
-                                                    )
-                                                  : const Icon(
-                                                      Icons.ios_share,
-                                                      size: 17,
-                                                    ),
-                                              label: _sharing
-                                                  ? _progressLabel(
-                                                      (done) => context.l10n
-                                                          .preparingProgress(
-                                                            done,
-                                                            _saveTotal,
-                                                          ),
-                                                    )
-                                                  : _fitLabel(
-                                                      context.l10n.share,
-                                                    ),
+                                            child: Builder(
+                                              // 分享面板在 iPad 上要指着这颗按钮弹(见 shareFiles)
+                                              builder: (btn) => OutlinedButton.icon(
+                                                style: _subActBtn,
+                                                onPressed: canAct
+                                                    ? () => _sharePicked(
+                                                        origin: shareOriginOf(
+                                                          btn,
+                                                        ),
+                                                      )
+                                                    : null,
+                                                icon: _sharing
+                                                    ? const SizedBox(
+                                                        width: 15,
+                                                        height: 15,
+                                                        child:
+                                                            CircularProgressIndicator(
+                                                              strokeWidth: 2,
+                                                            ),
+                                                      )
+                                                    : const Icon(
+                                                        Icons.ios_share,
+                                                        size: 17,
+                                                      ),
+                                                label: _sharing
+                                                    ? _progressLabel(
+                                                        (done) => context.l10n
+                                                            .preparingProgress(
+                                                              done,
+                                                              _saveTotal,
+                                                            ),
+                                                      )
+                                                    : _fitLabel(
+                                                        context.l10n.share,
+                                                      ),
+                                              ),
                                             ),
                                           ),
                                           const SizedBox(width: _actGap),
