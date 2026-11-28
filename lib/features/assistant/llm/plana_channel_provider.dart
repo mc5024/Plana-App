@@ -8,6 +8,8 @@ import 'dart:math';
 
 import 'package:http/http.dart' as http;
 
+import '../../../core/app_info.dart' show kAppVersion;
+import '../../../core/net/backend_http.dart' show kAppVersionHeader;
 import '../../../l10n/l10n.dart';
 import '../assistant_settings.dart' show ThinkLevel;
 import '../domain/agent_event.dart' show AgentFailure;
@@ -91,6 +93,7 @@ class PlanaChannelProvider implements LlmProvider {
       ..headers.addAll({
         'Content-Type': 'application/json',
         'Accept': 'text/event-stream',
+        kAppVersionHeader: kAppVersion,
         if (sessionId.isNotEmpty) 'Authorization': 'Bearer $sessionId',
       })
       ..bodyBytes = utf8.encode(jsonEncode(requestBody(request)));

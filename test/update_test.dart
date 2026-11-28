@@ -139,12 +139,12 @@ void main() {
   });
 
   group('fetchLatestRelease', () {
-    final asked = <Uri>[];
+    final asked = <http.Request>[];
     Future<GithubRelease?> fetch(int status, {String body = '[]'}) =>
         http.runWithClient(
           () => fetchLatestRelease('1.0.0', base: 'https://b.test'),
           () => MockClient((req) async {
-            asked.add(req.url);
+            asked.add(req);
             return http.Response(body, status);
           }),
         );
@@ -157,10 +157,11 @@ void main() {
       ),
     );
 
-    test('200 且无更新 → null;查的是后端而不是 GitHub', () async {
+    test('200 且无更新 → null;查的是后端并携带当前版本头', () async {
       asked.clear();
       expect(await fetch(200), isNull);
-      expect(asked.single.toString(), 'https://b.test/api/app/releases');
+      expect(asked.single.url.toString(), 'https://b.test/api/app/releases');
+      expect(asked.single.headers['X-App-Version'], '1.0.0');
     });
 
     test('有新版 → 下载地址是后端直链', () async {

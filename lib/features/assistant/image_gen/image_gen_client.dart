@@ -9,6 +9,8 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart' show MediaType;
 
+import '../../../core/app_info.dart' show kAppVersion;
+import '../../../core/net/backend_http.dart' show kAppVersionHeader;
 import '../../../l10n/l10n.dart';
 import '../custom_endpoint.dart';
 import '../domain/agent_event.dart' show AgentFailure;
@@ -140,6 +142,7 @@ class PlanaImageClient implements ImageGenClient {
         'Content-Type': 'application/json',
         'Accept': 'text/event-stream',
         'Authorization': 'Bearer $sessionId',
+        kAppVersionHeader: kAppVersion,
       })
       ..bodyBytes = utf8.encode(
         jsonEncode({

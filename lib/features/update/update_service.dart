@@ -18,6 +18,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import '../../core/net/backend_config.dart' show kDefaultBackendBase;
+import '../../core/net/backend_http.dart' show kAppVersionHeader;
 import '../../core/store/prefs_store.dart';
 import '../../core/util/log.dart';
 import '../../l10n/l10n.dart';
@@ -193,7 +194,10 @@ Future<GithubRelease?> fetchLatestRelease(
   if (current.isEmpty) return null;
   try {
     final resp = await http
-        .get(Uri.parse('$base/api/app/releases'))
+        .get(
+          Uri.parse('$base/api/app/releases'),
+          headers: {kAppVersionHeader: current},
+        )
         .timeout(const Duration(seconds: 15));
     if (resp.statusCode != 200) {
       throw UpdateException(l10nNow.updateHttpFailed(resp.statusCode));

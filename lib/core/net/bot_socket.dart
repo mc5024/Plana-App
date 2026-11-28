@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../app_info.dart' show kAppVersion;
 import '../util/log.dart';
+import 'backend_http.dart' show kAppVersionHeader;
 
 /// 一个任务在 [BotSocket] 上的订阅。
 class BotSubscription {
@@ -148,7 +150,10 @@ class BotSocket {
     final url = '${base.replaceFirst(RegExp(r'^http'), 'ws')}/ws/bot';
     final WebSocket ws;
     try {
-      ws = await WebSocket.connect(url).timeout(_connectTimeout);
+      ws = await WebSocket.connect(
+        url,
+        headers: {kAppVersionHeader: kAppVersion},
+      ).timeout(_connectTimeout);
     } catch (e) {
       logi('[bot-ws] 连接失败: $e');
       _scheduleReconnect();

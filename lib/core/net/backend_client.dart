@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
+import '../app_info.dart' show kAppVersion;
 import '../util/log.dart';
 import 'backend_config.dart';
 import 'backend_http.dart';
@@ -1278,6 +1279,30 @@ class BackendClient {
 
   static final _b64 = RegExp(r'^[A-Za-z0-9+/]+={0,2}$');
 
+  static int _b64Sextet(int c) {
+    if (c >= 0x41 && c <= 0x5A) return c - 0x41; // A-Z
+    if (c >= 0x61 && c <= 0x7A) return c - 0x61 + 26; // a-z
+    if (c >= 0x30 && c <= 0x39) return c - 0x30 + 52; // 0-9
+    if (c == 0x2B) return 62; // +
+    if (c == 0x2F) return 63; // /
+    return -1;
+  }
+
+  /// 校验标准 Base64 尾部的未使用填充位是否为 0（等价于 encode(decode(v)) == v，无需整串重编码）。
+  static bool _isCanonicalBase64Tail(String v) {
+    final n = v.length;
+    if (n < 4) return false;
+    if (v.codeUnitAt(n - 1) != 0x3D) return true; // 无 '='
+    if (v.codeUnitAt(n - 2) == 0x3D) {
+      // '==' 结尾：前一个字符低 4 位须为 0
+      final s = _b64Sextet(v.codeUnitAt(n - 3));
+      return s >= 0 && (s & 0xF) == 0;
+    }
+    // '=' 结尾：前一个字符低 2 位须为 0
+    final s = _b64Sextet(v.codeUnitAt(n - 2));
+    return s >= 0 && (s & 0x3) == 0;
+  }
+
   /// 把 [v] 里的长 base64 串(图片、Vibe 编码)抽进 [parts],原处换成 `@part:名字`
   /// 或 `@cache:sha256`(命中 [knownHashes] 时省去重传)。同一串只抽一份。
   static Object? _extractParts(
@@ -1290,11 +1315,20 @@ class BackendClient {
     Set<String>? uploadedHashes,
   }) {
     if (v is String) {
-      if (v.length < 1024 || v.length % 4 != 0 || !_b64.hasMatch(v)) return v;
+      if (v.length < 1024 ||
+          v.length % 4 != 0 ||
+          !_isCanonicalBase64Tail(v) ||
+          !_b64.hasMatch(v)) {
+        return v;
+      }
       final hit = seen[v];
       if (hit != null) return hit;
-      final bytes = base64Decode(v);
-      if (base64Encode(bytes) != v) return v;
+      final Uint8List bytes;
+      try {
+        bytes = base64Decode(v);
+      } on FormatException {
+        return v;
+      }
       if (trackHash) {
         final hash = sha256.convert(bytes).toString();
         if (knownHashes.contains(hash)) {
@@ -2861,6 +2895,7 @@ class BackendClient {
     });
     final req = http.MultipartRequest('POST', _u('/lora/upload'))
       ..headers['Authorization'] = 'Bearer $sessionId'
+      ..headers[kAppVersionHeader] = kAppVersion
       ..fields['display_name'] = displayName
       ..fields['trigger_words'] = jsonEncode(triggerGroups)
       ..fields['lora_type'] = type
