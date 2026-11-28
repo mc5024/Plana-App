@@ -6,9 +6,10 @@
 
 当前刻意不伪装支持以下能力：
 
-- App 切到后台后继续维持 NovelAI 流式 HTTP 或后端 WebSocket；
+- App 切到后台后**长时间**维持 NovelAI 流式 HTTP 或后端 WebSocket（切走时会向系统申请一段
+  收尾时间，把在跑的这张收完；循环 / 队列在后台不派新单，回前台再继续）；
 - iOS Live Activity / Dynamic Island；
-- 从 GitHub Release 下载 Android APK 的应用内更新流程；
+- 应用内下载安装更新（「检查更新」只查本仓库 Releases 并打开 Release 页，IPA 需自行重签）；
 - 「我的 → 备份」里的 Google 云端硬盘备份（需要在 Info.plist 配 GIDClientID 与回调 URL scheme，未配置时点连接会闪退；iOS 请用 iCloud 同步）。
 
 当前 iOS 前台版另外提供：本地图库（自动汇总生成历史，也支持照片/Files 导入、元数据搜索、分类、收藏、集合与批量操作）、
@@ -104,6 +105,10 @@ shasum -a 256 build/ios/Plana-App-unsigned.ipa > build/ios/Plana-App-unsigned.sh
 
 该 IPA 未签名，需用 Sideloadly、AltStore 等工具，以自己的 Apple ID 重签安装。
 本地构建完成后可将 IPA 与 SHA-256 文件上传到 GitHub Releases。
+
+**Release 的 tag 用 `ios-v<版本>-<构建号>`**（如 `ios-v1.2.5-25`，即 pubspec 的
+`version: 1.2.5+25`）。App 内「检查更新」查本仓库的 Releases，按版本号、再按构建号判断
+有没有新版；同一版本重新发包请升构建号，否则已装的包看不出它是新的。
 
 ## 首轮真机检查
 

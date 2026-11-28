@@ -208,6 +208,49 @@ void main() {
     });
   });
 
+  group('iOS 移植版的 Release', () {
+    Map<String, dynamic> rel(String tag, {bool pre = false}) => {
+      'tag_name': tag,
+      'name': '',
+      'body': '',
+      'html_url': 'https://github.com/x/y/releases/tag/$tag',
+      'prerelease': pre,
+    };
+
+    test('版本更大 → 新;多条里挑最新的那条', () {
+      final r = pickNewerIos('1.2.3', 23, [
+        rel('ios-v1.2.6-26'),
+        rel('ios-v1.2.5-25-20261127-2'),
+        rel('ios-v1.2.3-23-20261115'),
+      ]);
+      expect(r?.tag, 'ios-v1.2.6-26');
+      expect(r?.downloadUrl, r?.url, reason: '没有直链,打开 Release 页');
+    });
+
+    test('同版本:构建号更大才算新;老的带日期后缀的 tag 也认', () {
+      expect(
+        pickNewerIos('1.2.5', 25, [rel('ios-v1.2.5-25-20261127-2')]),
+        isNull,
+      );
+      expect(
+        pickNewerIos('1.2.5', 25, [rel('ios-v1.2.5-26')])?.tag,
+        'ios-v1.2.5-26',
+      );
+    });
+
+    test('预发布与不合格式的 tag(pre、pre-beta)跳过', () {
+      expect(
+        pickNewerIos('1.2.5', 25, [
+          rel('pre-beta', pre: true),
+          rel('pre'),
+          rel('v9.9.9'),
+          rel('ios-v9.0.0-90-20270101', pre: true),
+        ]),
+        isNull,
+      );
+    });
+  });
+
   test('更新说明按块切:标题 / 粗体小标题 / 列表 / 正文', () {
     // 照 v1.1.0 的写法,GitHub 存的是 \r\n
     const raw =

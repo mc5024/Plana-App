@@ -47,6 +47,10 @@ const kQqGroupId = '1078261982';
 /// 仓库名写在后端(server/backend/routes/app_download.py 的 APP_REPO),换仓库两边一起改。
 const kGithubRepo = 'mc5024/Plana-App';
 
+/// iOS 移植版的仓库(`owner/repo`):未签名 IPA 发在它的 Releases 里。iOS 上
+/// 「检查更新」直接查它的 GitHub Releases(后端那份列表只有安卓 APK)。
+const kIosReleaseRepo = 'StingGrey/Plana-App-ios';
+
 /// 本项目的许可证。GPL-3.0:分发修改版(含打包成 APK 分发)必须同样开源。
 const kLicense = 'GPL-3.0';
 const kLicenseUrl = 'https://www.gnu.org/licenses/gpl-3.0.html';
