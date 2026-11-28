@@ -5,7 +5,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show setEquals, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
@@ -1134,15 +1134,20 @@ class BackendClient {
     if (bearer != null) 'Authorization': 'Bearer $bearer',
   };
 
+  /// [abort] 给了就在超时时掐断请求:`.timeout` 本身只是不等了,字节还在后台
+  /// 接着往上推 —— 带幂等键的出图紧接着重发一份,两份抢同一条上行,弱网下
+  /// 重发那份多半也超时。
   Future<Map<String, dynamic>> _handle(
     Future<http.Response> Function() send, {
     Duration? timeout,
+    Completer<void>? abort,
   }) async {
     if (baseUrl.isEmpty) throw BackendException('未配置后端地址');
     final http.Response resp;
     try {
       resp = await send().timeout(timeout ?? _timeout);
     } on TimeoutException {
+      if (abort != null && !abort.isCompleted) abort.complete();
       throw BackendException('连接后端超时,请检查地址与网络');
     } catch (_) {
       throw BackendException('无法连接后端,请检查地址与网络');
@@ -1199,16 +1204,71 @@ class BackendClient {
     Map<String, dynamic>? body,
     String? bearer,
     Duration? timeout,
-  ]) {
+  ]) => _sendJson('POST', path, body, bearer, timeout);
+
+  Future<Map<String, dynamic>> _sendJson(
+    String method,
+    String path,
+    Map<String, dynamic>? body,
+    String? bearer,
+    Duration? timeout,
+  ) async {
     // 先编码再发:拿到实际体积才能挑超时,也省掉 http 内部再编一遍。
-    final payload = jsonEncode(body ?? const <String, dynamic>{});
+    final payload = await _encodeJson(body ?? const <String, dynamic>{});
     if (payload.length > 512 * 1024) {
-      logi('[net] POST $path body=${payload.length >> 10}KB');
+      logi('[net] $method $path body=${payload.length >> 10}KB');
     }
+    final abort = Completer<void>();
     return _handle(
-      () => _http.post(_u(path), headers: _headers(bearer), body: payload),
+      () async => http.Response.fromStream(
+        await _http.send(
+          http.AbortableRequest(method, _u(path), abortTrigger: abort.future)
+            ..headers.addAll(_headers(bearer))
+            ..bodyBytes = payload,
+        ),
+      ),
       timeout: _sendTimeout(payload.length, timeout),
+      abort: abort,
     );
+  }
+
+  /// 请求体超过这个量(按字符粗估)就放后台 isolate 编码。
+  static const _bigBody = 256 * 1024;
+
+  static final _utf8Json = JsonUtf8Encoder();
+
+  /// 请求体 → UTF-8 JSON 字节,一步到位(不先拼一个 String 再编一遍 UTF-8)。
+  /// 大的(灵感库备份、Vibe 上传、带图的 JSON 出图)放后台 isolate:几十 MB 的
+  /// 串在 UI 线程上逐字转义要卡掉好几帧。
+  static Future<Uint8List> _encodeJson(Map<String, dynamic> body) {
+    Uint8List enc() {
+      final b = _utf8Json.convert(body);
+      return b is Uint8List ? b : Uint8List.fromList(b);
+    }
+
+    if (_roughSize(body, 0) < _bigBody) return Future.value(enc());
+    return Isolate.run(enc);
+  }
+
+  /// 粗估 [v] 里字符串的总长;一过 [_bigBody] 就不再往下数。
+  static int _roughSize(Object? v, int acc) {
+    if (acc >= _bigBody) return acc;
+    if (v is String) return acc + v.length;
+    if (v is Map) {
+      for (final e in v.values) {
+        acc = _roughSize(e, acc + 8);
+        if (acc >= _bigBody) break;
+      }
+      return acc;
+    }
+    if (v is List) {
+      for (final e in v) {
+        acc = _roughSize(e, acc + 4);
+        if (acc >= _bigBody) break;
+      }
+      return acc;
+    }
+    return acc + 8;
   }
 
   /// 没有分片提交入口的后端(旧版),之后直接走 JSON。
@@ -1348,7 +1408,12 @@ class BackendClient {
     Map<String, Uint8List> parts,
     String? bearer,
   ) {
-    final req = http.MultipartRequest('POST', _u(path));
+    final abort = Completer<void>();
+    final req = http.AbortableMultipartRequest(
+      'POST',
+      _u(path),
+      abortTrigger: abort.future,
+    );
     if (bearer != null) req.headers['Authorization'] = 'Bearer $bearer';
     var size = 0;
     parts.forEach((name, bytes) {
@@ -1376,6 +1441,7 @@ class BackendClient {
     return _handle(
       () async => http.Response.fromStream(await _http.send(req)),
       timeout: _sendTimeout(size, null),
+      abort: abort,
     );
   }
 
@@ -1393,13 +1459,7 @@ class BackendClient {
     Map<String, dynamic>? body,
     String? bearer,
     Duration? timeout,
-  ]) {
-    final payload = jsonEncode(body ?? const <String, dynamic>{});
-    return _handle(
-      () => _http.put(_u(path), headers: _headers(bearer), body: payload),
-      timeout: _sendTimeout(payload.length, timeout),
-    );
-  }
+  ]) => _sendJson('PUT', path, body, bearer, timeout);
 
   /// 发起授权码(标记来源 app,授权成功时 Bot 提示会显示「NovelAI App」)。
   /// → (6 位大写 hex code, 有效期秒数)
@@ -1457,6 +1517,20 @@ class BackendClient {
     };
     final cacheScope = _partCacheScope(sessionId);
     var cacheHits = 0;
+    // 抽分片(base64 解码 + 逐片 sha256)是重活:超时重发时已知缓存没变就复用上次的结果
+    Set<String>? lastKnown;
+    Future<_Extracted>? lastExtract;
+    Future<_Extracted> extract(Set<String> known) {
+      final hit = lastExtract;
+      if (hit != null && setEquals(lastKnown, known)) return hit;
+      lastKnown = known;
+      return lastExtract = _extractPartsInIsolate(
+        body,
+        knownHashes: known,
+        trackHash: usePartCache,
+      );
+    }
+
     Future<Map<String, dynamic>> submit() async {
       if (!_noMultipart.contains(baseUrl)) {
         var retriedCache = false;
@@ -1464,11 +1538,7 @@ class BackendClient {
           final known = usePartCache
               ? _knownPartHashes(cacheScope)
               : const <String>{};
-          final extracted = await _extractPartsInIsolate(
-            body,
-            knownHashes: known,
-            trackHash: usePartCache,
-          );
+          final extracted = await extract(known);
           if (extracted.parts.isEmpty && extracted.usedCache.isEmpty) break;
           try {
             final res = await _postMultipart(
@@ -2371,16 +2441,19 @@ class BackendClient {
     if (binary) {
       r = await _upscaleBinary(sessionId, image, fields, timeout);
     } else {
+      // 原图与 4× 结果都是几到几十 MB,base64 编解码放后台 isolate
       final j = await _postJson(
         '/upscale',
-        {'image': base64Encode(image), ...fields},
+        {'image': await Isolate.run(() => base64Encode(image)), ...fields},
         sessionId,
         timeout,
       );
       final out = j['image'];
       r = (
         success: j['success'] == true,
-        image: out is String && out.isNotEmpty ? base64Decode(out) : null,
+        image: out is String && out.isNotEmpty
+            ? await Isolate.run(() => base64Decode(out))
+            : null,
         message: (j['message'] as String?) ?? '',
       );
     }
@@ -2928,15 +3001,14 @@ final backendClientProvider = Provider<BackendClient>((ref) {
 });
 
 /// 后台 isolate:抽出 [body] 里的长 base64 串(见 [BackendClient._extractParts])。
-Future<
-  ({
-    Map<String, dynamic> body,
-    Map<String, Uint8List> parts,
-    Set<String> usedCache,
-    Set<String> uploadedHashes,
-  })
->
-_extractPartsInIsolate(
+typedef _Extracted = ({
+  Map<String, dynamic> body,
+  Map<String, Uint8List> parts,
+  Set<String> usedCache,
+  Set<String> uploadedHashes,
+});
+
+Future<_Extracted> _extractPartsInIsolate(
   Map<String, dynamic> body, {
   Set<String> knownHashes = const {},
   bool trackHash = false,
@@ -2963,5 +3035,7 @@ _extractPartsInIsolate(
   );
 });
 
+/// 字节直接解成 JSON(UTF-8 解码与 JSON 解析融成一步):不先拼出一个几十 MB 的
+/// String —— 带中文时那是两字节一字符,峰值内存再翻一倍。
 Future<Object?> _jsonOfBytesInIsolate(Uint8List bytes) =>
-    Isolate.run(() => jsonDecode(utf8.decode(bytes)));
+    Isolate.run(() => utf8.decoder.fuse(json.decoder).convert(bytes));

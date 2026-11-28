@@ -88,9 +88,30 @@ class BotSocket {
     _foreground = foreground;
     if (foreground) {
       _idle?.cancel();
+      _reviveAfterResume();
     } else if (_subs.isEmpty) {
       _armIdle();
     }
+  }
+
+  /// 回到前台时先看连接还活不活。
+  ///
+  /// iOS 挂起期间对面早把连接断了,本地 readyState 却还是 open —— 不查的话要等
+  /// 下一轮心跳(两轮多)或订阅确认超时(5 秒)才发现,回到前台点的第一单白等。
+  /// 已经断开、退避定时器还在等的,也立刻重连,不再等退避。
+  void _reviveAfterResume() {
+    if (!_wanted || _base.isEmpty || _sid.isEmpty) return;
+    if (isOpen) {
+      if (DateTime.now().difference(_lastRx) > _heartbeatEvery * 2.4) {
+        logi('[bot-ws] 回到前台时连接已无应答,重连');
+        _restart();
+      }
+      return;
+    }
+    if (_connecting != null) return;
+    _reconnect?.cancel();
+    _reconnectDelay = 1;
+    unawaited(_ensure(_base, _sid));
   }
 
   /// 订阅 [taskId] 的进度与结果。连接没好时先记下,连上后补发。
@@ -147,10 +168,13 @@ class BotSocket {
     final sid = _sid;
     final url = '${base.replaceFirst(RegExp(r'^http'), 'ws')}/ws/bot';
     final WebSocket ws;
+    final connecting = WebSocket.connect(url);
     try {
-      ws = await WebSocket.connect(url).timeout(_connectTimeout);
+      ws = await connecting.timeout(_connectTimeout);
     } catch (e) {
       logi('[bot-ws] 连接失败: $e');
+      // 超时只是不等了,握手可能稍后才成:那条没人要,连上就关,别一直挂着
+      unawaited(connecting.then((late) => late.close(), onError: (_) {}));
       _scheduleReconnect();
       return;
     }
