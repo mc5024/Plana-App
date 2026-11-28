@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/live_progress/live_progress.dart';
+import '../../core/platform/background_task.dart';
 import '../shell/shell_state.dart';
 import 'gen_queue.dart';
 import 'generate_state.dart';
@@ -78,6 +79,10 @@ class LoopNotifier extends Notifier<LoopStatus> {
     // 才发现第一张就挂了),而且会把 20 条的池子上限一次撑满。
     Future<void> worker() async {
       while (ok && !state.stopping && (total == 0 || dispatched < total)) {
+        // iOS 在后台时先不派:新请求活不过挂起,白扣点还会因失败把循环停掉
+        await untilForeground(cancelled: () => state.stopping);
+        // 等的这段别的 worker 可能已经投满或失败了
+        if (!ok || state.stopping || (total != 0 && dispatched >= total)) break;
         // 每张重读来源画布那组内容(切去别的画布改的不串进来);张数等全局
         // 设置取当前的。
         prompts =

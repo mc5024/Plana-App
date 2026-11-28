@@ -8,6 +8,7 @@ class SceneDelegate: FlutterSceneDelegate, UIDropInteractionDelegate {
   private var imageDropInteraction: UIDropInteraction?
   private var cloudFolderBridge: CloudFolderBridge?
   private var documentExportBridge: DocumentExportBridge?
+  private var backgroundTaskBridge: BackgroundTaskBridge?
 
   override func scene(
     _ scene: UIScene,
@@ -31,6 +32,7 @@ class SceneDelegate: FlutterSceneDelegate, UIDropInteractionDelegate {
     installImageDropInteraction()
     installCloudFolderBridge()
     installDocumentExportBridge()
+    installBackgroundTaskBridge()
   }
 
   private func installCloudFolderBridge() {
@@ -45,6 +47,13 @@ class SceneDelegate: FlutterSceneDelegate, UIDropInteractionDelegate {
           let controller = window?.rootViewController as? FlutterViewController
     else { return }
     documentExportBridge = DocumentExportBridge(controller: controller)
+  }
+
+  private func installBackgroundTaskBridge() {
+    guard backgroundTaskBridge == nil,
+          let controller = window?.rootViewController as? FlutterViewController
+    else { return }
+    backgroundTaskBridge = BackgroundTaskBridge(messenger: controller.binaryMessenger)
   }
 
   private func installImageDropInteraction() {
@@ -608,5 +617,50 @@ final class DocumentExportBridge: NSObject, UIDocumentPickerDelegate,
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
     guard presentationController.presentedViewController === activePicker else { return }
     finish(nil)
+  }
+}
+
+/// 后台收尾时间(Dart 侧 `BackgroundTask`)。
+///
+/// 切走 App 后系统几秒内就挂起进程,在途的出图流 / WebSocket 当场断掉。每条在跑的
+/// 任务各申请一段(begin 返回编号,end 交还),系统给的时间用完前由
+/// expirationHandler 自动交还 —— 不交还的话系统会直接杀掉进程。
+final class BackgroundTaskBridge {
+  private let channel: FlutterMethodChannel
+  private var tasks: [Int: UIBackgroundTaskIdentifier] = [:]
+  private var nextId = 1
+
+  init(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "plana/background_task", binaryMessenger: messenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { return result(FlutterMethodNotImplemented) }
+      switch call.method {
+      case "begin":
+        result(self.begin(name: call.arguments as? String ?? "plana"))
+      case "end":
+        if let id = call.arguments as? Int { self.end(id) }
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  /// 申请不到(系统不给)返回 nil,Dart 侧当没申请。
+  private func begin(name: String) -> Int? {
+    let id = nextId
+    nextId += 1
+    let task = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+      // 时间到:必须在这里同步交还,否则系统按违规直接杀进程
+      self?.end(id)
+    }
+    if task == .invalid { return nil }
+    tasks[id] = task
+    return id
+  }
+
+  private func end(_ id: Int) {
+    guard let task = tasks.removeValue(forKey: id) else { return }
+    UIApplication.shared.endBackgroundTask(task)
   }
 }

@@ -23,6 +23,7 @@ import '../../core/auth/nai_keys.dart';
 import '../../core/net/nai_gate.dart';
 import '../../core/net/nai_client.dart';
 import '../../core/net/nai_key_status.dart';
+import '../../core/platform/background_task.dart';
 import '../../core/store/app_stores.dart';
 import '../../core/util/image_ops.dart';
 import '../../core/util/transparency.dart';
@@ -453,6 +454,7 @@ class GenerationNotifier extends Notifier<GenPool> {
     if (firstOfBatch && !_inFlow) {
       ref.read(shellIndexProvider.notifier).select(kTabGallery);
     }
+    final bg = BackgroundTask.begin('upscale');
     try {
       final r = await upscaleNai(
         ref,
@@ -489,6 +491,7 @@ class GenerationNotifier extends Notifier<GenPool> {
     } finally {
       _upscales.remove(job.id);
       _remove(job.id);
+      bg.end();
     }
   }
 
@@ -651,6 +654,8 @@ class GenerationNotifier extends Notifier<GenPool> {
     final freeOn = isBot ? null : _freeOn(s);
     // 免费尺寸的 V5 吃的是落到的那个号的额度,跑完它的读数就旧了(见 finally)。
     final drainsQuota = freeOn != null && isNai5Model(s.params.model);
+    // iOS 切到后台时向系统要一段收尾时间,在途这张别被挂起掐断(见 BackgroundTask)
+    final bg = BackgroundTask.begin('generate');
 
     try {
       // 等位:bot 5 条(池内计数);直连按 Key 数,且要和图库超分、标签预览
@@ -706,6 +711,7 @@ class GenerationNotifier extends Notifier<GenPool> {
         ref.read(naiGateProvider).release(run.slot);
       }
       _remove(job.id); // 各分支正常都已摘掉,这里兜住异常路径不留幽灵卡
+      bg.end();
     }
   }
 

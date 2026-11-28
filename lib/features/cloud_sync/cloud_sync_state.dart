@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/platform/background_task.dart';
 import '../../core/platform/cloud_folder.dart';
 import '../../core/platform/platform_support.dart';
 import '../../core/store/app_stores.dart';
@@ -297,14 +298,18 @@ class CloudSyncNotifier extends Notifier<CloudSyncState> {
     );
     try {
       final engine = await _engineFor();
-      final report = await engine.run(
-        pull: state.settings.pull,
-        restoreAll: restoreAll,
-        onProgress: (phase, done, total) {
-          if (ref.mounted) {
-            state = state.copyWith(phase: phase, done: done, total: total);
-          }
-        },
+      // 出完图紧接着切走是常事:要一段后台时间把这轮写完,别在协调写到一半时被挂起
+      final report = await BackgroundTask.run(
+        'cloud_sync',
+        () => engine.run(
+          pull: state.settings.pull,
+          restoreAll: restoreAll,
+          onProgress: (phase, done, total) {
+            if (ref.mounted) {
+              state = state.copyWith(phase: phase, done: done, total: total);
+            }
+          },
+        ),
       );
       if (!ref.mounted) return report;
       if (report.downloaded > 0) {
