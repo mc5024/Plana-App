@@ -112,8 +112,9 @@ class _BottomActionBarState extends ConsumerState<BottomActionBar> {
     final state = ref.watch(generateProvider);
     final scheme = context.scheme;
     final p = state.params;
-    final gen = ref.watch(genStatusProvider);
-    final pool = ref.watch(generationProvider);
+    // 任务池与进度**不在这里**订阅:每个流帧都会变,整条栏跟着重建就是每帧
+    // 重跑一遍 stripHiddenModules、费用估算和读数的文字测量。只有生成按钮
+    // 要看进度,订阅收在它外面那层 Consumer 里(见下)。
     final loop = ref.watch(loopStatusProvider);
     final bar = ref.watch(
       uiPrefsProvider.select(
@@ -339,24 +340,36 @@ class _BottomActionBarState extends ConsumerState<BottomActionBar> {
                   // 有任务在跑时按钮**内部**右侧长出一段停止区(带进度环)——
                   // 创作页看不见图库的任务卡,没它就整页看不到进度、也没处取消。
                   Expanded(
-                    child: _GenerateButton(
-                      cost: totalCost,
-                      onGenerate: () {
-                        _hintDisabledVibes(context, ref);
-                        ref.read(generationProvider.notifier).generate();
+                    child: Consumer(
+                      builder: (context, ref, _) {
+                        final running = ref.watch(
+                          generationProvider.select((p) => p.jobs.length),
+                        );
+                        final progress = ref.watch(
+                          genStatusProvider.select((g) => g.progress),
+                        );
+                        return _GenerateButton(
+                          cost: totalCost,
+                          onGenerate: () {
+                            _hintDisabledVibes(context, ref);
+                            ref.read(generationProvider.notifier).generate();
+                          },
+                          progress: running > 0 ? progress : null,
+                          runningCount: running,
+                          stopIcon: loop.active && !loop.stopping
+                              ? Icons.stop_rounded
+                              : Icons.close_rounded,
+                          // 循环:第一次点=软停(本张跑完后停),**再点一次=强制取消**。
+                          // 软停后绝不能变成 null —— 那会在当前张卡住时(断网最常见)
+                          // 关掉唯一的退路,只能干等超时。实测反馈。
+                          onStop: loop.active && !loop.stopping
+                              ? () =>
+                                    ref.read(loopStatusProvider.notifier).stop()
+                              : () => ref
+                                    .read(generationProvider.notifier)
+                                    .cancel(),
+                        );
                       },
-                      progress: pool.busy ? gen.progress : null,
-                      runningCount: pool.busy ? pool.jobs.length : 0,
-                      stopIcon: loop.active && !loop.stopping
-                          ? Icons.stop_rounded
-                          : Icons.close_rounded,
-                      // 循环:第一次点=软停(本张跑完后停),**再点一次=强制取消**。
-                      // 软停后绝不能变成 null —— 那会在当前张卡住时(断网最常见)
-                      // 关掉唯一的退路,只能干等超时。实测反馈。
-                      onStop: loop.active && !loop.stopping
-                          ? () => ref.read(loopStatusProvider.notifier).stop()
-                          : () =>
-                                ref.read(generationProvider.notifier).cancel(),
                     ),
                   ),
                 ],

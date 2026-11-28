@@ -102,6 +102,42 @@ class GenStatus {
   double? get progress => sampling
       ? (step / total).clamp(0.0, 1.0)
       : (prepPct >= 0 ? (prepPct / 100).clamp(0.0, 1.0) : null);
+
+  /// 按值比较:任务池每来一帧(哪条任务的都算)都会重算这份扁平视图,没有 `==`
+  /// 的话每一帧都是「新值」,所有监听方跟着重建。字节按引用比 —— 新帧总是新缓冲。
+  @override
+  bool operator ==(Object other) =>
+      other is GenStatus &&
+      other.busy == busy &&
+      other.saving == saving &&
+      other.error == error &&
+      other.step == step &&
+      other.total == total &&
+      other.prepPct == prepPct &&
+      other.width == width &&
+      other.height == height &&
+      identical(other.preview, preview) &&
+      other.note == note &&
+      identical(other.pasteUnder, pasteUnder) &&
+      other.pasteAt == pasteAt &&
+      other.pasteSize == pasteSize;
+
+  @override
+  int get hashCode => Object.hash(
+    busy,
+    saving,
+    error,
+    step,
+    total,
+    prepPct,
+    width,
+    height,
+    identityHashCode(preview),
+    note,
+    identityHashCode(pasteUnder),
+    pasteAt,
+    pasteSize,
+  );
 }
 
 /// 单张生成的结局 —— 关键是**能不能安全重试**。

@@ -36,7 +36,8 @@ class _QueueManagementPageState extends ConsumerState<QueueManagementPage>
   @override
   Widget build(BuildContext context) {
     final queue = ref.watch(genQueueProvider);
-    final pool = ref.watch(generationProvider);
+    // 整页只要条数;逐帧的进度只在「运行中」那页里订阅(见 _running)
+    final running = ref.watch(generationProvider.select((p) => p.jobs.length));
     final scheme = context.scheme;
     final failedCount = queue.failed.length;
     return Scaffold(
@@ -68,21 +69,21 @@ class _QueueManagementPageState extends ConsumerState<QueueManagementPage>
           controller: _tabs,
           tabs: [
             Tab(text: '待处理 ${queue.items.length}'),
-            Tab(text: '运行中 ${pool.jobs.length}'),
+            Tab(text: '运行中 $running'),
             Tab(text: '历史 ${queue.completed.length + failedCount}'),
           ],
         ),
       ),
       body: Column(
         children: [
-          _summary(queue, pool, scheme),
+          _summary(queue, running, scheme),
           _failureModeBar(queue),
           Expanded(
             child: TabBarView(
               controller: _tabs,
               children: [
                 _pending(queue),
-                _running(pool),
+                _running(),
                 _history(queue),
               ],
             ),
@@ -135,8 +136,8 @@ class _QueueManagementPageState extends ConsumerState<QueueManagementPage>
     );
   }
 
-  Widget _summary(GenQueueState queue, GenPool pool, ColorScheme scheme) {
-    final total = queue.items.length + pool.jobs.length;
+  Widget _summary(GenQueueState queue, int running, ColorScheme scheme) {
+    final total = queue.items.length + running;
     final status = queue.active
         ? (queue.stopping ? '当前任务结束后暂停' : '队列执行中')
         : (queue.items.isEmpty ? '队列空闲' : '等待开始');
@@ -193,23 +194,26 @@ class _QueueManagementPageState extends ConsumerState<QueueManagementPage>
     );
   }
 
-  Widget _running(GenPool pool) {
-    if (pool.jobs.isEmpty) {
-      return _empty(Icons.hourglass_empty, '当前没有运行中的任务', '队列开始后会在这里显示实时进度');
-    }
-    final jobs = pool.newestFirst;
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 24),
-      itemCount: jobs.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (_, index) => _RunningTaskTile(
-        job: jobs[index],
-        selected: jobs[index].id == pool.selectedId,
-        onSelect: () => ref.read(generationProvider.notifier).select(jobs[index].id),
-        onCancel: () => ref.read(generationProvider.notifier).cancelJob(jobs[index].id),
-      ),
-    );
-  }
+  Widget _running() => Consumer(
+    builder: (context, ref, _) {
+      final pool = ref.watch(generationProvider);
+      if (pool.jobs.isEmpty) {
+        return _empty(Icons.hourglass_empty, '当前没有运行中的任务', '队列开始后会在这里显示实时进度');
+      }
+      final jobs = pool.newestFirst;
+      return ListView.separated(
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 24),
+        itemCount: jobs.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 8),
+        itemBuilder: (_, index) => _RunningTaskTile(
+          job: jobs[index],
+          selected: jobs[index].id == pool.selectedId,
+          onSelect: () => ref.read(generationProvider.notifier).select(jobs[index].id),
+          onCancel: () => ref.read(generationProvider.notifier).cancelJob(jobs[index].id),
+        ),
+      );
+    },
+  );
 
   Widget _history(GenQueueState queue) {
     final entries = <QueueHistoryEntry>[

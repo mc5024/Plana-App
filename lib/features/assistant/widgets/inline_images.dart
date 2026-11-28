@@ -60,12 +60,18 @@ class InlineImages extends ConsumerWidget {
     final error = ref.watch(
       assistantProvider.select((s) => s.imageErrors[msg.id]),
     );
-    GenJob? job;
-    if (jobId != null) {
-      for (final j in ref.watch(generationProvider).jobs) {
-        if (j.id == jobId) job = j;
-      }
-    }
+    // 只盯自己这条任务:池子里哪条任务来一帧都会整份换掉,对话里每张图都
+    // 跟着重建不值当。别的任务的帧不碰这条,它还是同一个对象,select 就挡掉了。
+    final GenJob? job = jobId == null
+        ? null
+        : ref.watch(
+            generationProvider.select((p) {
+              for (final j in p.jobs) {
+                if (j.id == jobId) return j;
+              }
+              return null;
+            }),
+          );
     // 最近一批里还在库里的;一张都不在了就往前找还在的最新那张
     var shown = const <ResultImage>[];
     if (msg.imageIds.isNotEmpty) {

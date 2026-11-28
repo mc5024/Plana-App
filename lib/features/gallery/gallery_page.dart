@@ -94,6 +94,10 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
   /// 只服务顶图层的抑制:手拖期间不许盖图,见 build 里 bridge 的注释。
   bool _userDrag = false;
 
+  /// 上次预解码过的左右邻页字节。整页因别的缘故重建时邻页没变就不再
+  /// precacheImage 一遍;弱引用,不替被 RAM 减负放掉的原图续命。
+  List<WeakReference<Uint8List>> _precached = const [];
+
   @override
   void initState() {
     super.initState();
@@ -217,8 +221,13 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
       _viewKey = viewKey;
       _lastShown = null;
     }
-    final pool = ref.watch(generationProvider);
-    final gen = ref.watch(genStatusProvider);
+    // 整页只关心「跟随那条在不在跑」「池子空不空」。逐帧的预览、进度与任务卡
+    // 下沉到 _GenPreview / _FollowedPill / 胶片条外面那层 Consumer 各自订阅:
+    // 每来一个流帧只重建那几块,分页画布、操作轨与邻页预取不跟着跑。
+    final genBusy = ref.watch(genStatusProvider.select((g) => g.busy));
+    final hasJobs = ref.watch(
+      generationProvider.select((p) => p.jobs.isNotEmpty),
+    );
     final inpaint = ref.watch(inpaintSessionProvider);
     final selected = state.selected;
 
@@ -228,7 +237,7 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
 
     // 空库:平板上仍要摆出三栏骨架(右侧历史栏是空的但可收起),
     // 手机就直接一张空态页。队列里有任务时不算空 —— 胶片条得留着看进度。
-    if (!gen.busy && state.isEmpty && inpaint == null && pool.jobs.isEmpty) {
+    if (!genBusy && state.isEmpty && inpaint == null && !hasJobs) {
       if (!widget.tabletMode) return const _EmptyGallery();
       return Row(
         children: [
@@ -249,7 +258,7 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
     // 画布跟随哪条任务由任务池说了算(GenPool.selectedId):
     // 点历史缩略图 = 解除跟随(任务继续后台跑,进度在胶片条的卡上),
     // 点任务卡 = 跟随那一条。gen 就是被跟随那条的扁平视图,没跟随时它 idle。
-    final showGen = gen.busy;
+    final showGen = genBusy;
 
     // 选中图字节不在内存(重启水合/RAM 减负)时按需从盘读。
     var selBytes = selected?.bytes;
@@ -270,13 +279,19 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
 
     // 左右邻页预取(不在内存的起读盘)+ 预解码(同引用字节命中 ImageCache)。
     // 拖到一半才起读盘的话,滑进来的是个空画框 —— 邻页必须提前备好。
+    final neighbors = <WeakReference<Uint8List>>[];
     for (final k in [selIdx - 1, selIdx + 1]) {
       if (k < 0 || k >= results.length) continue;
       final nb =
           results[k].bytes ??
           ref.watch(galleryImageProvider(results[k].id)).value;
-      if (nb != null) precacheImage(MemoryImage(nb), context);
+      if (nb == null) continue;
+      neighbors.add(WeakReference(nb));
+      if (!_precached.any((w) => identical(w.target, nb))) {
+        precacheImage(MemoryImage(nb), context);
+      }
     }
+    _precached = neighbors;
 
     // 选中项被外面改了(点胶片条/网格跳选、新图前插、删图平移)→ 排一次跳页。
     final desynced = selIdx >= 0 && selIdx != _pageAt;
@@ -351,13 +366,7 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
         if (showGen)
           // 局部重绘流帧只是一块裁切区：以整张原图为底并贴回原位，
           // 保持预览与最终入库结果一致。
-          _ZoomableImage(
-            bytes: gen.pasteUnder ?? gen.preview ?? selBytes ?? _lastShown,
-            width: gen.pasteSize?.w ?? gen.width,
-            height: gen.pasteSize?.h ?? gen.height,
-            overlay: gen.pasteUnder == null ? null : gen.preview,
-            overlayAt: gen.pasteAt,
-          ),
+          _GenPreview(fallback: selBytes ?? _lastShown),
         // 手机操作轨叠在画布上;横屏平板改在画布下方独占一行,不遮图。
         if (!widget.tabletMode)
           AnimatedOpacity(
@@ -393,19 +402,7 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
               ),
               // 切看历史图时胶囊让位(进度看占位卡),不挡图
               child: showGen
-                  ? ProgressPill(
-                      key: const ValueKey('pill'),
-                      status: gen,
-                      // 取消**跟随的这一条**,不动循环/队列 ——
-                      // 那是「停这一条」,不是「别再续了」(后者在
-                      // 创作页那颗生成按钮内部的停止区)。
-                      onCancel: () {
-                        final id = pool.selectedId;
-                        if (id != null) {
-                          ref.read(generationProvider.notifier).cancelJob(id);
-                        }
-                      },
-                    )
+                  ? const _FollowedPill(key: ValueKey('pill'))
                   : const SizedBox.shrink(key: ValueKey('nopill')),
             ),
           ),
@@ -479,19 +476,25 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
           );
 
     // 胶片条只列**真实历史**(临时预览不进条),预览期间不显示选中环。
-    final strip = FilmStrip(
-      results: history.results,
-      selectedId: previewImage == null ? history.selectedId : null,
-      onSelect: selectResult,
-      onShare: _shareResult,
-      onFavorite: (id) => toggleFavorite(context, id),
-      isFavorite: (id) => ref.read(albumsProvider).isFavorite(id),
-      onDelete: deleteResult,
-      jobs: pool.newestFirst,
-      selectedJobId: pool.selectedId,
-      onSelectJob: (id) {
-        ref.read(galleryResultPreviewProvider.notifier).clear();
-        ref.read(generationProvider.notifier).select(id);
+    // 任务卡逐帧在变,池子只在这一层订阅。
+    final strip = Consumer(
+      builder: (context, ref, _) {
+        final pool = ref.watch(generationProvider);
+        return FilmStrip(
+          results: history.results,
+          selectedId: previewImage == null ? history.selectedId : null,
+          onSelect: selectResult,
+          onShare: _shareResult,
+          onFavorite: (id) => toggleFavorite(context, id),
+          isFavorite: (id) => ref.read(albumsProvider).isFavorite(id),
+          onDelete: deleteResult,
+          jobs: pool.newestFirst,
+          selectedJobId: pool.selectedId,
+          onSelectJob: (id) {
+            ref.read(galleryResultPreviewProvider.notifier).clear();
+            ref.read(generationProvider.notifier).select(id);
+          },
+        );
       },
     );
 
@@ -537,6 +540,75 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
         if (inpaint != null)
           InpaintOverlay(key: ObjectKey(inpaint), session: inpaint),
       ],
+    );
+  }
+}
+
+/// 生成视角的预览层:被跟随那条的逐帧预览(局部重绘时以整张原图为底贴回)。
+/// 单独订阅预览相关的几项,每来一帧只重建这一层。
+class _GenPreview extends ConsumerWidget {
+  const _GenPreview({required this.fallback});
+
+  /// 第一帧到之前垫的底:选中图,或上一张已显示的。
+  final Uint8List? fallback;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = ref.watch(
+      genStatusProvider.select(
+        (g) => (
+          preview: g.preview,
+          pasteUnder: g.pasteUnder,
+          pasteAt: g.pasteAt,
+          pasteSize: g.pasteSize,
+          width: g.width,
+          height: g.height,
+        ),
+      ),
+    );
+    return _ZoomableImage(
+      bytes: g.pasteUnder ?? g.preview ?? fallback,
+      width: g.pasteSize?.w ?? g.width,
+      height: g.pasteSize?.h ?? g.height,
+      overlay: g.pasteUnder == null ? null : g.preview,
+      overlayAt: g.pasteAt,
+    );
+  }
+}
+
+/// 画布上的进度胶囊,单独订阅被跟随那条的进度。
+///
+/// 跟随那条一收尾(busy 变 false)就定格在最后一帧的读数:外层 AnimatedSwitcher
+/// 还要拿它淡出一会儿,不定格的话淡出途中字会跳回「准备中」。
+class _FollowedPill extends ConsumerStatefulWidget {
+  const _FollowedPill({super.key});
+
+  @override
+  ConsumerState<_FollowedPill> createState() => _FollowedPillState();
+}
+
+class _FollowedPillState extends ConsumerState<_FollowedPill> {
+  GenStatus? _last;
+  bool _ended = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = ref.watch(genStatusProvider);
+    if (!_ended) {
+      if (status.busy) {
+        _last = status;
+      } else {
+        _ended = _last != null;
+      }
+    }
+    return ProgressPill(
+      status: _last ?? status,
+      // 取消**跟随的这一条**,不动循环/队列 —— 那是「停这一条」,不是
+      // 「别再续了」(后者在创作页那颗生成按钮内部的停止区)。
+      onCancel: () {
+        final id = ref.read(generationProvider).selectedId;
+        if (id != null) ref.read(generationProvider.notifier).cancelJob(id);
+      },
     );
   }
 }
