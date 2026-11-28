@@ -20,6 +20,7 @@ import 'gen_abort.dart';
 import 'nai_chat_compat.dart';
 import 'nai_endpoint.dart';
 import 'nai_proxy.dart';
+import 'url_session.dart';
 import '../../l10n/l10n.dart';
 
 /// 流式生成的一帧:step 非空=中间预览,isFinal=终图。
@@ -27,13 +28,19 @@ typedef NaiFrame = ({int? step, bool isFinal, Uint8List bytes});
 
 /// 直连出图共用的连接池,连续出图复用连接。官方与 Plana 代理(都在 Cloudflare
 /// 后面)、Plana 后端(nginx 保活 60s)空闲连接留 50s;第三方站点保活时长不定,只留 4s。
+///
+/// iOS 上前者换成 URLSession(HTTP/2 多路复用、跟随系统代理,见 url_session.dart)。
+/// 第三方站点仍走 4 秒的 dart:io 池:对面悄悄关掉的保活连接,URLSession 不会替
+/// POST 重发,出图请求会直接报「连接中断」—— 这正是 4 秒那档要躲的事。
 final HttpClient _longIdleHttp = HttpClient()
   ..connectionTimeout = const Duration(seconds: 30)
   ..idleTimeout = const Duration(seconds: 50);
 final HttpClient _shortIdleHttp = HttpClient()
   ..connectionTimeout = const Duration(seconds: 30)
   ..idleTimeout = const Duration(seconds: 4);
-final _longIdleIo = IOClient(_longIdleHttp);
+final http.Client _longIdleIo = useUrlSession
+    ? sharedUrlSessionClient
+    : IOClient(_longIdleHttp);
 final _shortIdleIo = IOClient(_shortIdleHttp);
 
 /// 直连请求体编码结果:附带本次复用的缓存键与新上传的缓存键。
@@ -722,6 +729,9 @@ class NaiClient {
     } on TimeoutException {
       throw NaiException(l10nNow.genTimeout);
     } on SocketException catch (e) {
+      throw NaiException(l10nNow.cantConnect(_hostName, e.message));
+    } on http.ClientException catch (e) {
+      // URLSession 的网络错误(断网、连接中断、DNS)都包成 ClientException
       throw NaiException(l10nNow.cantConnect(_hostName, e.message));
     } on HandshakeException {
       throw NaiException(l10nNow.tlsFailed(_hostName));

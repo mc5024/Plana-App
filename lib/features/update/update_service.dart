@@ -232,6 +232,8 @@ Future<GithubRelease?> fetchLatestRelease(
     throw UpdateException(l10nNow.updateTimeout);
   } on SocketException {
     throw UpdateException(l10nNow.cantReachUpdateServer);
+  } on http.ClientException {
+    throw UpdateException(l10nNow.cantReachUpdateServer);
   } on TlsException {
     throw UpdateException(l10nNow.cantReachUpdateServer);
   } on UpdateException {

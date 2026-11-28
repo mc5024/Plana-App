@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 
 import 'core/app_info.dart';
 import 'core/auth/auth_mode.dart';
 import 'core/auth/credential_store.dart';
 import 'core/auth/secure_storage.dart';
 import 'core/live_progress/live_progress.dart';
+import 'core/net/url_session.dart';
 import 'core/platform/drop_import.dart';
 import 'core/platform/platform_support.dart';
 import 'core/store/app_stores.dart';
@@ -29,6 +31,15 @@ import 'l10n/l10n.dart';
 final _inputFocusGuard = InputFocusGuard();
 
 Future<void> main() async {
+  // iOS:整个 App 的默认 HTTP 客户端换成 URLSession(见 url_session.dart),各处
+  // `http.Client()` / `http.get` 不用改。binding 初始化也得包在里面 —— 手势、
+  // 平台消息的回调跟着初始化时所在的 zone 走,包在外面的话那些回调里发的请求
+  // 又会落回 dart:io。
+  if (useUrlSession) return http.runWithClient(_boot, newUrlSessionClient);
+  return _boot();
+}
+
+Future<void> _boot() async {
   WidgetsFlutterBinding.ensureInitialized();
   registerPngPkgLicense();
   final tagDb = LocalTagDb();
