@@ -1,0 +1,8 @@
+# prepare_ios.sh 生成 iOS 图标用的配置:只出 iOS 那套。
+# pubspec.yaml 里那份同时会重生成安卓图标,在 iOS 工程准备时跑它会把入库的
+# android/ 改脏。改图标原图后两份一起看一眼。
+flutter_launcher_icons:
+  android: false
+  ios: true
+  remove_alpha_ios: true
+  image_path: "icons/app_icon.png"

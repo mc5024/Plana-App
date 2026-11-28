@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Plana 的隐私清单(App 本体)。prepare_ios.sh 把它拷进 ios/Runner/ 并加进 Runner
+  的资源。2024 年 5 月起,用到「需说明理由的 API」而没有清单的包上传 App Store /
+  TestFlight 会被拒;侧载用不着,但留着无害。插件各自的清单随插件打进包里。
+
+  用到的需说明理由的 API:
+  - UserDefaults:SceneDelegate 存 iCloud 同步文件夹的书签(CA92.1,仅本 App 读写)
+  - 文件时间戳:图库、缓存清扫、备份按修改时间排序 / 淘汰(C617.1,App 容器内);
+    iCloud 同步读用户选的文件夹里文件的修改时间(3B52.1,用户授权访问的文件)
+  - 系统启动时间:Dart 的 Stopwatch 计耗时(35F9.1,只算两次之间的间隔)
+
+  NSPrivacyCollectedDataTypes 只覆盖「开发者自己收集」的数据。提交 App Store 前
+  请按实际情况补:Bot 模式会把提示词与参考图发到你配置的后端。
+-->
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>CA92.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>C617.1</string>
+				<string>3B52.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategorySystemBootTime</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>35F9.1</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

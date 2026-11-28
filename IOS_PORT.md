@@ -58,13 +58,22 @@ chmod +x tool/prepare_ios.sh
 
 脚本会：
 
-1. 用你本机 Flutter 的模板创建 `ios/`；
-2. 设置最低 iOS 16；
-3. 写入照片读取、照片保存和局域网权限说明；
-4. 仅允许 ATS 本地网络访问，不为公网全局放开明文流量；
-5. 生成不含透明通道的 iOS App Icon；
-6. 获取依赖；工程使用 CocoaPods 时安装 Pods；
-7. 执行一次无签名 Debug 编译检查。
+1. 用你本机 Flutter 的模板创建 `ios/`，注入 `tool/ios/` 下的 AppDelegate / SceneDelegate
+   （iCloud 文件夹、文件导出、后台收尾、拖放导入几座原生桥都在 SceneDelegate 上），
+   并检查它们真的接进了工程 —— 旧版 Flutter 生成的 `ios/` 没有 UIScene 时直接报错；
+2. 拷入隐私清单 `PrivacyInfo.xcprivacy` 并挂进 Runner 的资源（上传 App Store / TestFlight 必需）；
+3. 设置最低 iOS 16；
+4. 写入照片保存、局域网权限说明；
+5. 仅允许 ATS 本地网络访问，不为公网全局放开明文流量；
+6. 只生成 iOS 的 App Icon（不含透明通道，不动入库的 android/）；
+7. 获取依赖；工程使用 CocoaPods 时改好 Podfile（iOS 16、关掉 file_picker 的音乐选择器）并安装 Pods；
+8. 执行一次无签名 Debug 编译检查。
+
+`ios/` 是旧版 Flutter 生成的、或想按当前 Flutter 模板重来时：
+
+```bash
+./tool/prepare_ios.sh --clean
+```
 
 如只想生成工程而暂不编译：
 
@@ -109,6 +118,12 @@ shasum -a 256 build/ios/Plana-App-unsigned.ipa > build/ios/Plana-App-unsigned.sh
 **Release 的 tag 用 `ios-v<版本>-<构建号>`**（如 `ios-v1.2.5-25`，即 pubspec 的
 `version: 1.2.5+25`）。App 内「检查更新」查本仓库的 Releases，按版本号、再按构建号判断
 有没有新版；同一版本重新发包请升构建号，否则已装的包看不出它是新的。
+
+## CI
+
+`.github/workflows/ios.yml`：每次推送在 Linux 上跑 `flutter analyze` 与全部测试，再在 macOS 上
+按 `prepare_ios.sh` 现生成工程、编一次无签名 Release 并把未签名 IPA 作为构建产物留 14 天。
+推 `ios-v<版本>-<构建号>` 的 tag（必须和 pubspec 的 `version` 对得上）会自动发 Release，附 IPA 与 SHA-256。
 
 ## 首轮真机检查
 

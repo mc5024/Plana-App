@@ -4,6 +4,20 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+SKIP_BUILD=0
+CLEAN=0
+for arg in "$@"; do
+  case "$arg" in
+    --skip-build) SKIP_BUILD=1 ;;
+    --clean) CLEAN=1 ;;
+    *)
+      echo "用法:$0 [--skip-build] [--clean]" >&2
+      echo "  --clean  删掉现有 ios/ 用本机 Flutter 的模板重新生成(ios/ 不入库)" >&2
+      exit 1
+      ;;
+  esac
+done
+
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "错误：iOS 工程必须在 macOS 上准备。" >&2
   exit 1
@@ -19,6 +33,9 @@ fi
 
 # 用本机 Flutter 的模板生成 Xcode 工程，避免把某个旧版 Flutter 的 pbxproj
 # 硬塞进仓库。仅生成 iOS，不会重建或覆盖 Android 平台代码。
+if [[ "$CLEAN" == 1 && -d ios ]]; then
+  rm -rf ios
+fi
 if [[ ! -f ios/Runner.xcodeproj/project.pbxproj ]]; then
   flutter create \
     --platforms=ios \
@@ -40,10 +57,31 @@ cp "$SCENE_DELEGATE_TEMPLATE" ios/Runner/SceneDelegate.swift
 
 PLIST="ios/Runner/Info.plist"
 PB="/usr/libexec/PlistBuddy"
-if [[ ! -f "$PLIST" || ! -x "$PB" ]]; then
-  echo "错误：iOS 工程生成不完整，找不到 Info.plist 或 PlistBuddy。" >&2
+PBX="ios/Runner.xcodeproj/project.pbxproj"
+if [[ ! -f "$PLIST" || ! -x "$PB" || ! -f "$PBX" ]]; then
+  echo "错误：iOS 工程生成不完整，找不到 Info.plist、PlistBuddy 或 project.pbxproj。" >&2
   exit 1
 fi
+
+# 原生桥(iCloud 文件夹、导出、后台收尾、拖放导入)全挂在 SceneDelegate 上。
+# 旧版 Flutter 生成的 ios/ 没有 UIScene,或模板改了结构时,拷进去的文件不会被
+# 编译、也不会被系统当成场景代理 —— 编得过、装得上,功能却静默失效,只在 Dart
+# 侧看到 MissingPluginException。这里先拦下来。
+SCENE_CLASS="$("$PB" -c "Print :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication:0:UISceneDelegateClassName" "$PLIST" 2>/dev/null || true)"
+if ! grep -q "SceneDelegate.swift in Sources" "$PBX" || [[ "$SCENE_CLASS" != *SceneDelegate ]]; then
+  echo "错误：ios/ 工程没有接上 SceneDelegate(多半是旧版 Flutter 生成的)。" >&2
+  echo "请用 --clean 重新生成:./tool/prepare_ios.sh --clean" >&2
+  exit 1
+fi
+if ! grep -q "FlutterImplicitEngineDelegate" ios/Runner/AppDelegate.swift; then
+  echo "错误：AppDelegate 模板与当前工程不匹配。" >&2
+  exit 1
+fi
+
+# 隐私清单:用到 UserDefaults、文件时间戳等需说明理由的 API,上传 App Store /
+# TestFlight 时没有它会被拒。拷进 Runner 并挂进资源(可重复运行)。
+cp "$ROOT/tool/ios/PrivacyInfo.xcprivacy" ios/Runner/PrivacyInfo.xcprivacy
+python3 "$ROOT/tool/ios/pbx_add_resource.py" "$PBX" PrivacyInfo.xcprivacy
 
 plist_string() {
   local key="$1" value="$2"
@@ -57,8 +95,13 @@ plist_bool() {
 }
 
 plist_string "CFBundleDisplayName" "Plana App"
-plist_string "NSPhotoLibraryUsageDescription" "用于选择参考图、Vibe 与待导入的图片，并保留原始生成参数。"
+# 选图走系统选择器(PHPicker),不需要相册权限;读写权限只在「存到指定相册」时
+# 才申请(建相册、找相册都要它)。文案按实际用途写,审核看的就是这个。
+plist_string "NSPhotoLibraryUsageDescription" "用于把生成的图片存进你指定的相册(创建或查找相册需要访问照片)。"
 plist_string "NSPhotoLibraryAddUsageDescription" "用于把生成或处理后的图片保存到系统照片。"
+# file_picker 用 Swift Package Manager 集成时会把音乐选择器一并编进来(CocoaPods
+# 下由 Podfile 关掉,见下)。本应用不选音乐,但缺这条说明上传会被拒(ITMS-90683)。
+plist_string "NSAppleMusicUsageDescription" "本应用不会访问你的音乐资料库。"
 plist_string "NSLocalNetworkUsageDescription" "用于连接你在设置中填写的局域网 Plana 后端。"
 plist_bool "LSSupportsOpeningDocumentsInPlace" true
 # 本应用只使用系统 TLS、Keychain 与标准密码派生，没有自研或非豁免加密出口。
@@ -70,25 +113,19 @@ plist_bool "ITSAppUsesNonExemptEncryption" false
 "$PB" -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
 
 # flutter_onnxruntime 的 iOS 包要求 iOS 16；统一 Runner、测试 target 与 Flutter framework 的下限。
-if [[ -f ios/Podfile ]]; then
-  if grep -Eq '^#?platform :ios' ios/Podfile; then
-    sed -i '' -E "s/^#?platform :ios, .*/platform :ios, '16.0'/" ios/Podfile
-  else
-    printf "platform :ios, '16.0'\n\n" | cat - ios/Podfile > ios/Podfile.tmp
-    mv ios/Podfile.tmp ios/Podfile
-  fi
-fi
-PBX="ios/Runner.xcodeproj/project.pbxproj"
-if [[ -f "$PBX" ]]; then
-  perl -0pi -e 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;/IPHONEOS_DEPLOYMENT_TARGET = 16.0;/g; s/com\.sora214\.planaApp/com.sora214.plana.app/g; s/com\.sora214\.plana_app/com.sora214.plana.app/g' "$PBX"
-fi
+perl -0pi -e 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;/IPHONEOS_DEPLOYMENT_TARGET = 16.0;/g; s/com\.sora214\.planaApp/com.sora214.plana.app/g; s/com\.sora214\.plana_app/com.sora214.plana.app/g' "$PBX"
 FRAMEWORK_PLIST="ios/Flutter/AppFrameworkInfo.plist"
 if [[ -f "$FRAMEWORK_PLIST" ]]; then
   "$PB" -c "Set :MinimumOSVersion 16.0" "$FRAMEWORK_PLIST" >/dev/null 2>&1 || true
 fi
 
 flutter pub get
-dart run flutter_launcher_icons
+# 只生成 iOS 图标:pubspec 里那份配置会连安卓图标一起重写,把入库的 android/ 改脏
+dart run flutter_launcher_icons -f tool/ios/launcher_icons.yaml
+
+# Podfile 是 Flutter 在准备 Xcode 配置时才生成的(用 CocoaPods 集成插件时),
+# 刚 create 完的工程里还没有:先让 Flutter 把配置备好,再改 Podfile。
+flutter build ios --config-only --no-codesign
 
 if [[ -f ios/Podfile ]]; then
   if ! command -v pod >/dev/null 2>&1; then
@@ -96,13 +133,26 @@ if [[ -f ios/Podfile ]]; then
     echo "可先执行：brew install cocoapods" >&2
     exit 1
   fi
+  # 模板里那行是 `# platform :ios, '13.0'`(# 后有空格)
+  if grep -Eq '^#? *platform :ios' ios/Podfile; then
+    sed -i '' -E "s/^#? *platform :ios, .*/platform :ios, '16.0'/" ios/Podfile
+  else
+    printf "platform :ios, '16.0'\n\n" | cat - ios/Podfile > ios/Podfile.tmp
+    mv ios/Podfile.tmp ios/Podfile
+  fi
+  # file_picker 默认把音乐选择器(MPMediaPickerController)编进来,本应用用不到,
+  # 编进来就得在 Info.plist 解释为什么要访问音乐资料库。见 file_picker 的 podspec。
+  if ! grep -q 'Pod::PICKER_AUDIO' ios/Podfile; then
+    printf "Pod::PICKER_AUDIO = false\n" | cat - ios/Podfile > ios/Podfile.tmp
+    mv ios/Podfile.tmp ios/Podfile
+  fi
   (
     cd ios
     pod install
   )
 fi
 
-if [[ "${1:-}" != "--skip-build" ]]; then
+if [[ "$SKIP_BUILD" != 1 ]]; then
   # 无需开发者证书即可做一次编译检查；真机安装时再在 Xcode 选择自己的 Team。
   flutter build ios --debug --no-codesign
 fi
@@ -115,5 +165,6 @@ iOS 工程准备完成。
   2. Runner > Signing & Capabilities 选择你的 Apple Developer Team
   3. 连接 iPhone 后点击 Run
 
-注意：首版生成时必须保持 App 在前台；iOS 后台持续生成尚未实现。
+注意：切到后台时会向系统申请一段收尾时间把在跑的这张收完，但不能长时间后台生成；
+循环 / 队列在后台不派新单，回到前台再继续。
 MSG
