@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -95,16 +97,19 @@ void main() {
       container
           .read(generateProvider.notifier)
           .setPrompts(positive: 'old', negative: 'keep negative');
-      navigator.currentState!.push(
-        MaterialPageRoute<void>(
-          builder: (_) => const OnlineGalleryDetailPage(
-            item: OnlineGalleryItem(
-              id: 'import',
-              source: OnlineGallerySource.danbooru,
-              previewUrl: '',
-              imageUrl: '',
-              tags: ['1girl'],
-              tagCategories: {'1girl': OnlineGalleryTagCategory.general},
+      // push 的 Future 要等页面退出才完成,这里不等它
+      unawaited(
+        navigator.currentState!.push(
+          MaterialPageRoute<void>(
+            builder: (_) => const OnlineGalleryDetailPage(
+              item: OnlineGalleryItem(
+                id: 'import',
+                source: OnlineGallerySource.danbooru,
+                previewUrl: '',
+                imageUrl: '',
+                tags: ['1girl'],
+                tagCategories: {'1girl': OnlineGalleryTagCategory.general},
+              ),
             ),
           ),
         ),

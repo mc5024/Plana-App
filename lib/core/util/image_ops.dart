@@ -517,7 +517,7 @@ Future<Uint8List> crBucketResizePng(Uint8List src) async {
   try {
     final layout = v5CrBucketLayout(d.w, d.h);
     if (d.w == layout.bucketW && d.h == layout.bucketH) {
-      return ensurePng(src);
+      return await ensurePng(src);
     }
     final bw = layout.bucketW;
     final bh = layout.bucketH;
@@ -654,7 +654,7 @@ Future<Uint8List> shrinkForVibeEncode(
     final rgba = raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes);
     if (!rgbaHasAlpha(rgba)) {
       final transfer = TransferableTypedData.fromList([rgba]);
-      return compute(_encodeRgbaJpg, (
+      return await compute(_encodeRgbaJpg, (
         transfer,
         finalImg.width,
         finalImg.height,
