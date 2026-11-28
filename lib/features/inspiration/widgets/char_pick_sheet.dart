@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/auth/bot_session_store.dart';
 import '../../../core/store/ui_prefs.dart';
 import '../../../core/theme/app_theme.dart';
@@ -68,7 +69,7 @@ Future<LibraryPicks?> _showPickSheet(
   BuildContext context, {
   required bool library,
   required int max,
-}) => showModalBottomSheet<LibraryPicks>(
+}) => showAppSheet<LibraryPicks>(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,

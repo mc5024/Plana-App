@@ -20,6 +20,7 @@ import 'gen_abort.dart';
 import 'nai_chat_compat.dart';
 import 'nai_endpoint.dart';
 import 'nai_proxy.dart';
+import 'url_session.dart';
 import '../../l10n/l10n.dart';
 
 /// 流式生成的一帧:step 非空=中间预览,isFinal=终图。
@@ -27,13 +28,19 @@ typedef NaiFrame = ({int? step, bool isFinal, Uint8List bytes});
 
 /// 直连出图共用的连接池,连续出图复用连接。官方与 Plana 代理(都在 Cloudflare
 /// 后面)、Plana 后端(nginx 保活 60s)空闲连接留 50s;第三方站点保活时长不定,只留 4s。
+///
+/// iOS 上前者换成 URLSession(HTTP/2 多路复用、跟随系统代理,见 url_session.dart)。
+/// 第三方站点仍走 4 秒的 dart:io 池:对面悄悄关掉的保活连接,URLSession 不会替
+/// POST 重发,出图请求会直接报「连接中断」—— 这正是 4 秒那档要躲的事。
 final HttpClient _longIdleHttp = HttpClient()
   ..connectionTimeout = const Duration(seconds: 30)
   ..idleTimeout = const Duration(seconds: 50);
 final HttpClient _shortIdleHttp = HttpClient()
   ..connectionTimeout = const Duration(seconds: 30)
   ..idleTimeout = const Duration(seconds: 4);
-final _longIdleIo = IOClient(_longIdleHttp);
+final http.Client _longIdleIo = useUrlSession
+    ? sharedUrlSessionClient
+    : IOClient(_longIdleHttp);
 final _shortIdleIo = IOClient(_shortIdleHttp);
 
 /// 直连请求体编码结果:附带本次复用的缓存键与新上传的缓存键。
@@ -723,6 +730,9 @@ class NaiClient {
       throw NaiException(l10nNow.genTimeout);
     } on SocketException catch (e) {
       throw NaiException(l10nNow.cantConnect(_hostName, e.message));
+    } on http.ClientException catch (e) {
+      // URLSession 的网络错误(断网、连接中断、DNS)都包成 ClientException
+      throw NaiException(l10nNow.cantConnect(_hostName, e.message));
     } on HandshakeException {
       throw NaiException(l10nNow.tlsFailed(_hostName));
     } catch (e) {
@@ -796,7 +806,7 @@ class NaiClient {
             ...payload.usedCacheKeys,
           ]);
         }
-        return _pngFromMaybeZip(resp.bodyBytes);
+        return await _pngFromMaybeZip(resp.bodyBytes);
       }
       final invalid = _parseInvalidCacheKeys(resp.statusCode, resp.body);
       if (_multipart &&
@@ -846,19 +856,24 @@ class NaiClient {
     } finally {
       client.close();
     }
-    final text = utf8.decode(resp.bodyBytes, allowMalformed: true);
     if (resp.statusCode != 200) {
       throw NaiException(
-        _errorTextRaw(text, resp.statusCode),
+        _errorTextRaw(
+          utf8.decode(resp.bodyBytes, allowMalformed: true),
+          resp.statusCode,
+        ),
         status: resp.statusCode,
       );
     }
-    return naiChatImage(text);
+    return naiChatImageInIsolate(resp.bodyBytes);
   }
 
   /// 从响应字节取成图:直接是 PNG / WebP(请求里 image_format 填了 webp)就用,
   /// 否则当 zip 解出第一张。
-  Uint8List _pngFromMaybeZip(Uint8List bytes) {
+  ///
+  /// 解 zip 放后台 isolate:4× 超分的结果有二三十 MB,纯 Dart 解压在 UI 线程上
+  /// 要卡好几百毫秒。
+  Future<Uint8List> _pngFromMaybeZip(Uint8List bytes) async {
     if ((bytes.length > 8 &&
             bytes[0] == 0x89 &&
             bytes[1] == 0x50 &&
@@ -867,19 +882,18 @@ class NaiClient {
         isWebp(bytes)) {
       return bytes;
     }
-    try {
-      final zip = ZipDecoder().decodeBytes(bytes);
-      for (final f in zip.files) {
-        final name = f.name.toLowerCase();
-        if (f.isFile && (name.endsWith('.png') || name.endsWith('.webp'))) {
-          return Uint8List.fromList(f.content as List<int>);
-        }
-      }
-    } catch (e) {
-      throw NaiException(l10nNow.unzipFailed('$e'));
-    }
-    throw NaiException(l10nNow.noImageInResult);
+    final r = await Isolate.run(() => _firstImageInZip(bytes));
+    if (r.error != null) throw NaiException(l10nNow.unzipFailed(r.error!));
+    return r.image ?? (throw NaiException(l10nNow.noImageInResult));
   }
+
+  /// 不走连接池、每次新建连接的老写法会多一次 TCP + TLS 握手;账号状态 60 秒
+  /// 就要查一次,超分一跑好几张。这几个请求也走出图那两个池子。
+  http.Client get _pool => _longIdle ? _longIdleIo : _shortIdleIo;
+
+  /// 带大块 base64(整张图)的 JSON 请求体:编码放后台 isolate,直接出字节。
+  static Future<Uint8List> _jsonBytes(Map<String, Object?> body) =>
+      Isolate.run(() => Uint8List.fromList(_utf8Json.convert(body)));
 
   /// NAI 官方超分:POST https://api.novelai.net/ai/upscale → zip,解出 PNG。
   /// ⚠️ 端点在 api. 子域(非 image.);仅支持 832×1216/1216×832/1024²,scale 固定 4,
@@ -892,18 +906,19 @@ class NaiClient {
     int scale = 4,
   }) async {
     final uri = Uri.parse('https://api.novelai.net/ai/upscale');
+    final body = await _jsonBytes({
+      'image': imageBase64,
+      'width': width,
+      'height': height,
+      'scale': scale,
+    });
     final http.Response resp;
     try {
-      resp = await http
+      resp = await _longIdleIo
           .post(
             uri,
             headers: {..._genHeaders(token), 'accept': 'application/zip'},
-            body: jsonEncode({
-              'image': imageBase64,
-              'width': width,
-              'height': height,
-              'scale': scale,
-            }),
+            body: body,
           )
           .timeout(const Duration(seconds: 120));
     } catch (e) {
@@ -933,17 +948,18 @@ class NaiClient {
   }) async {
     if (_chat) throw NaiException(l10nNow.apiNoUpscale);
     final uri = Uri.parse('$_host/ai/upscale');
+    final body = await _jsonBytes({
+      'image': imageBase64,
+      'model': model,
+      'declared_blur_sigma': declaredBlurSigma,
+    });
     final http.Response resp;
     try {
-      resp = await http
+      resp = await _pool
           .post(
             uri,
             headers: {..._genHeaders(token), 'accept': 'application/zip'},
-            body: jsonEncode({
-              'image': imageBase64,
-              'model': model,
-              'declared_blur_sigma': declaredBlurSigma,
-            }),
+            body: body,
           )
           .timeout(const Duration(seconds: 300));
     } catch (e) {
@@ -963,7 +979,7 @@ class NaiClient {
     final uri = Uri.parse('$_host/user/subscription');
     final http.Response resp;
     try {
-      resp = await http
+      resp = await _pool
           .get(uri, headers: {'Authorization': 'Bearer $token'})
           .timeout(const Duration(seconds: 20));
     } catch (e) {
@@ -999,9 +1015,14 @@ class NaiClient {
   }) async {
     if (_chat) throw NaiException(l10nNow.apiNoVibe);
     final uri = Uri.parse('$_host/ai/encode-vibe');
+    final body = await _jsonBytes({
+      'image': imageBase64,
+      'information_extracted': infoExtracted,
+      'model': model,
+    });
     final http.Response resp;
     try {
-      resp = await http
+      resp = await _pool
           .post(
             uri,
             headers: {
@@ -1011,11 +1032,7 @@ class NaiClient {
               'origin': 'https://novelai.net',
               'referer': 'https://novelai.net/',
             },
-            body: jsonEncode({
-              'image': imageBase64,
-              'information_extracted': infoExtracted,
-              'model': model,
-            }),
+            body: body,
           )
           .timeout(const Duration(seconds: 120));
     } catch (e) {
@@ -1059,3 +1076,25 @@ Future<EncodedNaiBody> _encodeNaiBodyInIsolate(
     knownCacheKeys: knownCacheKeys,
   ),
 );
+
+final _utf8Json = JsonUtf8Encoder();
+
+/// zip → 里面第一张 PNG / WebP。纯函数,在后台 isolate 跑;出错只回原因文字,
+/// 报错文案(要 l10n)回到主 isolate 再拼。
+({Uint8List? image, String? error}) _firstImageInZip(Uint8List bytes) {
+  try {
+    final zip = ZipDecoder().decodeBytes(bytes);
+    for (final f in zip.files) {
+      final name = f.name.toLowerCase();
+      if (f.isFile && (name.endsWith('.png') || name.endsWith('.webp'))) {
+        final c = f.content;
+        // 不压缩存的条目给的是整包的视图:拷出来,别让结果拖着整个 zip 不放
+        final own = c.lengthInBytes == c.buffer.lengthInBytes;
+        return (image: own ? c : Uint8List.fromList(c), error: null);
+      }
+    }
+    return (image: null, error: null);
+  } catch (e) {
+    return (image: null, error: '$e');
+  }
+}

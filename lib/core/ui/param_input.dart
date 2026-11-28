@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_modals.dart';
 import '../theme/app_theme.dart';
 import '../util/haptics.dart';
 import '../../l10n/l10n.dart';
@@ -112,7 +113,7 @@ Future<double?> showParamInput(
   double max = 1,
   int? divisions,
 }) {
-  return showDialog<double>(
+  return showAppDialog<double>(
     context: context,
     builder: (_) => _ParamInputDialog(
       title: title,

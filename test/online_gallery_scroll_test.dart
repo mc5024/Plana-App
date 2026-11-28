@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -84,27 +86,30 @@ void main() {
       );
       await tester.tap(find.text('open gallery'));
       await tester.pumpAndSettle();
-      final list = find.byType(SingleChildScrollView);
+      // 懒加载:视口外的卡片不建,滚远了解码图才放得掉
+      expect(find.text('#0'), findsOneWidget);
+      expect(find.text('#59'), findsNothing);
+      final list = find.byType(CustomScrollView);
       await tester.drag(list, const Offset(0, -1700));
       await tester.pumpAndSettle();
-      final before = tester
-          .widget<SingleChildScrollView>(list)
-          .controller!
-          .offset;
+      final before = tester.widget<CustomScrollView>(list).controller!.offset;
       expect(before, greaterThan(1000));
       container
           .read(generateProvider.notifier)
           .setPrompts(positive: 'old', negative: 'keep negative');
-      navigator.currentState!.push(
-        MaterialPageRoute<void>(
-          builder: (_) => const OnlineGalleryDetailPage(
-            item: OnlineGalleryItem(
-              id: 'import',
-              source: OnlineGallerySource.danbooru,
-              previewUrl: '',
-              imageUrl: '',
-              tags: ['1girl'],
-              tagCategories: {'1girl': OnlineGalleryTagCategory.general},
+      // push 的 Future 要等页面退出才完成,这里不等它
+      unawaited(
+        navigator.currentState!.push(
+          MaterialPageRoute<void>(
+            builder: (_) => const OnlineGalleryDetailPage(
+              item: OnlineGalleryItem(
+                id: 'import',
+                source: OnlineGallerySource.danbooru,
+                previewUrl: '',
+                imageUrl: '',
+                tags: ['1girl'],
+                tagCategories: {'1girl': OnlineGalleryTagCategory.general},
+              ),
             ),
           ),
         ),
@@ -120,13 +125,13 @@ void main() {
       await tester.tap(find.text('open gallery'));
       await tester.pumpAndSettle();
       expect(
-        tester.widget<SingleChildScrollView>(list).controller!.offset,
+        tester.widget<CustomScrollView>(list).controller!.offset,
         closeTo(before, 1),
       );
       expect(service.requests, 1);
       await tester.tap(find.byTooltip('刷新'));
       await tester.pumpAndSettle();
-      expect(tester.widget<SingleChildScrollView>(list).controller!.offset, 0);
+      expect(tester.widget<CustomScrollView>(list).controller!.offset, 0);
       expect(service.requests, 2);
       expect(tester.takeException(), isNull);
     },

@@ -12,6 +12,7 @@ import '../../features/generate/workspace_store.dart';
 import '../../features/local_gallery/local_gallery_store.dart';
 import '../../features/stats/key_ledger.dart';
 import '../net/remote_image.dart';
+import '../util/document_save.dart' show sweepLegacyExportCopies;
 import 'blob_store.dart';
 import 'cache_sweep.dart';
 import 'prefs_store.dart';
@@ -92,7 +93,15 @@ class AppStores {
     }
     // 远端图缓存目录:ImageProvider 拿不到 ref,只能挂静态量,这里是唯一
     // 知道 root 的地方(见 RemoteImageStore)。
-    RemoteImageStore.bind(root);
+    //
+    // iOS 放 Library/Caches:支持目录会进 iCloud / 电脑备份、系统也从不清理,
+    // 最多 512 MB 的在线图缓存放那儿既占用户的 iCloud 空间,也不合 Apple 的
+    // 存储规范;Caches 不备份,空间紧张时系统可以回收。
+    RemoteImageStore.bind(
+      rootOverride == null && Platform.isIOS
+          ? await _cacheRootOr(root)
+          : root,
+    );
     final blobs = BlobStore(root);
     final workspace = WorkspaceStore(blobs, root);
     final gallery = GalleryStore(blobs, root);
@@ -149,11 +158,31 @@ class AppStores {
 
   /// 启动后台维护(避开首帧,延迟几秒):清选图器缓存垃圾 + 远端图缓存裁剪
   /// + 清空图库的残留 + blob GC(隔 [_gcEvery] 才跑一次)。
+  static Future<Directory> _cacheRootOr(Directory fallback) async {
+    try {
+      return await getApplicationCacheDirectory();
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  /// iOS 老版本放在支持目录里的远端图缓存(已改放 Library/Caches),整个删掉。
+  Future<void> _dropLegacyImageCache() async {
+    final cur = RemoteImageStore.dir?.path;
+    final old = Directory('${_root.path}/img_cache');
+    if (!Platform.isIOS || cur == old.path) return;
+    try {
+      if (await old.exists()) await old.delete(recursive: true);
+    } catch (_) {}
+  }
+
   void postBootMaintenance() {
     final bootedAt = DateTime.now();
     Future<void>(() async {
       await Future<void>.delayed(const Duration(seconds: 6));
       await sweepPickerCache();
+      await _dropLegacyImageCache();
+      await sweepLegacyExportCopies();
       await RemoteImageStore.trim();
       await clearRetiredRoleLexicon();
       await gallery.sweepCleared();

@@ -8,11 +8,12 @@ library;
 
 import 'dart:convert';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/ui/setting_row.dart';
+import '../../../core/util/document_save.dart';
 import '../../generate/prompt_sections.dart' show SectionImport;
 import '../../generate/widgets/common.dart' show dropFocusSoon, hintSnack;
 import '../agent_model.dart' show assistantCapabilitiesProvider;
@@ -29,7 +30,7 @@ import '../tools_page.dart';
 import '../../../l10n/l10n.dart';
 
 Future<void> showAssistantSettings(BuildContext context) async {
-  await showModalBottomSheet<void>(
+  await showAppSheet<void>(
     context: context,
     isScrollControlled: true,
     // 抓手和圆角由 SettingSheet 自己画(与编辑器设置同一套),
@@ -248,7 +249,7 @@ Future<void> _exportTrace(BuildContext context, WidgetRef ref) async {
     final stamp =
         '${now.year}${two(now.month)}${two(now.day)}-'
         '${two(now.hour)}${two(now.minute)}${two(now.second)}';
-    final path = await FilePicker.platform.saveFile(
+    final path = await saveBytesAs(
       fileName: 'plana-assistant-$stamp.txt',
       bytes: utf8.encode(ref.read(assistantProvider.notifier).exportTrace()),
     );

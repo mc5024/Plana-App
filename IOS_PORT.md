@@ -6,9 +6,10 @@
 
 当前刻意不伪装支持以下能力：
 
-- App 切到后台后继续维持 NovelAI 流式 HTTP 或后端 WebSocket；
+- App 切到后台后**长时间**维持 NovelAI 流式 HTTP 或后端 WebSocket（切走时会向系统申请一段
+  收尾时间，把在跑的这张收完；循环 / 队列在后台不派新单，回前台再继续）；
 - iOS Live Activity / Dynamic Island；
-- 从 GitHub Release 下载 Android APK 的应用内更新流程；
+- 应用内下载安装更新（「检查更新」只查本仓库 Releases 并打开 Release 页，IPA 需自行重签）；
 - 「我的 → 备份」里的 Google 云端硬盘备份（需要在 Info.plist 配 GIDClientID 与回调 URL scheme，未配置时点连接会闪退；iOS 请用 iCloud 同步）。
 
 当前 iOS 前台版另外提供：本地图库（自动汇总生成历史，也支持照片/Files 导入、元数据搜索、分类、收藏、集合与批量操作）、
@@ -45,7 +46,7 @@ with an empty array of items`），根本不会回调 App。通配 App ID（`XXX
 
 - macOS；
 - Xcode（首次安装后至少启动一次）；
-- Flutter 3.44.9 或更新版本（Dart 3.12.2+）；
+- Flutter 3.50.1 或更新版本（Dart 3.14+，pubspec 的 `environment` 卡着）；
 - 若生成的工程含有 `ios/Podfile`，还需安装 CocoaPods。
 
 在项目根目录执行：
@@ -57,13 +58,22 @@ chmod +x tool/prepare_ios.sh
 
 脚本会：
 
-1. 用你本机 Flutter 的模板创建 `ios/`；
-2. 设置最低 iOS 16；
-3. 写入照片读取、照片保存和局域网权限说明；
-4. 仅允许 ATS 本地网络访问，不为公网全局放开明文流量；
-5. 生成不含透明通道的 iOS App Icon；
-6. 获取依赖；工程使用 CocoaPods 时安装 Pods；
-7. 执行一次无签名 Debug 编译检查。
+1. 用你本机 Flutter 的模板创建 `ios/`，注入 `tool/ios/` 下的 AppDelegate / SceneDelegate
+   （iCloud 文件夹、文件导出、后台收尾、拖放导入几座原生桥都在 SceneDelegate 上），
+   并检查它们真的接进了工程 —— 旧版 Flutter 生成的 `ios/` 没有 UIScene 时直接报错；
+2. 拷入隐私清单 `PrivacyInfo.xcprivacy` 并挂进 Runner 的资源（上传 App Store / TestFlight 必需）；
+3. 设置最低 iOS 16；
+4. 写入照片保存、局域网权限说明；
+5. 仅允许 ATS 本地网络访问，不为公网全局放开明文流量；
+6. 只生成 iOS 的 App Icon（不含透明通道，不动入库的 android/）；
+7. 获取依赖；工程使用 CocoaPods 时改好 Podfile（iOS 16、关掉 file_picker 的音乐选择器）并安装 Pods；
+8. 执行一次无签名 Debug 编译检查。
+
+`ios/` 是旧版 Flutter 生成的、或想按当前 Flutter 模板重来时：
+
+```bash
+./tool/prepare_ios.sh --clean
+```
 
 如只想生成工程而暂不编译：
 
@@ -104,6 +114,34 @@ shasum -a 256 build/ios/Plana-App-unsigned.ipa > build/ios/Plana-App-unsigned.sh
 
 该 IPA 未签名，需用 Sideloadly、AltStore 等工具，以自己的 Apple ID 重签安装。
 本地构建完成后可将 IPA 与 SHA-256 文件上传到 GitHub Releases。
+
+**Release 的 tag 用 `ios-v<版本>-<构建号>`**（如 `ios-v1.2.5-25`，即 pubspec 的
+`version: 1.2.5+25`）。App 内「检查更新」查本仓库的 Releases，按版本号、再按构建号判断
+有没有新版；同一版本重新发包请升构建号，否则已装的包看不出它是新的。
+
+## iOS 专属的实现
+
+- **网络**：HTTP 走系统 URLSession（`cupertino_http`，见 `lib/core/net/url_session.dart`）：
+  HTTP/2 多路复用、跟随系统代理与描述文件证书。第三方中转仍走 dart:io 的短保活池，
+  Bot 的 WebSocket 仍是 dart:io。
+- **自动打码**：检测模型是 Core ML 包（`assets/models/censor_n.mlpackage`，由
+  `tool/coreml/convert_censor.py` 从上游 YOLOv8n 权重转出），首次使用时在设备上编译并缓存，
+  推理可以排到神经网络引擎上；包里不再带 ONNX Runtime。
+- **后台收尾、导出、iCloud 文件夹、拖放导入**：都是 `tool/ios/SceneDelegate.swift` 里的原生桥。
+
+## Flutter 版本与 material_ui
+
+工程跟 Flutter 3.50.1。3.50 起 `package:flutter/material.dart` / `cupertino.dart` 标为弃用、
+改由独立包 `material_ui` / `cupertino_ui` 提供，`flutter analyze` 会给两百多条
+`deprecated_member_use` 提示。**暂不迁移**：迁移要改到两百多个文件的 import，合并上游
+Plana-App 时会大面积冲突；旧库只是弃用、照常可用，等上游迁了再跟
+（`dart fix --apply --code=migrate_design_widgets`）。
+
+## CI
+
+`.github/workflows/ios.yml`：每次推送在 Linux 上跑 `flutter analyze` 与全部测试，再在 macOS 上
+按 `prepare_ios.sh` 现生成工程、编一次无签名 Release 并把未签名 IPA 作为构建产物留 14 天。
+推 `ios-v<版本>-<构建号>` 的 tag（必须和 pubspec 的 `version` 对得上）会自动发 Release，附 IPA 与 SHA-256。
 
 ## 首轮真机检查
 

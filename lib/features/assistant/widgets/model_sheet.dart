@@ -21,6 +21,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/setting_row.dart';
@@ -36,7 +37,7 @@ import '../image_gen/image_models.dart'
 import '../../../l10n/l10n.dart';
 
 Future<void> showModelSheet(BuildContext context) async {
-  await showModalBottomSheet<void>(
+  await showAppSheet<void>(
     context: context,
     isScrollControlled: true,
     // 抓手、圆角、关闭都由 SettingSheet 自己画(与编辑器/助手设置同一套)

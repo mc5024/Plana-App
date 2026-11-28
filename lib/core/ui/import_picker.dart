@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'app_modals.dart';
 import '../theme/app_theme.dart';
 import '../../l10n/l10n.dart';
 
@@ -51,7 +52,7 @@ Future<Set<String>?> showImportPicker(
   String? confirmLabel,
   bool mergeHint = true,
 }) {
-  return showModalBottomSheet<Set<String>>(
+  return showAppSheet<Set<String>>(
     context: context,
     isScrollControlled: true,
     constraints: BoxConstraints(

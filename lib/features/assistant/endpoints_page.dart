@@ -18,6 +18,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/haptics.dart';
@@ -1162,7 +1163,7 @@ Future<Set<String>?> _showModelPicker(
   BuildContext context,
   List<String> models,
   Set<String> selected,
-) => showModalBottomSheet<Set<String>>(
+) => showAppSheet<Set<String>>(
   context: context,
   isScrollControlled: true,
   builder: (_) => _ModelPicker(models: models, selected: selected),

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../generate_state.dart';
@@ -16,7 +17,7 @@ import '../../../l10n/l10n.dart';
 /// 高级设置 Sheet:分区滚动,底部「恢复默认 / 确认」固定。
 /// Sheet 内编辑草稿,确认才写回全局状态。
 Future<void> showAdvancedSheet(BuildContext context) {
-  return showModalBottomSheet(
+  return showAppSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,

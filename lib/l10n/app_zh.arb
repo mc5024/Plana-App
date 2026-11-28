@@ -1207,6 +1207,7 @@
   "hintSaveLongPress": "长按「保存」可进入下载设置",
   "hintStripSwipe": "底部胶片条里的图,向上滑可以分享、收藏或删除",
   "nothingToShare": "没有可分享的图片",
+  "shareFailed": "分享面板没能打开,请重试",
   "backToHistory": "返回历史",
   "savedToNamed": "已保存到 {name}",
   "@savedToNamed": {"placeholders": {"name": {"type": "String"}}},

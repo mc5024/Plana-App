@@ -17,7 +17,9 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
+import '../../core/app_info.dart' show kAppBuild, kAppVersion, kIosReleaseRepo;
 import '../../core/net/backend_config.dart' show kDefaultBackendBase;
+import '../../core/platform/platform_support.dart' show isIOSPlatform;
 import '../../core/store/prefs_store.dart';
 import '../../core/util/log.dart';
 import '../../l10n/l10n.dart';
@@ -166,7 +168,16 @@ bool isPrerelease(String v) => _split(v).$2.isNotEmpty;
 // ── 检查 ─────────────────────────────────────────────────────────────────
 
 /// 读已安装版本。通道不可用时返回空 [InstalledInfo],不抛。
+///
+/// iOS 没有那条通道:版本号就是构建时 pubspec 写进包的那份(CFBundleShortVersionString
+/// 同源),`test/app_info_test.dart` 钉着两边一致。
 Future<InstalledInfo> installedInfo() async {
+  if (isIOSPlatform) {
+    return InstalledInfo(
+      versionName: kAppVersion,
+      versionCode: int.tryParse(kAppBuild) ?? 0,
+    );
+  }
   try {
     final m = await _channel.invokeMapMethod<String, dynamic>('info');
     if (m == null) return const InstalledInfo(versionName: '', versionCode: 0);
@@ -189,21 +200,39 @@ Future<InstalledInfo> installedInfo() async {
 Future<GithubRelease?> fetchLatestRelease(
   String current, {
   String base = kDefaultBackendBase,
+  int build = 0,
 }) async {
   if (current.isEmpty) return null;
+  // iOS 移植版的安装包发在它自己仓库的 Release 里,后端那份列表是安卓 APK
+  final ios = isIOSPlatform;
+  final url = ios
+      ? 'https://api.github.com/repos/$kIosReleaseRepo/releases?per_page=20'
+      : '$base/api/app/releases';
   try {
     final resp = await http
-        .get(Uri.parse('$base/api/app/releases'))
+        .get(
+          Uri.parse(url),
+          headers: ios ? const {'Accept': 'application/vnd.github+json'} : null,
+        )
         .timeout(const Duration(seconds: 15));
     if (resp.statusCode != 200) {
       throw UpdateException(l10nNow.updateHttpFailed(resp.statusCode));
     }
     final j = jsonDecode(utf8.decode(resp.bodyBytes));
     if (j is! List) throw UpdateException(l10nNow.updateBadFormat);
+    if (ios) {
+      return pickNewerIos(
+        current,
+        build == 0 ? (int.tryParse(kAppBuild) ?? 0) : build,
+        j,
+      );
+    }
     return pickNewer(current, j, base: base);
   } on TimeoutException {
     throw UpdateException(l10nNow.updateTimeout);
   } on SocketException {
+    throw UpdateException(l10nNow.cantReachUpdateServer);
+  } on http.ClientException {
     throw UpdateException(l10nNow.cantReachUpdateServer);
   } on TlsException {
     throw UpdateException(l10nNow.cantReachUpdateServer);
@@ -233,6 +262,41 @@ GithubRelease? pickNewer(
     if (compareSemver(rel.tag, current) > 0) return rel;
   }
   return null;
+}
+
+/// iOS Release 的 tag:`ios-v<版本>-<构建号>`,如 `ios-v1.2.6-26`。
+/// 早期发过的 `ios-v1.2.5-25-20261127-2` 这种带日期后缀的也认。
+final _iosTag = RegExp(r'^ios-v(\d+(?:\.\d+){1,2})-(\d+)(?:-\d{8}(?:-\d+)?)?$');
+
+/// 从 iOS 移植版的 Release 列表里挑出比已装的新的那个(纯逻辑,可测)。
+///
+/// 版本号更大,或版本号相同而构建号更大,才算新 —— 重新发包要升构建号。
+/// 预发布、草稿和不合格式的
+/// tag(早期的 `pre`、`pre-beta`)一律跳过。下载地址就是 Release 页:装 IPA 要
+/// 用户自己重签,没有直链可给。
+GithubRelease? pickNewerIos(String current, int build, List<dynamic> releases) {
+  GithubRelease? best;
+  (String, int)? bestVer;
+  for (final r in releases) {
+    if (r is! Map<String, dynamic>) continue;
+    if (r['prerelease'] == true) continue;
+    final rel = GithubRelease.fromJson(r);
+    if (rel == null) continue;
+    final m = _iosTag.firstMatch(rel.tag);
+    if (m == null) continue;
+    final ver = m.group(1)!;
+    final b = int.parse(m.group(2)!);
+    final c = compareSemver(ver, current);
+    if (c < 0 || (c == 0 && b <= build)) continue;
+    final bv = bestVer;
+    if (bv == null ||
+        compareSemver(ver, bv.$1) > 0 ||
+        (compareSemver(ver, bv.$1) == 0 && b > bv.$2)) {
+      best = rel;
+      bestVer = (ver, b);
+    }
+  }
+  return best;
 }
 
 // ── 自动检查的节流 ───────────────────────────────────────────────────────

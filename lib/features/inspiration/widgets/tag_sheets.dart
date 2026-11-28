@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../generate/widgets/common.dart' show confirmDialog, hintSnack;
 import '../public_tags.dart';
@@ -13,7 +14,7 @@ import '../../../l10n/l10n.dart';
 /// 灵感页的弹层:条目详情、标签池管理(新建/编辑走全屏 TagEditorPage)。
 
 Future<T?> _sheet<T>(BuildContext context, Widget child) =>
-    showModalBottomSheet<T>(
+    showAppSheet<T>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,

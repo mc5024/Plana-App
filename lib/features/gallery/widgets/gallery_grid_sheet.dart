@@ -15,13 +15,15 @@ import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
-import 'package:share_plus/share_plus.dart';
+import '../../../core/ui/share_sheet.dart';
 
 import '../../../core/store/app_stores.dart';
 import '../../../core/store/ui_prefs.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/ui/app_modals.dart';
 import '../../../core/ui/fast_scroll_handle.dart';
+import '../../../core/ui/press_scale.dart';
 import '../../../core/util/document_save.dart';
 import '../../generate/models.dart' show modelName;
 import '../../generate/widgets/common.dart'
@@ -64,6 +66,7 @@ Future<void> showGalleryGrid(BuildContext context, {bool trash = false}) {
   final l = MaterialLocalizations.of(context);
   return navigator.push(
     _GridSheetRoute<void>(
+      reduceMotion: Motion.reduced(context),
       builder: (_) => _GalleryGridSheet(trash: trash),
       capturedThemes: InheritedTheme.capture(
         from: context,
@@ -89,6 +92,7 @@ Future<List<String>> showGalleryPicker(
   final l = MaterialLocalizations.of(context);
   final picked = await navigator.push<Object?>(
     _GridSheetRoute<Object?>(
+      reduceMotion: Motion.reduced(context),
       builder: (_) => _GalleryGridSheet(pickMax: max),
       capturedThemes: InheritedTheme.capture(
         from: context,
@@ -107,9 +111,10 @@ Future<List<String>> showGalleryPicker(
 const _barrierTap = Object();
 
 /// 图库面板的路由:遮罩点击改成 `maybePop(_barrierTap)`,其余同
-/// [showModalBottomSheet]。
-class _GridSheetRoute<T> extends ModalBottomSheetRoute<T> {
+/// [showAppSheet](进出节奏、减弱动态效果也一样)。
+class _GridSheetRoute<T> extends AppSheetRoute<T> {
   _GridSheetRoute({
+    required super.reduceMotion,
     required super.builder,
     required super.isScrollControlled,
     super.capturedThemes,
@@ -585,7 +590,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
         await showAlbumName(context, album: ref.read(albumsProvider).album(id));
       } else if (action == 'delete' && id != null) {
         final name = ref.read(albumsProvider).name(id);
-        final confirmed = await showDialog<bool>(
+        final confirmed = await showAppDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
             title: Text(context.l10n.deleteAlbumQ(name)),
@@ -972,7 +977,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
     final scheme = context.scheme;
     // 弹层关闭后焦点会回落到搜索框(它一直在树里),不先收就会顺带弹出键盘
     _searchFocus.unfocus();
-    final picked = await showModalBottomSheet<(T,)>(
+    final picked = await showAppSheet<(T,)>(
       context: context,
       isScrollControlled: true,
       constraints: BoxConstraints(
@@ -1742,31 +1747,37 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   /// 曾经是「不在过场就原样递出去、过场中才包一层」—— 包与不包换的是父节点类型,
   /// 过场一开始、一结束整个滚动视图都被拆掉重挂(每张缩略图重建一遍)。结束那一下
   /// 正好落在面板长高的动画中间,看着就是掉帧。
-  Widget _openLayer(Widget child) => AnimatedBuilder(
-    animation: _open,
-    child: child,
-    builder: (_, child) {
-      final on = _open.isAnimating || _held;
-      final v = _open.value;
-      final fading = v < _kFadeOut;
-      final t = fading ? 1 - v / _kFadeOut : (v - _kFadeOut) / (1 - _kFadeOut);
-      return IgnorePointer(
-        ignoring: on,
-        child: Opacity(
-          opacity: on
-              ? (fading ? t : Curves.easeIn.transform(t)).clamp(0.0, 1.0)
-              : 1,
-          // 淡出的那一半不缩放:旧内容要走干净,再动一下只是噪音
-          child: Transform.scale(
-            scale: on && !fading
-                ? .94 + .06 * Motion.emphasized.transform(t)
+  Widget _openLayer(Widget child) {
+    // 减弱动态效果:只淡出淡入,不放大
+    final zoom = !Motion.reduced(context);
+    return AnimatedBuilder(
+      animation: _open,
+      child: child,
+      builder: (_, child) {
+        final on = _open.isAnimating || _held;
+        final v = _open.value;
+        final fading = v < _kFadeOut;
+        final t = fading
+            ? 1 - v / _kFadeOut
+            : (v - _kFadeOut) / (1 - _kFadeOut);
+        return IgnorePointer(
+          ignoring: on,
+          child: Opacity(
+            opacity: on
+                ? (fading ? t : Curves.easeIn.transform(t)).clamp(0.0, 1.0)
                 : 1,
-            child: child,
+            // 淡出的那一半不缩放:旧内容要走干净,再动一下只是噪音
+            child: Transform.scale(
+              scale: zoom && on && !fading
+                  ? .94 + .06 * Motion.emphasized.transform(t)
+                  : 1,
+              child: child,
+            ),
           ),
-        ),
-      );
-    },
-  );
+        );
+      },
+    );
+  }
 
   /// 网格几何的插值代理:没在两级之间就用当前列数的普通代理,不绕路。
   SliverGridDelegate _zoomDelegate(SliverGridDelegate Function(int cols) of) {
@@ -2094,7 +2105,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   Future<void> _deleteAlbums() async {
     final ids = _pickedAlbums.toList();
     if (ids.isEmpty) return;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(context.l10n.deleteNAlbumsQ(ids.length)),
@@ -2290,9 +2301,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
         final r = _resultOf(id);
         if (r == null) return;
         nav.pop();
-        unawaited(
-          nav.push(sharedAxisRoute(ResultDetailPage(result: r))),
-        );
+        unawaited(nav.push(sharedAxisRoute(ResultDetailPage(result: r))));
       case 'import':
         await _importOne(id);
       case 'save':
@@ -2404,7 +2413,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   /// 分享:按保存设置处理后落进缓存,交给系统分享面板(管线见
   /// [prepareShareFiles],胶片条的上滑分享也走那条)。
   /// [only] 指定就只分享这几张(长按菜单那条单张的路),否则分享多选选中的。
-  Future<void> _sharePicked({Set<String>? only}) async {
+  Future<void> _sharePicked({Set<String>? only, Rect? origin}) async {
     final want = only ?? _picked;
     final items = [
       for (final r in ref.read(galleryProvider).results)
@@ -2438,7 +2447,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
       );
       return;
     }
-    await SharePlus.instance.share(ShareParams(files: prep.files));
+    await shareFiles(context, prep.files, origin: origin);
     if (prep.failed > 0 && mounted) {
       hintSnack(
         context,
@@ -2507,7 +2516,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   /// 彻底删除前确认(单张、多选、清空回收站共用)。
   Future<bool> _confirmPurge(String title, String confirm) async {
     final scheme = context.scheme;
-    final yes = await showDialog<bool>(
+    final yes = await showAppDialog<bool>(
       context: context,
       builder: (dctx) => AlertDialog(
         title: Text(title),
@@ -2535,7 +2544,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
     final ids = _picked.toList();
     if (ids.isEmpty) return;
     final scheme = context.scheme;
-    final yes = await showDialog<bool>(
+    final yes = await showAppDialog<bool>(
       context: context,
       builder: (dctx) => AlertDialog(
         title: Text(context.l10n.deleteNImagesQ(ids.length)),
@@ -3246,35 +3255,42 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                       child: Row(
                                         children: [
                                           Expanded(
-                                            child: OutlinedButton.icon(
-                                              style: _subActBtn,
-                                              onPressed: canAct
-                                                  ? () => _sharePicked()
-                                                  : null,
-                                              icon: _sharing
-                                                  ? const SizedBox(
-                                                      width: 15,
-                                                      height: 15,
-                                                      child:
-                                                          CircularProgressIndicator(
-                                                            strokeWidth: 2,
-                                                          ),
-                                                    )
-                                                  : const Icon(
-                                                      Icons.ios_share,
-                                                      size: 17,
-                                                    ),
-                                              label: _sharing
-                                                  ? _progressLabel(
-                                                      (done) => context.l10n
-                                                          .preparingProgress(
-                                                            done,
-                                                            _saveTotal,
-                                                          ),
-                                                    )
-                                                  : _fitLabel(
-                                                      context.l10n.share,
-                                                    ),
+                                            child: Builder(
+                                              // 分享面板在 iPad 上要指着这颗按钮弹(见 shareFiles)
+                                              builder: (btn) => OutlinedButton.icon(
+                                                style: _subActBtn,
+                                                onPressed: canAct
+                                                    ? () => _sharePicked(
+                                                        origin: shareOriginOf(
+                                                          btn,
+                                                        ),
+                                                      )
+                                                    : null,
+                                                icon: _sharing
+                                                    ? const SizedBox(
+                                                        width: 15,
+                                                        height: 15,
+                                                        child:
+                                                            CircularProgressIndicator(
+                                                              strokeWidth: 2,
+                                                            ),
+                                                      )
+                                                    : const Icon(
+                                                        Icons.ios_share,
+                                                        size: 17,
+                                                      ),
+                                                label: _sharing
+                                                    ? _progressLabel(
+                                                        (done) => context.l10n
+                                                            .preparingProgress(
+                                                              done,
+                                                              _saveTotal,
+                                                            ),
+                                                      )
+                                                    : _fitLabel(
+                                                        context.l10n.share,
+                                                      ),
+                                              ),
                                             ),
                                           ),
                                           const SizedBox(width: _actGap),
@@ -3473,90 +3489,97 @@ class _GridThumb extends StatelessWidget {
       f((box.localToGlobal(Offset.zero) & box.size).deflate(5));
     }
 
-    return GestureDetector(
-      onTap: () => withRect(onTap),
-      onLongPress: onLongPress == null ? null : () => withRect(onLongPress!),
-      child: AnimatedContainer(
-        duration: Motion.fast,
-        curve: Motion.standard,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: ring ? scheme.primary : Colors.transparent,
-            width: 2.5,
+    // 按下微缩(抬起菜单的起点矩形按未缩的布局量,差的那 1.5% 看不出来)
+    return PressScale(
+      child: GestureDetector(
+        onTap: () => withRect(onTap),
+        onLongPress: onLongPress == null ? null : () => withRect(onLongPress!),
+        child: AnimatedContainer(
+          duration: Motion.fast,
+          curve: Motion.standard,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: ring ? scheme.primary : Colors.transparent,
+              width: 2.5,
+            ),
           ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(2.5),
-          child: LayoutBuilder(
-            builder: (_, c) => Stack(
-              children: [
-                ResultThumb(
-                  result: result,
-                  width: c.maxWidth,
-                  height: c.maxHeight,
-                  radius: 10,
-                ),
-                // 多选模式左上角换勾选圆标(角标让位)
-                if (selecting)
-                  Positioned(
-                    left: 5,
-                    top: 5,
-                    child: AnimatedContainer(
-                      duration: Motion.fast,
-                      width: 22,
-                      height: 22,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: picked
-                            ? scheme.primary
-                            : Colors.black.withValues(alpha: .35),
-                        border: picked
-                            ? null
-                            : Border.all(
-                                color: Colors.white.withValues(alpha: .85),
-                                width: 1.5,
+          child: Padding(
+            padding: const EdgeInsets.all(2.5),
+            child: LayoutBuilder(
+              builder: (_, c) => Stack(
+                children: [
+                  ResultThumb(
+                    result: result,
+                    width: c.maxWidth,
+                    height: c.maxHeight,
+                    radius: 10,
+                  ),
+                  // 多选模式左上角换勾选圆标(角标让位)
+                  if (selecting)
+                    Positioned(
+                      left: 5,
+                      top: 5,
+                      child: AnimatedContainer(
+                        duration: Motion.fast,
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: picked
+                              ? scheme.primary
+                              : Colors.black.withValues(alpha: .35),
+                          border: picked
+                              ? null
+                              : Border.all(
+                                  color: Colors.white.withValues(alpha: .85),
+                                  width: 1.5,
+                                ),
+                        ),
+                        child: picked
+                            ? Icon(
+                                Icons.check,
+                                size: 15,
+                                color: scheme.onPrimary,
+                              )
+                            : null,
+                      ),
+                    )
+                  else if (result.badge != ResultBadge.none)
+                    Positioned(
+                      left: 5,
+                      top: 5,
+                      child: ResultBadgeChip(badge: result.badge),
+                    ),
+                  if (result.saved)
+                    const Positioned(right: 5, top: 5, child: SavedMark()),
+                  // 右下角生成时刻(日期由段头承担,段内标时刻才是增量信息)
+                  if (galleryTimeBadge(result.createdAt) case final String t
+                      when showTime && t.isNotEmpty)
+                    Positioned(
+                      right: 5,
+                      bottom: 5,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: .45),
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: Text(
+                          t,
+                          style: mono(context, size: 9, weight: FontWeight.w600)
+                              .copyWith(
+                                color: Colors.white.withValues(alpha: .92),
+                                height: 1,
                               ),
-                      ),
-                      child: picked
-                          ? Icon(Icons.check, size: 15, color: scheme.onPrimary)
-                          : null,
-                    ),
-                  )
-                else if (result.badge != ResultBadge.none)
-                  Positioned(
-                    left: 5,
-                    top: 5,
-                    child: ResultBadgeChip(badge: result.badge),
-                  ),
-                if (result.saved)
-                  const Positioned(right: 5, top: 5, child: SavedMark()),
-                // 右下角生成时刻(日期由段头承担,段内标时刻才是增量信息)
-                if (galleryTimeBadge(result.createdAt) case final String t
-                    when showTime && t.isNotEmpty)
-                  Positioned(
-                    right: 5,
-                    bottom: 5,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: .45),
-                        borderRadius: BorderRadius.circular(7),
-                      ),
-                      child: Text(
-                        t,
-                        style: mono(context, size: 9, weight: FontWeight.w600)
-                            .copyWith(
-                              color: Colors.white.withValues(alpha: .92),
-                              height: 1,
-                            ),
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -3718,11 +3741,12 @@ class _ThumbMenuRoute extends PopupRoute<String> {
   @override
   String? get barrierLabel => l10nNow.closeMenu;
 
+  // 浮起稍慢、落回更快;与灵感卡长按的抬起层(showLiftMenu)同一个节奏
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 230);
+  Duration get transitionDuration => Motion.fast;
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 150);
+  Duration get reverseTransitionDuration => Motion.quick;
 
   @override
   Widget buildPage(

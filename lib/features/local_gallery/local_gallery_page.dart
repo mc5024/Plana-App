@@ -1,17 +1,21 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:share_plus/share_plus.dart' show XFile;
 
+import '../../core/ui/app_modals.dart';
 import '../../core/store/app_stores.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/share_sheet.dart';
 import '../../core/util/gallery_save.dart';
 import '../../core/util/file_read.dart';
 import '../../core/util/image_pick.dart';
@@ -64,7 +68,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
           result,
     ];
     if (hidden.isEmpty || !mounted) return;
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       showDragHandle: true,
       constraints: BoxConstraints(
@@ -230,7 +234,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
     hintSnack(context, '已保存 $saved 张到相册', icon: Icons.check_circle_outline);
   }
 
-  Future<void> _shareSelected() async {
+  Future<void> _shareSelected({Rect? origin}) async {
     final ids = _selected.toSet();
     if (ids.isEmpty || _busy) return;
     setState(() => _busy = true);
@@ -258,7 +262,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
       hintSnack(context, '没有可分享的图片', icon: Icons.error_outline);
       return;
     }
-    await SharePlus.instance.share(ShareParams(files: files));
+    await shareFiles(context, files, origin: origin);
   }
 
   Future<void> _setCategory() async {
@@ -288,7 +292,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
       }
       return;
     }
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -362,7 +366,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
   }
 
   Future<String?> _chooseCollection(List<LocalGalleryCollection> items) {
-    return showModalBottomSheet<String>(
+    return showAppSheet<String>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -393,7 +397,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
     required List<String> options,
     required bool allowCreate,
   }) async {
-    final result = await showModalBottomSheet<String>(
+    final result = await showAppSheet<String>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -424,7 +428,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
 
   Future<String?> _textInput(String title, {required String hint}) async {
     final controller = TextEditingController();
-    final value = await showDialog<String>(
+    final value = await showAppDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(title),
@@ -654,7 +658,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
   }
 
   Future<void> _pickDateFilter() async {
-    final picked = await showModalBottomSheet<int>(
+    final picked = await showAppSheet<int>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -680,7 +684,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
 
   Future<String?> _chooseCollectionFilter(
     List<LocalGalleryCollection> collections,
-  ) => showModalBottomSheet<String>(
+  ) => showAppSheet<String>(
     context: context,
     showDragHandle: true,
     builder: (ctx) => SafeArea(
@@ -824,7 +828,13 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
                 label: Text(_selected.length == visible.length ? '取消全选' : '全选'),
               ),
               _actionPill(Icons.download_outlined, '保存', _saveSelected),
-              _actionPill(Icons.share_outlined, '分享', _shareSelected),
+              Builder(
+                builder: (pill) => _actionPill(
+                  Icons.share_outlined,
+                  '分享',
+                  () => _shareSelected(origin: shareOriginOf(pill)),
+                ),
+              ),
               _actionPill(Icons.folder_outlined, '分类', _setCategory),
               _actionPill(Icons.star_outline, '收藏', () {
                 final allFavorite = _selected.every(
@@ -914,7 +924,7 @@ class _LocalGalleryCard extends ConsumerWidget {
                     borderRadius: const BorderRadius.vertical(
                       top: Radius.circular(12),
                     ),
-                    child: _LocalThumb(id: item.id, fit: BoxFit.cover),
+                    child: _LocalThumb(item: item, fit: BoxFit.cover),
                   ),
                 ),
                 Padding(
@@ -1006,33 +1016,94 @@ class _LocalGalleryCard extends ConsumerWidget {
   }
 }
 
+/// 卡片缩略图:按 id 读盘上缩略图,按格子大小解码。
+///
+/// 原先字节走 autoDispose 的 provider 再 `Image.memory`:滚出去 provider 一释放,
+/// 滚回来是一份新字节 = 新缓存键,又整张解码一遍;缩略图缺了还会退回原图,
+/// 按原图尺寸解。现在缓存键是 id(见 [_LocalThumbImage]),外面套 ResizeImage
+/// 按格子解码,滚回来直接命中 ImageCache。
 class _LocalThumb extends ConsumerWidget {
-  const _LocalThumb({required this.id, required this.fit});
+  const _LocalThumb({required this.item, required this.fit});
 
-  final String id;
+  final LocalGalleryRecord item;
   final BoxFit fit;
+
+  /// 解码宽度按 64px 一档取整(同 ResultThumb):格宽小幅变化不换解码。
+  static int _bucket(double px) => math.max(64, (px / 64).ceil() * 64);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final async = ref.watch(localGalleryThumbProvider(id));
-    return async.when(
-      loading: () =>
-          const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-      error: (_, _) => ColoredBox(
-        color: context.scheme.surfaceContainerHigh,
-        child: Icon(Icons.broken_image_outlined, color: context.scheme.outline),
-      ),
-      data: (bytes) => bytes == null
-          ? ColoredBox(
-              color: context.scheme.surfaceContainerHigh,
-              child: Icon(
-                Icons.broken_image_outlined,
-                color: context.scheme.outline,
-              ),
-            )
-          : Image.memory(bytes, fit: fit, gaplessPlayback: true),
+    final store = ref.watch(appStoresProvider).localGallery;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    Widget broken() => ColoredBox(
+      color: context.scheme.surfaceContainerHigh,
+      child: Icon(Icons.broken_image_outlined, color: context.scheme.outline),
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        final cw = box.hasBoundedWidth ? box.maxWidth : 0.0;
+        final ch = box.hasBoundedHeight ? box.maxHeight : cw;
+        // 盘上缩略图是方形裁切,缺了会退回原图:两种都要铺得满格子(cover),
+        // 解码宽取两者所需的较大值;原图比这还小就按原图(不放大)。
+        final aspect = item.width > 0 && item.height > 0
+            ? item.width / item.height
+            : 1.0;
+        final need = math.max(math.max(cw, ch), ch * aspect);
+        return Image(
+          image: ResizeImage(
+            _LocalThumbImage(item.id, item.contentHash, store),
+            width: _bucket(need * dpr),
+          ),
+          fit: fit,
+          gaplessPlayback: true,
+          frameBuilder: (context, child, frame, sync) => frame == null && !sync
+              ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+              : child,
+          errorBuilder: (_, _, _) => broken(),
+        );
+      },
     );
   }
+}
+
+/// 本地图库缩略图的 ImageProvider,缓存键 = (id, 内容哈希, 库)。
+/// 带上哈希:索引重建时 id 序号可能回收给别的图,只认 id 会拿到旧缩略图。
+class _LocalThumbImage extends ImageProvider<_LocalThumbImage> {
+  const _LocalThumbImage(this.id, this.contentHash, this.store);
+
+  final String id;
+  final String contentHash;
+  final LocalGalleryStore store;
+
+  @override
+  Future<_LocalThumbImage> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    _LocalThumbImage key,
+    ImageDecoderCallback decode,
+  ) => MultiFrameImageStreamCompleter(
+    codec: _load(decode),
+    scale: 1,
+    debugLabel: 'local-thumb:$id',
+  );
+
+  Future<ui.Codec> _load(ImageDecoderCallback decode) async {
+    final bytes = await store.readThumb(id);
+    if (bytes == null) throw StateError('缩略图读不到: $id');
+    return decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _LocalThumbImage &&
+      other.id == id &&
+      other.contentHash == contentHash &&
+      identical(other.store, store);
+
+  @override
+  int get hashCode => Object.hash(id, contentHash, identityHashCode(store));
 }
 
 class _Badge extends StatelessWidget {

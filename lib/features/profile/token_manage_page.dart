@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/auth/nai_keys.dart';
 import '../../core/net/nai_client.dart';
 import '../../core/net/nai_endpoint.dart';
@@ -99,7 +100,7 @@ class _TokenManagePageState extends ConsumerState<TokenManagePage> {
 
   Future<void> _rename(NaiKey k) async {
     final ctrl = TextEditingController(text: k.label);
-    final name = await showDialog<String>(
+    final name = await showAppDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(context.l10n.rename),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/ui/app_modals.dart';
 import '../../core/store/ui_prefs.dart';
 
 import '../../core/platform/platform_support.dart';
@@ -538,7 +539,7 @@ class _PromptRow extends StatelessWidget {
 
   Future<void> _edit(BuildContext context) async {
     final ctl = TextEditingController(text: prompt);
-    final result = await showDialog<String>(
+    final result = await showAppDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(context.l10n.customPrompt),
@@ -627,7 +628,7 @@ class _ValueRow extends StatelessWidget {
 
   Future<void> _edit(BuildContext context) async {
     final ctl = TextEditingController(text: current > 0 ? '$current' : '');
-    final result = await showDialog<int>(
+    final result = await showAppDialog<int>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(dialogTitle),

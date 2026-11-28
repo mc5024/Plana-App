@@ -7,8 +7,10 @@ import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/store/app_stores.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/fade_rise.dart';
 import '../../core/util/prompt_convert.dart' show replacePromptUnderscores;
 import '../../core/theme/editor_theme.dart';
 import '../generate/generate_state.dart';
@@ -739,7 +741,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
     setState(() => _sheetOpen = true);
     (_chipMode ? _inputFocus : _focus).unfocus();
     final size = MediaQuery.of(context).size;
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: false,
@@ -809,7 +811,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
   /// 编辑器设置弹层:开关即时生效(经 build 的 ref.listen 反映到当前会话)。
   Future<void> _openSettings() async {
     _focus.unfocus();
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       // 内容超过默认 9/16 屏高上限,自控高度(弹层内部滚动,封顶见 _maxHeight)
       isScrollControlled: true,
@@ -1920,16 +1922,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
                     alignment: Alignment.bottomCenter,
                     children: [...previous, ?current],
                   ),
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0, 0.06),
-                        end: Offset.zero,
-                      ).animate(anim),
-                      child: child,
-                    ),
-                  ),
+                  transitionBuilder: FadeRise.transition(dy: .06),
                   child: dock,
                 ),
           ),
@@ -2110,17 +2103,9 @@ class _EditorPageState extends ConsumerState<EditorPage>
                                   reverseDuration: Motion.quick,
                                   switchInCurve: Motion.emphasized,
                                   switchOutCurve: Motion.standard,
-                                  transitionBuilder: (child, anim) =>
-                                      FadeTransition(
-                                        opacity: anim,
-                                        child: SlideTransition(
-                                          position: Tween<Offset>(
-                                            begin: const Offset(0, 0.2),
-                                            end: Offset.zero,
-                                          ).animate(anim),
-                                          child: child,
-                                        ),
-                                      ),
+                                  transitionBuilder: FadeRise.transition(
+                                    dy: .2,
+                                  ),
                                   child: showExpandPill
                                       ? CompletionExpandPill(
                                           key: const ValueKey('expand-pill'),

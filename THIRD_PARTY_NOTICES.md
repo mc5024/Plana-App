@@ -20,7 +20,7 @@ Plana 使用了下列第三方组件。相关许可要求在分发时保留版�
 | 许可 | 包 |
 |---|---|
 | BSD | `animations` · `crypto` · `flutter_secure_storage` · `gal` · `http` · `path_provider` · `share_plus` · `url_launcher` |
-| MIT | `archive` · `file_picker` · `flutter_onnxruntime` · `flutter_riverpod` · `image` · `msgpack_dart` · `unorm_dart` |
+| MIT | `archive` · `file_picker` · `flutter_riverpod` · `image` · `msgpack_dart` · `unorm_dart` |
 | Apache-2.0 | `cryptography` · `material_color_utilities` · `photo_manager` · `photo_manager_image_provider` |
 
 Flutter SDK 及其自带组件遵循 BSD 3-Clause(Copyright 2014 The Flutter Authors)。
@@ -76,7 +76,7 @@ SOFTWARE.
 |---|---|---|
 | `danbooru.tsv` | 标签表、热度、类目与中文译名取自 [zhulinyv/Auto-NovelAI-Refactor](https://github.com/zhulinyv/Auto-NovelAI-Refactor) 的 `assets/danbooru_tags_full_zh.csv`,上游已不收录的少量旧 tag 沿用其早先的 `danbooru_e621_merged_with_zh.csv`;标签体系与别名归 [Danbooru](https://danbooru.donmai.us/) | 上游项目为 **GPL-3.0**,与本项目同许可,再分发合规 |
 | `t5_tokenizer.json` | NovelAI 的 T5 分词器词表,字节级原样拷贝 | 版权归 Anlatan;本项目仅为 token 计数而调用,不作他用 |
-| `models/censor_n.ort` | 自动打码的检测模型,[deepghs/anime_censor_detection](https://huggingface.co/deepghs/anime_censor_detection) 的 `censor_detect_v1.0_n`。本项目只做了格式转换与量化(静态导出 → 动态 int8 → ORT 格式),**权重未经再训练** | **MIT**(权重仓库)。另见下方关于 YOLOv8 的说明 |
+| `models/censor_n.mlpackage` | 自动打码的检测模型,[deepghs/anime_censor_detection](https://huggingface.co/deepghs/anime_censor_detection) 的 `censor_detect_v1.0_n`。本项目只做了格式转换(PyTorch 权重 → Core ML,FP16,见 `tool/coreml/convert_censor.py`),**权重未经再训练** | **MIT**(权重仓库)。另见下方关于 YOLOv8 的说明 |
 | `prompts/nai5.json` 的 `comic_composition` / `mode_comic` 两段 | AI 助手预设的漫画部分,取自 [Miint-Sunny/nai5-prompting](https://github.com/Miint-Sunny/nai5-prompting) | 上游项目为 **GPL-3.0**,与本项目同许可,再分发合规 |
 
 法典图鉴(quicktagcloud)的数据**不随包分发**,运行时只读拉取,故不在此列。
@@ -94,17 +94,15 @@ SOFTWARE.
 不经任何服务端。
 
 Ultralytics 的代码本身**不随包分发**,仅在离线转换模型时用过一次
-(见 `tools/README.md`)。
+(见 `tool/coreml/convert_censor.py`)。
 
 ---
 
 ## 随包分发的原生库
 
-| 库 | 出处 | 许可 |
-|---|---|---|
-| ONNX Runtime(`libonnxruntime.so` / `libonnxruntime4j_jni.so`) | [microsoft/onnxruntime](https://github.com/microsoft/onnxruntime) v1.23.0。**本项目自行编译**的精简构建:只含本应用模型所需的 17 个算子,`.so` 从官方全量包的 19.2MB 降到 2.86MB。构建脚本与完整流程见 `tools/`,产物 AAR 在 `android/ort-local-repo/` | **MIT**(Copyright (c) Microsoft Corporation) |
+iOS 版不随包分发任何第三方原生推理库:自动打码的检测跑在系统自带的 Core ML 上
+(见上文 `models/censor_n.mlpackage`)。
 
-自编只改变了**包含哪些算子**,未修改任何源码。
-
-Dart 侧的绑定 `flutter_onnxruntime` 为 **MIT**(Copyright (c) 2025 MASIC AI),
-已计入上文 Dart 依赖清单。
+仓库里的 `tools/build_ort_aar.py` 与 `android/ort-local-repo/` 是上游安卓版自编
+ONNX Runtime 精简构建(MIT,Copyright (c) Microsoft Corporation)的遗留,
+iOS 版不使用。

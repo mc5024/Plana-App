@@ -16,6 +16,7 @@ import '../../../core/app_info.dart' show kAppVersion;
 import '../../../core/auth/bot_session_store.dart';
 import '../../../core/live_progress/live_progress.dart';
 import '../../../core/net/backend_config.dart';
+import '../../../core/platform/background_task.dart';
 import '../../../core/store/app_stores.dart';
 import '../../../core/store/gen_settings.dart' show genSettingsProvider;
 import '../../../core/util/image_ops.dart' show decodeImageSize, ensurePng;
@@ -403,11 +404,15 @@ class AssistantController extends Notifier<AssistantState> {
     if (trimmed.isEmpty && images.isEmpty) return;
     _starting = true;
     try {
-      await _send(
-        trimmed,
-        images: images,
-        withCanvas: withCanvas,
-        queuedId: queuedId,
+      // iOS 等回复时切走:要一段后台时间把这一轮收完(见 BackgroundTask)
+      await BackgroundTask.run(
+        'assistant',
+        () => _send(
+          trimmed,
+          images: images,
+          withCanvas: withCanvas,
+          queuedId: queuedId,
+        ),
       );
     } finally {
       _starting = false;

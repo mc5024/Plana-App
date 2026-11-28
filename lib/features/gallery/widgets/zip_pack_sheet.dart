@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_theme.dart';
 import '../gallery_store.dart';
 import '../models.dart';
@@ -24,7 +25,7 @@ Future<ZipPacked?> showZipPackSheet(
   required GalleryStore store,
   required SaveSettings settings,
   required String defaultName,
-}) => showModalBottomSheet<ZipPacked>(
+}) => showAppSheet<ZipPacked>(
   context: context,
   isScrollControlled: true,
   builder: (_) => _ZipPackSheet(

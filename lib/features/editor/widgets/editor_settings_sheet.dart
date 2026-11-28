@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/setting_row.dart';
 import '../../../core/util/haptics.dart';
@@ -267,7 +268,7 @@ class EditorSettingsSheet extends ConsumerWidget {
     final controller = TextEditingController(
       text: promptBlacklistText(current),
     );
-    final raw = await showDialog<String>(
+    final raw = await showAppDialog<String>(
       context: context,
       useRootNavigator: true,
       builder: (ctx) => AlertDialog(

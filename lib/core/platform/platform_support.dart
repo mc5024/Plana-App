@@ -14,10 +14,12 @@ bool get supportsGenerationProgressNotifications =>
 bool get supportsBackgroundGeneration =>
     supportsGenerationProgressNotifications;
 
-/// iOS 更新由 Xcode / TestFlight / App Store 管理，不打开只含 Android 安装包的
-/// GitHub Release 下载流程。
+/// 检查更新:安卓查后端转来的 APK 列表,iOS 查移植版仓库的 GitHub Releases
+/// (未签名 IPA,打开 Release 页由用户自己重签安装)。
 bool get supportsGithubReleaseUpdate =>
-    !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS);
 
 /// Google 云端硬盘备份要在 Info.plist 里配 GIDClientID 与回调 URL scheme;
 /// iOS 工程由 prepare_ios.sh 现生成、重签用的也不是我们的 OAuth 客户端,

@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../net/nai_endpoint.dart';
 import '../store/app_stores.dart';
+import '../util/log.dart';
 import 'secure_storage.dart';
 
 /// 能存几把。这个上限只管**存**,不管并发 —— 直连并发等于参与出图的把数
@@ -225,11 +226,18 @@ class NaiKeysNotifier extends AsyncNotifier<List<NaiKey>> {
           ? _decode(raw)
           : await _migrateLegacy();
       return _normalized(await _adoptLegacyEndpoint(list));
-    } catch (_) {
-      // Keystore 尚未就绪 / 读取异常 —— 按「没存过」处理,不崩。
+    } catch (e) {
+      // Keystore 尚未就绪 / 读取异常 —— 先按「没存过」处理,不崩;但记下来,
+      // 之后第一次写之前要重读一遍(见 [_persist])。
+      _loadFailed = true;
+      logi('[keys] 读不出 Key 列表,先按空表起: ${e.runtimeType}');
       return const [];
     }
   }
+
+  /// [build] 时没读出来。此时内存里的空表不代表存着的那份,直接写会把它整个盖掉
+  /// (加一把新 Key,旧的几把全没了)。
+  bool _loadFailed = false;
 
   /// 老用户升级:接口地址曾是**全局一份**的设置,现在跟着每把 Key 走。把那个
   /// 全局值盖到还没有地址的 Key 上,盖完清掉它 —— 不清的话下次启动会再盖一遍,
@@ -319,8 +327,23 @@ class NaiKeysNotifier extends AsyncNotifier<List<NaiKey>> {
   }
 
   Future<void> _persist(List<NaiKey> list) async {
-    final next = _normalized(list);
     try {
+      var merged = list;
+      if (_loadFailed) {
+        // 开机那次没读出来:先重读,读到了就把存着的那几把并在前面(主账号仍排头)。
+        // 还读不出来就抛,宁可这次存不上也不盖掉用户的 Key。
+        final raw = await _storage.read(key: _keysKey);
+        _loadFailed = false;
+        if (raw != null && raw.isNotEmpty) {
+          final ids = {for (final k in list) k.id};
+          merged = [
+            for (final k in _decode(raw))
+              if (!ids.contains(k.id)) k,
+            ...list,
+          ];
+        }
+      }
+      final next = _normalized(merged);
       await _storage.write(key: _keysKey, value: jsonEncode(next));
       state = AsyncData(next);
     } catch (e, st) {
@@ -384,14 +407,14 @@ class NaiKeysNotifier extends AsyncNotifier<List<NaiKey>> {
   ]);
 
   /// 改一把的参与条件(null = 不动那一项)。主账号那把会被 [_normalized] 拨回全开。
-  Future<void> setFlags(
-    String id, {
-    bool? joinFree,
-    bool? joinPaid,
-  }) async => _persist([
-    for (final k in _cur)
-      if (k.id == id) k.copyWith(joinFree: joinFree, joinPaid: joinPaid) else k,
-  ]);
+  Future<void> setFlags(String id, {bool? joinFree, bool? joinPaid}) async =>
+      _persist([
+        for (final k in _cur)
+          if (k.id == id)
+            k.copyWith(joinFree: joinFree, joinPaid: joinPaid)
+          else
+            k,
+      ]);
 
   /// 拖动排序。顺序是**出图取 Key 的先后**(主账号除外,它恒排头),也决定账号页
   /// 那张卡摆的是哪几块(那里只摆得下前几个)。主账号标记跟着那把 Key 走,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/haptics.dart';
 import '../generate/widgets/common.dart' show hintSnack;
@@ -9,7 +10,7 @@ import 'online_gallery_service.dart';
 
 /// 在线画廊「API Key」面板:各来源的凭据一页填完,保存后按新凭据重拉当前列表。
 Future<void> showOnlineGalleryCredentialsSheet(BuildContext context) =>
-    showModalBottomSheet<void>(
+    showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,

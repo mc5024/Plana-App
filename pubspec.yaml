@@ -27,7 +27,10 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 version: 1.2.5+25
 
 environment:
-  sdk: ^3.12.2
+  sdk: ^3.14.0
+  # iOS 移植版跟 Flutter 3.50:触摸延迟少一帧、Xcode 27 / iOS 27 之后的首个稳定版。
+  # material.dart 在 3.50 起标为弃用,暂不迁 material_ui(见 IOS_PORT.md)。
+  flutter: ">=3.50.1"
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -66,10 +69,10 @@ dependencies:
   share_plus: ^12.0.2
   # AI 助手规则文件的导入导出。写法与服务端预设 yaml 一致,两边的段能直接互相复制。
   yaml: ^3.1.3
-  flutter_onnxruntime: ^1.8.4
   material_symbols_icons: ^4.2960.0
   google_sign_in: ^7.2.0
   google_sign_in_platform_interface: ^3.1.0
+  cupertino_http: ^3.1.1
 
 dev_dependencies:
   flutter_test:
@@ -144,18 +147,16 @@ flutter:
     # NAI T5 词表 —— 与 web(novelai_web_ui)同一份 JSON,字节级同源拷贝。
     # token 读数与 web 逐数一致的根基,消费方 lib/core/util/nai_tokenizer.dart。
     - assets/t5_tokenizer.json
-    # 自动打码的检测模型:deepghs/anime_censor_detection v1.0_n(YOLOv8,MIT)。
-    # 静态 640×640 导出 + 动态 int8 量化,11.7MB → 3.4MB;实测与 fp32 的
-    # **类别分数通道最大差 0.00001**,检测结果等价。
+    # 自动打码的检测模型:deepghs/anime_censor_detection v1.0_n(YOLOv8n,MIT),
+    # 转成 Core ML 包(FP16 权重,6MB),由 iOS 原生侧在设备上编译后推理
+    # (tool/ios/SceneDelegate.swift 的 CensorModelBridge)。输入输出与原来的
+    # ONNX 同形,预处理与解码在 Dart(censor_infer.dart / censor_detect.dart)。
+    # 换模型重跑 tool/coreml/convert_censor.py。
     #
-    # **ORT 格式**:运行时是自编的精简构建(见 android/build.gradle.kts),
-    # 精简构建不认 .onnx,只吃 .ort。而且必须用
-    #   convert_onnx_models_to_ort --optimization_style Runtime --enable_type_reduction
-    # 转 —— Runtime 档的运行时优化要配 --minimal_build=extended,类型裁剪则
-    # 对应 --enable_reduced_operator_type_support,两边参数是配套的。
-    #
-    # 换模型时记住:算子表变了要重编运行时(tools/build_ort_aar.py,见 tools/README.md)。
-    - assets/models/censor_n.ort
+    # .mlpackage 是个目录,Flutter 资源只收列出来的那一层,三层都得写。
+    - assets/models/censor_n.mlpackage/
+    - assets/models/censor_n.mlpackage/Data/com.apple.CoreML/
+    - assets/models/censor_n.mlpackage/Data/com.apple.CoreML/weights/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

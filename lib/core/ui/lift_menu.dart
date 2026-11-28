@@ -60,11 +60,12 @@ class _LiftRoute<T> extends PopupRoute<T> {
   @override
   String? get barrierLabel => l10nNow.closeMenu;
 
+  // 浮起稍慢、落回更快;与图库长按的抬起层同一个节奏
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 230);
+  Duration get transitionDuration => Motion.fast;
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 150);
+  Duration get reverseTransitionDuration => Motion.quick;
 
   @override
   Widget buildPage(

@@ -4,6 +4,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/setting_row.dart';
@@ -19,7 +20,7 @@ Future<String?> showImageOptionSheet(
   bool auto = true,
   String Function(String)? labelOf,
 }) async {
-  final picked = await showModalBottomSheet<String>(
+  final picked = await showAppSheet<String>(
     context: context,
     isScrollControlled: true,
     showDragHandle: false,

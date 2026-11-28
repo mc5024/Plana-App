@@ -20,7 +20,7 @@ All distributed via pub.dev, all under permissive licenses (no GPL family):
 | License | Packages |
 |---|---|
 | BSD | `animations` · `crypto` · `flutter_secure_storage` · `gal` · `http` · `path_provider` · `share_plus` · `url_launcher` |
-| MIT | `archive` · `file_picker` · `flutter_onnxruntime` · `flutter_riverpod` · `image` · `msgpack_dart` · `unorm_dart` |
+| MIT | `archive` · `file_picker` · `flutter_riverpod` · `image` · `msgpack_dart` · `unorm_dart` |
 | Apache-2.0 | `cryptography` · `material_color_utilities` · `photo_manager` · `photo_manager_image_provider` |
 
 The Flutter SDK and its bundled components are under BSD 3-Clause (Copyright 2014 The Flutter Authors).
@@ -40,7 +40,7 @@ this file is the notice shipped with the package and only covers what actually g
 |---|---|---|
 | `danbooru.tsv` | Tag list, popularity, categories and Chinese translations from `assets/danbooru_tags_full_zh.csv` in [zhulinyv/Auto-NovelAI-Refactor](https://github.com/zhulinyv/Auto-NovelAI-Refactor); a small number of old tags no longer in upstream carry over from its earlier `danbooru_e621_merged_with_zh.csv`. Tag taxonomy and aliases belong to [Danbooru](https://danbooru.donmai.us/) | The upstream project is **GPL-3.0**, the same license as this project, so redistribution is compliant |
 | `t5_tokenizer.json` | NovelAI's T5 tokenizer vocabulary, copied byte for byte | Copyright Anlatan; used only for token counting |
-| `models/censor_n.ort` | Detection model for auto-censoring, `censor_detect_v1.0_n` from [deepghs/anime_censor_detection](https://huggingface.co/deepghs/anime_censor_detection). This project only converted and quantized it (static export → dynamic int8 → ORT format); **the weights were not retrained** | **MIT** (weights repository). See also the note on YOLOv8 below |
+| `models/censor_n.mlpackage` | Detection model for auto-censoring, `censor_detect_v1.0_n` from [deepghs/anime_censor_detection](https://huggingface.co/deepghs/anime_censor_detection). This project only converted it (PyTorch weights → Core ML, FP16; see `tool/coreml/convert_censor.py`); **the weights were not retrained** | **MIT** (weights repository). See also the note on YOLOv8 below |
 | The `comic_composition` / `mode_comic` sections of `prompts/nai5.json` | The comic section of the AI assistant presets, from [Miint-Sunny/nai5-prompting](https://github.com/Miint-Sunny/nai5-prompting) | The upstream project is **GPL-3.0**, the same license as this project, so redistribution is compliant |
 
 Codex (quicktagcloud) data is **not bundled**; it is fetched read-only at runtime, so it is not listed here.
@@ -57,17 +57,14 @@ targets services offered to users over a network, whereas detection in this app 
 goes through a server.
 
 Ultralytics' code itself is **not bundled**; it was used once, offline, to convert the model
-(see [`tools/README.en.md`](tools/README.en.md)).
+(see `tool/coreml/convert_censor.py`).
 
 ---
 
 ## Bundled native libraries
 
-| Library | Source | License |
-|---|---|---|
-| ONNX Runtime (`libonnxruntime.so` / `libonnxruntime4j_jni.so`) | [microsoft/onnxruntime](https://github.com/microsoft/onnxruntime) v1.23.0. A minimal build **compiled by this project**, containing only the 17 operators the app's model needs; the `.so` shrinks from 19.2MB in the official full package to 2.86MB. Build scripts and the full process are in `tools/`; the resulting AAR is in `android/ort-local-repo/` | **MIT** (Copyright (c) Microsoft Corporation) |
+The iOS build bundles no third-party native inference library: auto-censor detection runs on the system's Core ML
+(see `models/censor_n.mlpackage` above).
 
-The custom build only changes **which operators are included**; no source code was modified.
-
-The Dart-side binding `flutter_onnxruntime` is **MIT** (Copyright (c) 2025 MASIC AI) and is already counted in the
-Dart dependency list above.
+`tools/build_ort_aar.py` and `android/ort-local-repo/` in the repository are leftovers from the upstream Android
+build's custom minimal ONNX Runtime (MIT, Copyright (c) Microsoft Corporation); the iOS build does not use them.

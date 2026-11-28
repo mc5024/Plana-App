@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/file_read.dart';
 import '../../core/util/image_pick.dart';
@@ -82,7 +83,7 @@ class _PreciseRefLibraryPageState extends ConsumerState<PreciseRefLibraryPage> {
   }
 
   Future<void> _edit(PreciseRefEntry entry) async {
-    final next = await showDialog<({String name, PreciseRefType type, double strength, double fidelity})>(
+    final next = await showAppDialog<({String name, PreciseRefType type, double strength, double fidelity})>(
       context: context,
       builder: (_) => _PreciseRefEditor(entry: entry),
     );

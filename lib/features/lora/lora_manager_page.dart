@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/auth/bot_session_store.dart';
 import '../../core/net/backend_client.dart';
 import '../../core/theme/app_skin.dart';
@@ -1387,7 +1388,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
 
   void _showDetail(CivitaiLoraInfo x) {
     final scheme = context.scheme;
-    showModalBottomSheet<void>(
+    showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -1642,7 +1643,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
   /// 放不下、但决定「挂上去会怎样」的信息。
   void _showLibraryDetail(LoraCardInfo opened) {
     final scheme = context.scheme;
-    showModalBottomSheet<void>(
+    showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,

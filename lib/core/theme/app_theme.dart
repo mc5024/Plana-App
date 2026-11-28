@@ -3,8 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:material_color_utilities/material_color_utilities.dart'
     show Hct, SchemeTonalSpot;
 
+import '../ui/ios_page_transitions.dart';
 import '../ui/slide_back_transitions.dart';
 import 'app_skin.dart';
+
+// 动效令牌原先就定义在这里,调用点都引的是 app_theme;挪走后原样转出去。
+export 'motion.dart';
 
 /// 浮卡主题的一档主色。主色的色度、明度与蓝色对齐,只换色相;深色底是把
 /// 「夜空」各层转到同一色相。
@@ -311,7 +315,11 @@ abstract final class AppTheme {
         dense: Typography.englishLike2021,
       ),
       scaffoldBackgroundColor: scheme.surface,
-      splashFactory: InkSparkle.splashFactory,
+      // iOS 上点按不起水波:只给一层低透明度的按压高亮,跟系统列表、按钮按下变暗
+      // 一个意思。显眼的主按钮 / 卡片另外叠一层按下微缩(见 PressScale)。
+      splashFactory: NoSplash.splashFactory,
+      splashColor: Colors.transparent,
+      highlightColor: scheme.onSurface.withValues(alpha: .08),
       visualDensity: VisualDensity.standard,
       navigationBarTheme: NavigationBarThemeData(
         height: 68,
@@ -331,8 +339,12 @@ abstract final class AppTheme {
       ),
       // 二级页左右滑动,不跟手(见 SlideBackPageTransitionsBuilder)。
       // 默认那套预测性返回松手后页面直接消失,和进场动画接不上。
+      // iOS 仍是系统的跟手滑动返回,只多照顾「减弱动态效果」(见 IOSPageTransitionsBuilder)。
       pageTransitionsTheme: const PageTransitionsTheme(
-        builders: {TargetPlatform.android: SlideBackPageTransitionsBuilder()},
+        builders: {
+          TargetPlatform.android: SlideBackPageTransitionsBuilder(),
+          TargetPlatform.iOS: IOSPageTransitionsBuilder(),
+        },
       ),
     );
   }
@@ -429,13 +441,3 @@ final compactSliderTheme = SliderThemeData(
   thumbSize: const WidgetStatePropertyAll(Size(14, 14)),
   overlayShape: SliderComponentShape.noOverlay,
 );
-
-/// M3 动效时长/曲线的统一出口,页面内所有过渡保持一致节奏。
-abstract final class Motion {
-  static const Duration quick = Durations.short2; // 100ms(离场/关闭收得快)
-  static const Duration fast = Durations.short4; // 200ms
-  static const Duration medium = Durations.medium2; // 300ms
-  static const Duration slow = Durations.medium4; // 400ms
-  static const Curve emphasized = Easing.emphasizedDecelerate;
-  static const Curve standard = Easing.standard;
-}

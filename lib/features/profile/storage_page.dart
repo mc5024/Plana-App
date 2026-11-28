@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/net/remote_image.dart';
 import '../../core/store/app_stores.dart';
 import '../../core/store/cache_sweep.dart';
@@ -437,7 +438,7 @@ class _CapRow extends StatelessWidget {
 
   Future<void> _edit(BuildContext context) async {
     final ctl = TextEditingController(text: value > 0 ? '$value' : '');
-    final result = await showDialog<int>(
+    final result = await showAppDialog<int>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(context.l10n.capOf(label)),

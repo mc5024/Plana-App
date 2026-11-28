@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/auth/auth_mode.dart';
 import '../../../core/net/anlas_provider.dart';
 import '../../../core/net/backend_client.dart' show NaiQuota;
@@ -256,7 +257,7 @@ class _Bar extends StatelessWidget {
 
 /// 点数与额度弹层。顶栏那枚胶囊点的就是它 —— 订阅档位、Anlas 余额、
 /// NAI 5 额度电池与回充节奏都在这一处,不在两个地方各摆一半。
-Future<void> showAnlasSheet(BuildContext context) => showModalBottomSheet<void>(
+Future<void> showAnlasSheet(BuildContext context) => showAppSheet<void>(
   context: context,
   useSafeArea: true,
   isScrollControlled: true,

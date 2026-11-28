@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/theme_settings.dart';
@@ -131,7 +132,7 @@ class CharacterCard extends ConsumerWidget {
     BuildContext context,
     GenerateNotifier notifier,
   ) async {
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(context.l10n.clearAllCharactersQ),
@@ -174,7 +175,7 @@ class _CharacterTile extends ConsumerWidget {
     final fallback = '角色 ${index + 1}';
     final shown = characterDisplayName(l, char.name);
     final ctrl = TextEditingController(text: shown);
-    final name = await showDialog<String>(
+    final name = await showAppDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(l.rename),

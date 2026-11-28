@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import 'tag_library.dart';
 import 'tag_models.dart';
 
@@ -22,7 +23,7 @@ Future<bool> savePromptToTagLibrary(
     text: suggestedName.trim().isEmpty ? '导入提示词' : suggestedName.trim(),
   );
   var category = initialCategory;
-  final result = await showDialog<({String name, TagCategory category})>(
+  final result = await showAppDialog<({String name, TagCategory category})>(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
       builder: (dialogContext, setLocalState) => AlertDialog(

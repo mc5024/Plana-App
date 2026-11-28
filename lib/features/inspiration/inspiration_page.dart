@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -12,6 +11,7 @@ import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/fast_scroll_handle.dart';
 import '../../core/ui/lift_menu.dart';
+import '../../core/ui/masonry_grid.dart';
 import '../../core/ui/pinch_columns.dart';
 import '../../core/ui/responsive_grid.dart';
 import '../../core/ui/scroll_memory.dart';
@@ -726,6 +726,11 @@ class _CategoryPageState extends ConsumerState<_CategoryPage>
 
   /// 公共库里点开过原图的打码条目,本次运行内一直显示原图。
   final _revealed = <String>{};
+
+  /// 各组的瀑布流比例表,挂在这一组的条目列表上。瀑布流几何按比例表对象缓存
+  /// (见 [MasonryGridDelegate]),捏合过渡每帧重建网格时要拿到同一个对象才命中;
+  /// 列表随页面重建而换,旧的跟着回收。
+  final _aspectMemo = Expando<List<double>>();
 
   String _search = '';
 
@@ -1458,6 +1463,9 @@ class _CategoryPageState extends ConsumerState<_CategoryPage>
         : _cardAspect;
   }
 
+  List<double> _aspectsOf(List<TagEntry> items) =>
+      _aspectMemo[items] ??= [for (final e in items) _entryAspect(e)];
+
   Widget _grid(List<_Group> groups, ScrollController ctrl, bool isPublic) {
     final pubPreview = publicPreviewsOf(
       ref.read(publicTagsProvider(_cat)).value,
@@ -1493,11 +1501,11 @@ class _CategoryPageState extends ConsumerState<_CategoryPage>
               ),
               sliver: SliverGrid(
                 gridDelegate: zoomGridDelegate(
-                  (n) => _MasonryGridDelegate(
+                  (n) => MasonryGridDelegate(
                     crossAxisCount: n,
                     mainAxisSpacing: _gap,
                     crossAxisSpacing: _gap,
-                    aspects: [for (final e in g.items) _entryAspect(e)],
+                    aspects: _aspectsOf(g.items),
                   ),
                 ),
                 delegate: SliverChildBuilderDelegate((context, i) {
@@ -1576,14 +1584,12 @@ class _CategoryPageState extends ConsumerState<_CategoryPage>
     var offset = 0.0;
     for (final g in groups) {
       final i = g.items.indexWhere((e) => letterOfName(e.name) == l);
-      final layout = _MasonryGridLayout(
-        crossAxisExtent: gridWidth,
-        reverseCrossAxis: false,
+      final layout = MasonryGridDelegate(
         crossAxisCount: columns,
-        aspects: [for (final e in g.items) _entryAspect(e)],
+        aspects: _aspectsOf(g.items),
         mainAxisSpacing: _gap,
         crossAxisSpacing: _gap,
-      );
+      ).layoutFor(gridWidth);
       if (i >= 0) {
         offset +=
             _groupLead(g) + layout.getGeometryForChildIndex(i).scrollOffset;
@@ -1673,122 +1679,6 @@ class _KeepAliveState extends State<_KeepAlive>
 
 // ---- 卡片 ----
 
-/// 无第三方依赖的瀑布流 Sliver 布局。每张卡按自己的宽高比得到高度,下一张
-/// 总是落在当前最短列;滚动协议仍是标准 SliverGrid,懒构建与回收不变。
-class _MasonryGridDelegate extends SliverGridDelegate {
-  const _MasonryGridDelegate({
-    required this.crossAxisCount,
-    required this.aspects,
-    this.mainAxisSpacing = 0,
-    this.crossAxisSpacing = 0,
-  });
-
-  final int crossAxisCount;
-  final List<double> aspects;
-  final double mainAxisSpacing;
-  final double crossAxisSpacing;
-
-  @override
-  SliverGridLayout getLayout(SliverConstraints constraints) =>
-      _MasonryGridLayout(
-        crossAxisExtent: constraints.crossAxisExtent,
-        reverseCrossAxis: axisDirectionIsReversed(
-          constraints.crossAxisDirection,
-        ),
-        crossAxisCount: crossAxisCount,
-        aspects: aspects,
-        mainAxisSpacing: mainAxisSpacing,
-        crossAxisSpacing: crossAxisSpacing,
-      );
-
-  @override
-  bool shouldRelayout(covariant _MasonryGridDelegate oldDelegate) {
-    if (crossAxisCount != oldDelegate.crossAxisCount ||
-        mainAxisSpacing != oldDelegate.mainAxisSpacing ||
-        crossAxisSpacing != oldDelegate.crossAxisSpacing ||
-        aspects.length != oldDelegate.aspects.length) {
-      return true;
-    }
-    for (var i = 0; i < aspects.length; i++) {
-      if (aspects[i] != oldDelegate.aspects[i]) return true;
-    }
-    return false;
-  }
-}
-
-class _MasonryGridLayout extends SliverGridLayout {
-  _MasonryGridLayout({
-    required double crossAxisExtent,
-    required bool reverseCrossAxis,
-    required int crossAxisCount,
-    required List<double> aspects,
-    required double mainAxisSpacing,
-    required double crossAxisSpacing,
-  }) {
-    final columns = crossAxisCount < 1 ? 1 : crossAxisCount;
-    final tileWidth =
-        (crossAxisExtent - crossAxisSpacing * (columns - 1)) / columns;
-    final ends = List<double>.filled(columns, 0);
-    for (var i = 0; i < aspects.length; i++) {
-      var column = 0;
-      for (var c = 1; c < columns; c++) {
-        if (ends[c] < ends[column]) column = c;
-      }
-      final start = ends[column];
-      final aspect = aspects[i].isFinite && aspects[i] > 0 ? aspects[i] : 1;
-      final height = tileWidth / aspect;
-      final rawCross = column * (tileWidth + crossAxisSpacing);
-      _geometry.add(
-        SliverGridGeometry(
-          scrollOffset: start,
-          crossAxisOffset: reverseCrossAxis
-              ? crossAxisExtent - rawCross - tileWidth
-              : rawCross,
-          mainAxisExtent: height,
-          crossAxisExtent: tileWidth,
-        ),
-      );
-      ends[column] = start + height + mainAxisSpacing;
-    }
-    _maxScrollOffset = ends.isEmpty
-        ? 0
-        : ends.reduce((a, b) => a > b ? a : b) - mainAxisSpacing;
-  }
-
-  final List<SliverGridGeometry> _geometry = [];
-  late final double _maxScrollOffset;
-
-  @override
-  SliverGridGeometry getGeometryForChildIndex(int index) => _geometry[index];
-
-  @override
-  int getMinChildIndexForScrollOffset(double scrollOffset) {
-    if (_geometry.isEmpty) return 0;
-    for (var i = 0; i < _geometry.length; i++) {
-      final g = _geometry[i];
-      if (g.scrollOffset + g.mainAxisExtent >= scrollOffset) return i;
-    }
-    return _geometry.length - 1;
-  }
-
-  @override
-  int getMaxChildIndexForScrollOffset(double scrollOffset) {
-    if (_geometry.isEmpty) return 0;
-    var last = 0;
-    for (var i = 0; i < _geometry.length; i++) {
-      if (_geometry[i].scrollOffset > scrollOffset) break;
-      last = i;
-    }
-    return last;
-  }
-
-  @override
-  double computeMaxScrollOffset(int childCount) {
-    if (childCount <= 0 || _geometry.isEmpty) return 0;
-    return _maxScrollOffset.clamp(0.0, double.infinity).toDouble();
-  }
-}
-
 /// 公共库加载态:骨架网格(卡片形状 + 呼吸微光),比干等一个转圈更有"内容在来"。
 class _SkeletonGrid extends StatefulWidget {
   const _SkeletonGrid({required this.aspect, required this.cols});
@@ -1807,7 +1697,14 @@ class _SkeletonGridState extends State<_SkeletonGrid>
   late final AnimationController _c = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1100),
-  )..repeat(reverse: true);
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 减弱动态效果时停在半亮,不呼吸
+    _c.loopUnlessReduced(context, reverse: true);
+  }
 
   @override
   void dispose() {
@@ -1822,7 +1719,7 @@ class _SkeletonGridState extends State<_SkeletonGrid>
     // 整片格子会跳一次位。捏合换档时外面用 pinchBuilder 把 cols 一起送进来。
     final count = widget.cols * 3;
     return GridView.custom(
-      gridDelegate: _MasonryGridDelegate(
+      gridDelegate: MasonryGridDelegate(
         crossAxisCount: widget.cols,
         mainAxisSpacing: _gap,
         crossAxisSpacing: _gap,
@@ -1985,7 +1882,7 @@ class _LetterRailState extends State<_LetterRail>
                             scale:
                                 .6 +
                                 .4 *
-                                    Curves.easeOutBack.transform(
+                                    Motion.snappy.transform(
                                       r.clamp(0.0, 1.0),
                                     ),
                             alignment: Alignment.centerRight,

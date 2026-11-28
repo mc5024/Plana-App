@@ -6,9 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/store/app_stores.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/fade_rise.dart';
 import '../../core/ui/param_input.dart';
 import '../generate/canvas_state.dart';
 import '../generate/gen_modules.dart';
@@ -209,6 +211,12 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
   ui.Path? _outlineCache;
   int _outlineRev = -1;
 
+  /// 画布重画信号。涂抹途中、双指缩放平移这类**每个指针事件**都在变的状态
+  /// (遮罩、视图变换、光标)改完只敲它,只重建画布那一块 —— Apple Pencil
+  /// 一秒上百个事件,每个都 setState 就是整个编辑器(工具栏、底部面板)跟着
+  /// 重建。落笔、收笔会改工具栏状态(撤销可用、局部框),那两下照旧 setState。
+  final _canvasTick = _CanvasTick();
+
   /// 遮罩只画轮廓、不铺实心。重绘完成时置位,再次动笔(涂/擦/撤销/清空)复位。
   ///
   /// 55% 实心紫盖住的正是唯一变化的那块 —— 出图后不摘掉就没法看结果,
@@ -348,6 +356,7 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
   @override
   void dispose() {
     _censorDebounce?.cancel();
+    _canvasTick.dispose();
     _curve.dispose();
     _ac.dispose();
     _img?.dispose();
@@ -443,10 +452,9 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
     final from = _lastPaint;
     if (from == null) return;
     _grid!.paintLine(from, p, _brush, erase: _tool == _Tool.eraser);
-    setState(() {
-      _lastPaint = p;
-      _rev++;
-    });
+    _lastPaint = p;
+    _rev++;
+    _canvasTick.ping();
   }
 
   /// 工具钮点击:未选中先选中;已选中的画笔再点切换偏位套杆模式
@@ -870,10 +878,9 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
       final k = d.scale / _pzGesture0;
       final ns = (_pzScale0! * k).clamp(_fitScale * 0.5, _fitScale * 10.0);
       final ratio = ns / _pzScale0!;
-      setState(() {
-        _offset = d.localFocalPoint - (_pzFocal0! - _pzOffset0!) * ratio;
-        _scale = ns;
-      });
+      _offset = d.localFocalPoint - (_pzFocal0! - _pzOffset0!) * ratio;
+      _scale = ns;
+      _canvasTick.ping();
     } else if (_expandDrag != null) {
       _updateExpandDrag(d.localFocalPoint);
     } else if (_cropDrag != null) {
@@ -881,11 +888,12 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
     } else if (_expandMode) {
       // 扩图模式单指未命中把手:平移画布
       if (d.focalPointDelta != Offset.zero) {
-        setState(() => _offset += d.focalPointDelta);
+        _offset += d.focalPointDelta;
+        _canvasTick.ping();
       }
     } else {
       final touch = _toImg(d.localFocalPoint);
-      if (_assist) _fingerAt = touch; // 把手随指(strokeTo 的 setState 一并刷新)
+      if (_assist) _fingerAt = touch; // 把手随指(strokeTo 敲的重画一并刷新)
       // 仍是单指且开始移动:确认涂抹,先补落悬置起点
       final pending = _pendingStroke;
       if (pending != null) {
@@ -1121,7 +1129,7 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
   /// 选纯色档的填充色。预设四档灰阶,见 [kCensorColors] 的取舍说明。
   Future<void> _pickCensorColor() async {
     final scheme = context.scheme;
-    final picked = await showModalBottomSheet<int>(
+    final picked = await showAppSheet<int>(
       context: context,
       backgroundColor: context.raisedFill(scheme.surfaceContainer),
       showDragHandle: true,
@@ -1511,72 +1519,80 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
                                         onScaleStart: _onScaleStart,
                                         onScaleUpdate: _onScaleUpdate,
                                         onScaleEnd: _onScaleEnd,
-                                        child: CustomPaint(
-                                          painter: _CanvasPainter(
-                                            // 按住对比:显示重绘前的底图
-                                            // (扩图后旧图对位,新增区露画布底=遮挡)
-                                            image:
-                                                _showOriginal &&
-                                                    _prevImg != null
-                                                ? _prevImg!
-                                                : img,
-                                            imageOffset:
-                                                _showOriginal &&
-                                                    _prevImg != null
-                                                ? _prevImgOffset
-                                                : Offset.zero,
-                                            rects: _showOriginal
-                                                ? const []
-                                                : _maskRects,
-                                            maskOutline:
-                                                _showOriginal || !_maskAsOutline
-                                                ? null
-                                                : _maskOutline,
-                                            rev: _rev,
-                                            scale: _scale,
-                                            offset: _offset,
-                                            crop: _showOriginal ? null : _crop,
-                                            cropActive: _cropMode,
-                                            // 扩图可视化(生成中/对比中隐藏)
-                                            expandUi:
-                                                _expandMode &&
-                                                _previewDst == null &&
-                                                !_showOriginal,
-                                            padL: _padL,
-                                            padT: _padT,
-                                            padR: _padR,
-                                            padB: _padB,
-                                            cursor: _showOriginal
-                                                ? null
-                                                : _cursorPoint,
-                                            finger: _showOriginal
-                                                ? null
-                                                : _fingerAt,
-                                            brush: _brush,
-                                            erasing: _tool == _Tool.eraser,
-                                            // 框用主题浅金(容器色),
-                                            // 外缘黑描边兜底可读性
-                                            accent: scheme.primaryContainer,
-                                            onAccent: scheme.onPrimaryContainer,
-                                            preview: _showOriginal
-                                                ? null
-                                                : _previewImg,
-                                            previewDst: _previewDst,
-                                            previewClip: _previewClip,
-                                            // 打码所见即所得(按住对比时让位)
-                                            censorImg:
-                                                _censorMode &&
-                                                    !_showOriginal &&
-                                                    _censorStyle ==
-                                                        CensorStyle.mosaic
-                                                ? _censorPreview
-                                                : null,
-                                            censorSolid:
-                                                _censorMode &&
-                                                !_showOriginal &&
-                                                _censorStyle ==
-                                                    CensorStyle.solid,
-                                            censorColor: Color(_censorColor),
+                                        // 逐事件的变化只敲 _canvasTick:只重建这一个
+                                        // CustomPaint,重画也只重画画布这一层
+                                        child: RepaintBoundary(
+                                          child: ListenableBuilder(
+                                            listenable: _canvasTick,
+                                            builder: (context, _) =>
+                                                CustomPaint(
+                                                  painter: _CanvasPainter(
+                                                    // 按住对比:显示重绘前的底图
+                                                    // (扩图后旧图对位,新增区露画布底=遮挡)
+                                                    image:
+                                                        _showOriginal &&
+                                                            _prevImg != null
+                                                        ? _prevImg!
+                                                        : img,
+                                                    imageOffset:
+                                                        _showOriginal &&
+                                                            _prevImg != null
+                                                        ? _prevImgOffset
+                                                        : Offset.zero,
+                                                    rects: _showOriginal
+                                                        ? const []
+                                                        : _maskRects,
+                                                    maskOutline:
+                                                        _showOriginal || !_maskAsOutline
+                                                        ? null
+                                                        : _maskOutline,
+                                                    rev: _rev,
+                                                    scale: _scale,
+                                                    offset: _offset,
+                                                    crop: _showOriginal ? null : _crop,
+                                                    cropActive: _cropMode,
+                                                    // 扩图可视化(生成中/对比中隐藏)
+                                                    expandUi:
+                                                        _expandMode &&
+                                                        _previewDst == null &&
+                                                        !_showOriginal,
+                                                    padL: _padL,
+                                                    padT: _padT,
+                                                    padR: _padR,
+                                                    padB: _padB,
+                                                    cursor: _showOriginal
+                                                        ? null
+                                                        : _cursorPoint,
+                                                    finger: _showOriginal
+                                                        ? null
+                                                        : _fingerAt,
+                                                    brush: _brush,
+                                                    erasing: _tool == _Tool.eraser,
+                                                    // 框用主题浅金(容器色),
+                                                    // 外缘黑描边兜底可读性
+                                                    accent: scheme.primaryContainer,
+                                                    onAccent: scheme.onPrimaryContainer,
+                                                    preview: _showOriginal
+                                                        ? null
+                                                        : _previewImg,
+                                                    previewDst: _previewDst,
+                                                    previewClip: _previewClip,
+                                                    // 打码所见即所得(按住对比时让位)
+                                                    censorImg:
+                                                        _censorMode &&
+                                                            !_showOriginal &&
+                                                            _censorStyle ==
+                                                                CensorStyle.mosaic
+                                                        ? _censorPreview
+                                                        : null,
+                                                    censorSolid:
+                                                        _censorMode &&
+                                                        !_showOriginal &&
+                                                        _censorStyle ==
+                                                            CensorStyle.solid,
+                                                    censorColor: Color(_censorColor),
+                                                  ),
+                                                ),
                                           ),
                                         ),
                                       ),
@@ -1598,19 +1614,10 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
                                       bottom: 12,
                                       child: AnimatedSwitcher(
                                         duration: Motion.fast,
-                                        switchInCurve: Curves.easeOutCubic,
-                                        switchOutCurve: Curves.easeIn,
-                                        transitionBuilder: (child, anim) =>
-                                            FadeTransition(
-                                              opacity: anim,
-                                              child: SlideTransition(
-                                                position: Tween<Offset>(
-                                                  begin: const Offset(0, .3),
-                                                  end: Offset.zero,
-                                                ).animate(anim),
-                                                child: child,
-                                              ),
-                                            ),
+                                        switchInCurve: Motion.emphasized,
+                                        switchOutCurve: Motion.standard,
+                                        transitionBuilder:
+                                            FadeRise.transition(),
                                         child: _slider == null
                                             ? const SizedBox.shrink(
                                                 key: ValueKey('noslider'),
@@ -1996,7 +2003,7 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
   Future<void> _editExpandSize() async {
     final img = _img;
     if (img == null) return;
-    final res = await showDialog<({int w, int h})>(
+    final res = await showAppDialog<({int w, int h})>(
       context: context,
       builder: (_) => _ExpandSizeDialog(
         initW: img.width + _padL + _padR,
@@ -2694,6 +2701,11 @@ Path _dashPath(Path src, double dash, double gap) {
 }
 
 // ---------- 小部件 ----------
+
+/// 只负责「画布该重画了」这一件事的通知器。
+class _CanvasTick extends ChangeNotifier {
+  void ping() => notifyListeners();
+}
 
 class _RoundBtn extends StatelessWidget {
   const _RoundBtn({required this.icon, required this.onTap});

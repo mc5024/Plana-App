@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/auth/bot_session_store.dart';
 import '../../core/net/anlas_provider.dart';
 import '../../core/net/backend_client.dart';
@@ -15,6 +16,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/ui/fast_scroll_handle.dart';
 import '../../core/ui/scroll_memory.dart';
 import '../../core/ui/selection_bar.dart';
+import '../../core/util/document_save.dart';
 import '../../core/util/image_pick.dart';
 import '../generate/generate_state.dart';
 import '../generate/models.dart' show CharRefItem, VibeItem;
@@ -405,10 +407,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
         text = await _lib.exportBundleText(checked);
         name = 'vibes_${checked.length}.naiv4vibebundle';
       }
-      final path = await FilePicker.platform.saveFile(
-        fileName: name,
-        bytes: utf8.encode(text),
-      );
+      final path = await saveBytesAs(fileName: name, bytes: utf8.encode(text));
       if (path != null && mounted) {
         hintSnack(
           context,
@@ -466,7 +465,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
   /// 批量给选中(已勾选)条目追加一个标签。
   Future<void> _batchTag(List<VibeEntry> checked) async {
     final ctl = TextEditingController();
-    final tag = await showDialog<String>(
+    final tag = await showAppDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(context.l10n.batchAddTag),
@@ -514,7 +513,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
       for (final t in _lib.knownTags)
         if (t != _kFavTag) t,
     ];
-    final result = await showModalBottomSheet<List<String>>(
+    final result = await showAppSheet<List<String>>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -527,7 +526,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
   }
 
   void _openDetail(VibeEntry e) async {
-    final added = await showModalBottomSheet<bool>(
+    final added = await showAppSheet<bool>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -549,7 +548,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
     try {
       final text = await _lib.exportText(e);
       final safe = e.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final path = await FilePicker.platform.saveFile(
+      final path = await saveBytesAs(
         fileName: '$safe.naiv4vibe',
         bytes: utf8.encode(text),
       );
@@ -604,7 +603,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
       return;
     }
     final res =
-        await showModalBottomSheet<
+        await showAppSheet<
           ({String name, double strength, double ie, List<String> models})
         >(
           context: context,
@@ -849,7 +848,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
         }
         return;
       }
-      final path = await FilePicker.platform.saveFile(
+      final path = await saveBytesAs(
         fileName: 'public_vibes_${raws.length}.naiv4vibebundle',
         bytes: utf8.encode(buildBundleText(raws)),
       );
@@ -1228,7 +1227,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
   }
 
   Future<void> _manageTags(List<String> tags) async {
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -2458,7 +2457,7 @@ class _TagManagerSheetState extends ConsumerState<_TagManagerSheet> {
 
     Future<void> rename(String old) async {
       final ctl = TextEditingController(text: old);
-      final neu = await showDialog<String>(
+      final neu = await showAppDialog<String>(
         context: context,
         builder: (context) => AlertDialog(
           title: Text(context.l10n.renameTag),

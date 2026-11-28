@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -3378,6 +3379,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get nothingToShare => '没有可分享的图片';
+
+  @override
+  String get shareFailed => '分享面板没能打开,请重试';
 
   @override
   String get backToHistory => '返回历史';

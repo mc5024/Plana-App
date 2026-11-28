@@ -10,14 +10,66 @@ import 'transparency.dart' show rgbaHasAlpha;
 import 'webp_to_png.dart' show isWebp, webpToPng;
 
 /// 解码图片像素尺寸 (宽, 高)。
+///
+/// 只解一张长边 ≤64 的小图来确认横竖(EXIF 旋转),尺寸取自文件头 —— 不为
+/// 读个宽高把整张照片解进内存(4800 万像素的 iPhone 照片整解要 ~190 MB)。
 Future<(int, int)> decodeImageSize(Uint8List bytes) async {
-  final codec = await ui.instantiateImageCodec(bytes);
-  final frame = await codec.getNextFrame();
-  final img = frame.image;
-  final size = (img.width, img.height);
-  img.dispose();
-  return size;
+  final d = await _decodeScaled(bytes, (w, h) => 64 / math.max(w, h));
+  d.image.dispose();
+  return (d.w, d.h);
 }
+
+/// 解码 [src],让解码器直接缩到够用的大小,并给出原图(按 EXIF 转正后)的宽高。
+///
+/// [need] 按原图宽高给出「至少要原图的几倍」(≥1 = 要原图,不放大)。宽高按两种
+/// 朝向各问一次取大者:EXIF 旋转过的照片,文件头里的宽高可能是转正之前的,
+/// 这样哪种朝向都够用。调用方的几何(选桶、cover 比例、输出尺寸)一律按这里
+/// 给的**原图**宽高算,解码出来的那张只负责画 —— 输出与整张解码时一致。
+///
+/// 为什么要缩着解:缩略图、角色参考这些出口要的不过一两千像素,整张解码一张
+/// 4800 万像素的照片就是 ~190 MB,批量导入时一张叠一张,iOS 直接把进程杀掉。
+Future<({ui.Image image, int w, int h})> _decodeScaled(
+  Uint8List src,
+  double Function(int w, int h) need,
+) async {
+  int? hw, hh;
+  final codec = await ui.instantiateImageCodecWithSize(
+    await ui.ImmutableBuffer.fromUint8List(src),
+    getTargetSize: (w, h) {
+      hw = w;
+      hh = h;
+      if (w <= 0 || h <= 0) return const ui.TargetImageSize();
+      final s = math.max(need(w, h), need(h, w));
+      if (!s.isFinite || s >= 1) return const ui.TargetImageSize();
+      return ui.TargetImageSize(width: math.max(1, (w * s).ceil()));
+    },
+  );
+  final ui.Image image;
+  try {
+    image = (await codec.getNextFrame()).image;
+  } finally {
+    codec.dispose();
+  }
+  var w = hw ?? 0, h = hh ?? 0;
+  // 没缩(或拿不到文件头宽高):解出来的就是原图
+  if (w <= 0 ||
+      h <= 0 ||
+      (image.width >= w && image.height >= h) ||
+      (image.width >= h && image.height >= w)) {
+    return (image: image, w: image.width, h: image.height);
+  }
+  // 文件头的横竖跟解码结果反了 = 那是 EXIF 转正之前的宽高
+  if (w != h &&
+      image.width != image.height &&
+      (w > h) != (image.width > image.height)) {
+    (w, h) = (h, w);
+  }
+  return (image: image, w: w, h: h);
+}
+
+/// 缩着解时多留的倍数:解码器的缩放比画布上的高质量重采样粗,留一倍余量
+/// 让最后那一下仍由画布来缩。
+const _oversample = 2.0;
 
 /// NAI 收的图片格式(PNG / JPEG / WebP),只看文件头。
 bool isNaiImageFormat(Uint8List b) {
@@ -85,12 +137,14 @@ Future<Uint8List> coverResizePng(
   /// 变黑底。所以凡是要保透明的调用方(缩略图、透明底图)都该传 true。
   bool keepAlpha = false,
 }) async {
-  final codec = await ui.instantiateImageCodec(src);
-  final frame = await codec.getNextFrame();
-  final img = frame.image;
+  final d = await _decodeScaled(
+    src,
+    (w, h) => _oversample * math.max(targetW / w, targetH / h),
+  );
+  final img = d.image;
 
-  final iw = img.width.toDouble();
-  final ih = img.height.toDouble();
+  final iw = d.w.toDouble();
+  final ih = d.h.toDouble();
   final tw = targetW.toDouble();
   final th = targetH.toDouble();
   final scale = math.max(tw / iw, th / ih); // cover
@@ -109,7 +163,7 @@ Future<Uint8List> coverResizePng(
   }
   canvas.drawImageRect(
     img,
-    ui.Rect.fromLTWH(0, 0, iw, ih),
+    _fullRect(img),
     ui.Rect.fromLTWH(dx, dy, sw, sh),
     ui.Paint()..filterQuality = ui.FilterQuality.high,
   );
@@ -123,24 +177,27 @@ Future<Uint8List> coverResizePng(
   return data!.buffer.asUint8List();
 }
 
+ui.Rect _fullRect(ui.Image i) =>
+    ui.Rect.fromLTWH(0, 0, i.width.toDouble(), i.height.toDouble());
+
 /// 缩略图短边像素。
 const kThumbShortSide = 512;
 
 /// 缩略图:等比缩到短边 [kThumbShortSide]、长边不超过三倍短边(不放大、不裁切)。
 /// 不透明的编 JPEG,带透明的编 PNG。
 Future<({Uint8List bytes, bool jpeg})> makeThumb(Uint8List src) async {
-  final codec = await ui.instantiateImageCodec(src);
-  final frame = await codec.getNextFrame();
-  final image = frame.image;
-
-  final iw = image.width, ih = image.height;
-  final scale = math.min(
+  double fit(int w, int h) => math.min(
     1.0,
     math.min(
-      kThumbShortSide / math.min(iw, ih),
-      kThumbShortSide * 3 / math.max(iw, ih),
+      kThumbShortSide / math.min(w, h),
+      kThumbShortSide * 3 / math.max(w, h),
     ),
   );
+  final d = await _decodeScaled(src, (w, h) => _oversample * fit(w, h));
+  final image = d.image;
+
+  final iw = d.w, ih = d.h;
+  final scale = fit(iw, ih);
   final tw = math.max(1, (iw * scale).round());
   final th = math.max(1, (ih * scale).round());
 
@@ -151,7 +208,7 @@ Future<({Uint8List bytes, bool jpeg})> makeThumb(Uint8List src) async {
   );
   canvas.drawImageRect(
     image,
-    ui.Rect.fromLTWH(0, 0, iw.toDouble(), ih.toDouble()),
+    _fullRect(image),
     ui.Rect.fromLTWH(0, 0, tw.toDouble(), th.toDouble()),
     ui.Paint()..filterQuality = ui.FilterQuality.high,
   );
@@ -256,13 +313,15 @@ bool shouldPreferRawCharRef({
 /// contain(整图可见、按比例缩放)+ 黑边居中填充,输出 PNG。
 /// 方形(0.8≤AR≤1.25)→1472²;横图→1536×1024;竖图→1024×1536。
 Future<Uint8List> crResizePng(Uint8List src) async {
-  final codec = await ui.instantiateImageCodec(src);
-  final frame = await codec.getNextFrame();
-  final img = frame.image;
+  final d = await _decodeScaled(src, (w, h) {
+    final c = cr45CanvasSize(w, h);
+    return _oversample * math.min(c.w / w, c.h / h);
+  });
+  final img = d.image;
 
-  final iw = img.width.toDouble();
-  final ih = img.height.toDouble();
-  final size = cr45CanvasSize(img.width, img.height);
+  final iw = d.w.toDouble();
+  final ih = d.h.toDouble();
+  final size = cr45CanvasSize(d.w, d.h);
   final cw = size.w;
   final ch = size.h;
 
@@ -282,7 +341,7 @@ Future<Uint8List> crResizePng(Uint8List src) async {
   );
   canvas.drawImageRect(
     img,
-    ui.Rect.fromLTWH(0, 0, iw, ih),
+    _fullRect(img),
     ui.Rect.fromLTWH(dx, dy, sw, sh),
     ui.Paint()..filterQuality = ui.FilterQuality.high,
   );
@@ -450,13 +509,15 @@ v5CrBucketLayout(int width, int height) {
 /// V5 精确参考(PR)预处理:按 [kV5CrBuckets] 97 档桶表 Cover 居中裁切输出 PNG
 /// (不填黑底,保留透明通道)。源图尺寸恰好命中目标桶时直接走 [ensurePng] 不重绘。
 Future<Uint8List> crBucketResizePng(Uint8List src) async {
-  final codec = await ui.instantiateImageCodec(src);
-  final frame = await codec.getNextFrame();
-  final image = frame.image;
+  final d = await _decodeScaled(src, (w, h) {
+    final l = v5CrBucketLayout(w, h);
+    return _oversample * l.resizeW / w;
+  });
+  final image = d.image;
   try {
-    final layout = v5CrBucketLayout(image.width, image.height);
-    if (image.width == layout.bucketW && image.height == layout.bucketH) {
-      return ensurePng(src);
+    final layout = v5CrBucketLayout(d.w, d.h);
+    if (d.w == layout.bucketW && d.h == layout.bucketH) {
+      return await ensurePng(src);
     }
     final bw = layout.bucketW;
     final bh = layout.bucketH;
@@ -467,7 +528,7 @@ Future<Uint8List> crBucketResizePng(Uint8List src) async {
     );
     canvas.drawImageRect(
       image,
-      ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+      _fullRect(image),
       ui.Rect.fromLTWH(
         -layout.left.toDouble(),
         -layout.top.toDouble(),
@@ -593,7 +654,7 @@ Future<Uint8List> shrinkForVibeEncode(
     final rgba = raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes);
     if (!rgbaHasAlpha(rgba)) {
       final transfer = TransferableTypedData.fromList([rgba]);
-      return compute(_encodeRgbaJpg, (
+      return await compute(_encodeRgbaJpg, (
         transfer,
         finalImg.width,
         finalImg.height,

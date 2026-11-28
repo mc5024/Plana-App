@@ -5,7 +5,9 @@ import '../../../core/net/anlas_provider.dart';
 import '../../../core/store/ui_prefs.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/ui/fade_rise.dart';
 import '../../../core/ui/param_input.dart';
+import '../../../core/ui/press_scale.dart';
 import '../../../core/util/haptics.dart';
 import '../cost.dart';
 import '../gen_modules.dart';
@@ -112,8 +114,9 @@ class _BottomActionBarState extends ConsumerState<BottomActionBar> {
     final state = ref.watch(generateProvider);
     final scheme = context.scheme;
     final p = state.params;
-    final gen = ref.watch(genStatusProvider);
-    final pool = ref.watch(generationProvider);
+    // 任务池与进度**不在这里**订阅:每个流帧都会变,整条栏跟着重建就是每帧
+    // 重跑一遍 stripHiddenModules、费用估算和读数的文字测量。只有生成按钮
+    // 要看进度,订阅收在它外面那层 Consumer 里(见下)。
     final loop = ref.watch(loopStatusProvider);
     final bar = ref.watch(
       uiPrefsProvider.select(
@@ -339,24 +342,36 @@ class _BottomActionBarState extends ConsumerState<BottomActionBar> {
                   // 有任务在跑时按钮**内部**右侧长出一段停止区(带进度环)——
                   // 创作页看不见图库的任务卡,没它就整页看不到进度、也没处取消。
                   Expanded(
-                    child: _GenerateButton(
-                      cost: totalCost,
-                      onGenerate: () {
-                        _hintDisabledVibes(context, ref);
-                        ref.read(generationProvider.notifier).generate();
+                    child: Consumer(
+                      builder: (context, ref, _) {
+                        final running = ref.watch(
+                          generationProvider.select((p) => p.jobs.length),
+                        );
+                        final progress = ref.watch(
+                          genStatusProvider.select((g) => g.progress),
+                        );
+                        return _GenerateButton(
+                          cost: totalCost,
+                          onGenerate: () {
+                            _hintDisabledVibes(context, ref);
+                            ref.read(generationProvider.notifier).generate();
+                          },
+                          progress: running > 0 ? progress : null,
+                          runningCount: running,
+                          stopIcon: loop.active && !loop.stopping
+                              ? Icons.stop_rounded
+                              : Icons.close_rounded,
+                          // 循环:第一次点=软停(本张跑完后停),**再点一次=强制取消**。
+                          // 软停后绝不能变成 null —— 那会在当前张卡住时(断网最常见)
+                          // 关掉唯一的退路,只能干等超时。实测反馈。
+                          onStop: loop.active && !loop.stopping
+                              ? () =>
+                                    ref.read(loopStatusProvider.notifier).stop()
+                              : () => ref
+                                    .read(generationProvider.notifier)
+                                    .cancel(),
+                        );
                       },
-                      progress: pool.busy ? gen.progress : null,
-                      runningCount: pool.busy ? pool.jobs.length : 0,
-                      stopIcon: loop.active && !loop.stopping
-                          ? Icons.stop_rounded
-                          : Icons.close_rounded,
-                      // 循环:第一次点=软停(本张跑完后停),**再点一次=强制取消**。
-                      // 软停后绝不能变成 null —— 那会在当前张卡住时(断网最常见)
-                      // 关掉唯一的退路,只能干等超时。实测反馈。
-                      onStop: loop.active && !loop.stopping
-                          ? () => ref.read(loopStatusProvider.notifier).stop()
-                          : () =>
-                                ref.read(generationProvider.notifier).cancel(),
                     ),
                   ),
                 ],
@@ -389,29 +404,32 @@ class _SideButton extends StatelessWidget {
     final scheme = context.scheme;
     return Tooltip(
       message: tooltip,
-      child: AnimatedContainer(
-        duration: Motion.fast,
-        width: 52,
-        height: 52,
-        decoration: BoxDecoration(
-          color: active
-              ? context.solidFill(scheme.primaryContainer)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
+      child: PressScale(
+        scale: .94,
+        child: AnimatedContainer(
+          duration: Motion.fast,
+          width: 52,
+          height: 52,
+          decoration: BoxDecoration(
             color: active
-                ? scheme.primary
-                : scheme.outline.withValues(alpha: .9),
-            width: 1.5,
+                ? context.solidFill(scheme.primaryContainer)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: active
+                  ? scheme.primary
+                  : scheme.outline.withValues(alpha: .9),
+              width: 1.5,
+            ),
           ),
-        ),
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(15),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            child: Center(child: child),
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(15),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              child: Center(child: child),
+            ),
           ),
         ),
       ),
@@ -470,149 +488,158 @@ class _GenerateButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = context.scheme;
     final busy = runningCount > 0;
-    return SizedBox(
-      height: 52,
-      child: Material(
-        color: scheme.primary,
-        borderRadius: BorderRadius.circular(26),
-        clipBehavior: Clip.antiAlias,
-        // stretch:两段都要撑满 52 的高度。默认的 center 会让 InkWell 只拿到
-        // 内容那点自然高度(≈28),按钮看着一大颗、实际只有中间一条窄带能点 ——
-        // 表现就是「只有文字上点得动」。实测反馈。
-        // 按钮能拿到多宽看左边亮着几颗侧边按钮:四颗全开、320 宽时只剩 57。
-        // 停止区先让出位置,给左边留下 [_kMinTapW] 那一截还能点。
-        child: LayoutBuilder(
-          builder: (context, c) => Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: InkWell(
-                  onTap: onGenerate,
-                  // 窄到放不下「图标 + 生成 + 胶囊」时先收掉「生成」两个字(只剩
-                  // 省略号的话不如不写),再窄就整行等比缩小 —— 胶囊按两位数占了
-                  // 最小宽,压不扁,原先的 Flexible 一挤它就从里面溢出。费用变成
-                  // 三位数撑宽时同样是缩小,不再截成省略号。
-                  child: LayoutBuilder(
-                    builder: (context, inner) => FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // 池子里已经有任务 → 换成加号:这一下是「再加一条」,
-                          // 不是「开始生成」,图标得说清楚。
-                          Icon(
-                            busy ? Icons.add_rounded : Icons.auto_awesome,
-                            size: busy ? 22 : 20,
-                            color: scheme.onPrimary,
-                          ),
-                          if (inner.maxWidth >= _kLabelMinW) ...[
+    // 整颗按下微缩:停止区和「生成」是同一颗按钮的两段,按哪段都是这颗在动
+    return PressScale(
+      child: SizedBox(
+        height: 52,
+        child: Material(
+          color: scheme.primary,
+          borderRadius: BorderRadius.circular(26),
+          clipBehavior: Clip.antiAlias,
+          // stretch:两段都要撑满 52 的高度。默认的 center 会让 InkWell 只拿到
+          // 内容那点自然高度(≈28),按钮看着一大颗、实际只有中间一条窄带能点 ——
+          // 表现就是「只有文字上点得动」。实测反馈。
+          // 按钮能拿到多宽看左边亮着几颗侧边按钮:四颗全开、320 宽时只剩 57。
+          // 停止区先让出位置,给左边留下 [_kMinTapW] 那一截还能点。
+          child: LayoutBuilder(
+            builder: (context, c) => Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: InkWell(
+                    onTap: onGenerate,
+                    // 窄到放不下「图标 + 生成 + 胶囊」时先收掉「生成」两个字(只剩
+                    // 省略号的话不如不写),再窄就整行等比缩小 —— 胶囊按两位数占了
+                    // 最小宽,压不扁,原先的 Flexible 一挤它就从里面溢出。费用变成
+                    // 三位数撑宽时同样是缩小,不再截成省略号。
+                    child: LayoutBuilder(
+                      builder: (context, inner) => FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // 池子里已经有任务 → 换成加号:这一下是「再加一条」,
+                            // 不是「开始生成」,图标得说清楚。
+                            Icon(
+                              busy ? Icons.add_rounded : Icons.auto_awesome,
+                              size: busy ? 22 : 20,
+                              color: scheme.onPrimary,
+                            ),
+                            if (inner.maxWidth >= _kLabelMinW) ...[
+                              const SizedBox(width: 8),
+                              Text(
+                                context.l10n.generate,
+                                maxLines: 1,
+                                style: context.texts.titleMedium!.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.onPrimary,
+                                ),
+                              ),
+                            ],
                             const SizedBox(width: 8),
-                            Text(
-                              context.l10n.generate,
-                              maxLines: 1,
-                              style: context.texts.titleMedium!.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: scheme.onPrimary,
+                            // 宽度滑过去而不是跳。胶囊自己按「两位数」定了最小宽,
+                            // 免费与一位数都在这个宽度里,平时根本不动;三位数以上
+                            // 才撑开,那一下由这层补成一段过渡 —— 不然「生成」两个字
+                            // 会跟着横向弹一格。
+                            AnimatedSize(
+                              duration: Motion.fast,
+                              curve: Motion.standard,
+                              child: AnimatedSwitcher(
+                                duration: Motion.fast,
+                                child: CostPill(
+                                  key: ValueKey(cost),
+                                  cost: cost,
+                                ),
                               ),
                             ),
                           ],
-                          const SizedBox(width: 8),
-                          // 宽度滑过去而不是跳。胶囊自己按「两位数」定了最小宽,
-                          // 免费与一位数都在这个宽度里,平时根本不动;三位数以上
-                          // 才撑开,那一下由这层补成一段过渡 —— 不然「生成」两个字
-                          // 会跟着横向弹一格。
-                          AnimatedSize(
-                            duration: Motion.fast,
-                            curve: Motion.standard,
-                            child: AnimatedSwitcher(
-                              duration: Motion.fast,
-                              child: CostPill(key: ValueKey(cost), cost: cost),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              if (busy) ...[
-                // 竖细线:两段是两个可点区域,没有分界的话点哪儿全靠猜。
-                // 包一层 Center —— 外层是 stretch,不包的话这道线会被撑到通高。
-                Center(
-                  child: Container(
-                    width: 1,
-                    height: 30,
-                    color: scheme.onPrimary.withValues(alpha: .28),
-                  ),
-                ),
-                Tooltip(
-                  message: runningCount > 1
-                      ? context.l10n.cancelTrackedJob(runningCount)
-                      : context.l10n.cancelGeneration,
-                  child: InkWell(
-                    onTap: onStop,
-                    // 平时 58 宽;按钮本身太窄时收窄,环和图标跟着等比缩小,
-                    // 不会被挤成椭圆
-                    child: SizedBox(
-                      width: (c.maxWidth - 1 - _kMinTapW).clamp(0.0, 58.0),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: SizedBox(
-                          width: 58,
-                          height: 52,
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              SizedBox(
-                                width: 34,
-                                height: 34,
-                                child: CircularProgressIndicator(
-                                  value: progress,
-                                  strokeWidth: 2.5,
-                                  backgroundColor: scheme.onPrimary.withValues(
-                                    alpha: .28,
-                                  ),
-                                  valueColor: AlwaysStoppedAnimation(
-                                    scheme.onPrimary,
-                                  ),
-                                ),
-                              ),
-                              Icon(stopIcon, size: 18, color: scheme.onPrimary),
-                              if (runningCount > 1)
-                                Positioned(
-                                  right: 6,
-                                  top: 8,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 4,
-                                      vertical: 1,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: scheme.onPrimary,
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      '$runningCount',
-                                      style: TextStyle(
-                                        fontSize: 9,
-                                        fontWeight: FontWeight.w800,
-                                        color: scheme.primary,
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
+                if (busy) ...[
+                  // 竖细线:两段是两个可点区域,没有分界的话点哪儿全靠猜。
+                  // 包一层 Center —— 外层是 stretch,不包的话这道线会被撑到通高。
+                  Center(
+                    child: Container(
+                      width: 1,
+                      height: 30,
+                      color: scheme.onPrimary.withValues(alpha: .28),
+                    ),
+                  ),
+                  Tooltip(
+                    message: runningCount > 1
+                        ? context.l10n.cancelTrackedJob(runningCount)
+                        : context.l10n.cancelGeneration,
+                    child: InkWell(
+                      onTap: onStop,
+                      // 平时 58 宽;按钮本身太窄时收窄,环和图标跟着等比缩小,
+                      // 不会被挤成椭圆
+                      child: SizedBox(
+                        width: (c.maxWidth - 1 - _kMinTapW).clamp(0.0, 58.0),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: SizedBox(
+                            width: 58,
+                            height: 52,
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                SizedBox(
+                                  width: 34,
+                                  height: 34,
+                                  child: CircularProgressIndicator(
+                                    value: progress,
+                                    strokeWidth: 2.5,
+                                    backgroundColor: scheme.onPrimary
+                                        .withValues(alpha: .28),
+                                    valueColor: AlwaysStoppedAnimation(
+                                      scheme.onPrimary,
+                                    ),
+                                  ),
+                                ),
+                                Icon(
+                                  stopIcon,
+                                  size: 18,
+                                  color: scheme.onPrimary,
+                                ),
+                                if (runningCount > 1)
+                                  Positioned(
+                                    right: 6,
+                                    top: 8,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                        vertical: 1,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: scheme.onPrimary,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        '$runningCount',
+                                        style: TextStyle(
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.w800,
+                                          color: scheme.primary,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -864,18 +891,9 @@ class FloatingPillOverlay extends ConsumerWidget {
     );
     return AnimatedSwitcher(
       duration: Motion.fast,
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeIn,
-      transitionBuilder: (child, anim) => FadeTransition(
-        opacity: anim,
-        child: SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(0, .3),
-            end: Offset.zero,
-          ).animate(anim),
-          child: child,
-        ),
-      ),
+      switchInCurve: Motion.emphasized,
+      switchOutCurve: Motion.standard,
+      transitionBuilder: FadeRise.transition(),
       child: switch (which) {
         FloatingPill.steps => const _StepsSliderPill(),
         FloatingPill.batch => const _BatchPickerPill(),

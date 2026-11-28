@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/util/haptics.dart';
@@ -21,7 +22,7 @@ import '../display_names.dart';
 /// · V4/V4.5:5×5 网格(画布表达不了网格档位语义)。
 /// 二者共享:顶部角色条一处切换多个角色、先选后确认(改动落草稿,确认才写回)。
 Future<void> showPositionGridDialog(BuildContext context, String charId) {
-  return showDialog(
+  return showAppDialog(
     context: context,
     builder: (context) => _PositionDialog(initialCharId: charId),
   );

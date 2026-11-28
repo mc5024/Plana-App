@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/auth/bot_session_store.dart';
 import '../../core/net/backend_client.dart';
 import '../../core/net/remote_image.dart';
@@ -270,7 +271,7 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
   /// (预览图形状各类不同,不带)。
   Future<void> _switchCategory() async {
     final cats = widget.categories!;
-    final picked = await showModalBottomSheet<TagCategory>(
+    final picked = await showAppSheet<TagCategory>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
@@ -541,7 +542,7 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
   Future<void> _transfer() async {
     final edit = _edit!;
     final input = TextEditingController();
-    final target = await showDialog<String>(
+    final target = await showAppDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Row(
@@ -839,7 +840,7 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
   }
 
   void _slotMenu() {
-    showModalBottomSheet<void>(
+    showAppSheet<void>(
       context: context,
       useSafeArea: true,
       builder: (sheet) => SafeArea(
@@ -1463,7 +1464,7 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
   /// 弹层里改页面上的值:弹层自己也要跟着重画。
   Future<void> _editSheet(
     Widget Function(BuildContext context, VoidCallback changed) body,
-  ) => showModalBottomSheet<void>(
+  ) => showAppSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,

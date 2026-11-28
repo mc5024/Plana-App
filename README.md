@@ -102,7 +102,7 @@ QQ 群:**1078261982**
 
 ## 构建
 
-要求 Dart SDK ^3.12.2(Flutter 3.44 起)。
+要求 Dart SDK ^3.14.0(Flutter 3.50.1 起)。
 
 
 ### iOS
@@ -147,7 +147,7 @@ NAI 5 载荷契约、Argon2id 派生均由参考向量钉住,改动对不上即�
 | [quicktagcloud](https://novelai.quicktagcloud.com/) | 法典图鉴的全部数据(词条 / 画师串 / 合集 / 例图)。只读接入,数据不随包分发,本应用不修改也不发布法典内容,所有内容归原作者所有 |
 | [@huggingface/tokenizers](https://github.com/huggingface/tokenizers) | T5 分词器移植的参照实现 |
 | [nai5-prompting](https://github.com/Miint-Sunny/nai5-prompting) · Miint-Sunny | AI 助手预设的漫画部分(`assets/prompts/nai5.json`,随包分发)(GPL-3.0) |
-| [anime_censor_detection](https://huggingface.co/deepghs/anime_censor_detection) · deepghs | 自动打码的检测模型(`assets/models/censor_n.ort`,随包分发),即其 `censor_detect_v1.0_n`,本项目只做了格式转换与量化(MIT) |
+| [anime_censor_detection](https://huggingface.co/deepghs/anime_censor_detection) · deepghs | 自动打码的检测模型(`assets/models/censor_n.mlpackage`,随包分发),即其 `censor_detect_v1.0_n`,本项目只把权重转成了 Core ML(MIT) |
 | [NovelAI](https://novelai.net/) · Anlatan | 图像生成服务本身 |
 
 第三方内容的版权归其各自作者所有;其中随包分发的部分(标签库、T5 词表、打码模型、漫画预设)见

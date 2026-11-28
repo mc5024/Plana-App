@@ -2,11 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/document_save.dart';
 import '../generate/generate_state.dart';
 import '../generate/widgets/common.dart'
     show ParamSlider, confirmDialog, hintSnack;
@@ -67,7 +68,7 @@ class _VibeDetailSheetState extends ConsumerState<VibeDetailSheet> {
   Future<void> _rename(VibeEntry e) async {
     final shown = vibeDisplayName(context.l10n, e.name);
     final ctl = TextEditingController(text: shown);
-    final name = await showDialog<String>(
+    final name = await showAppDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(context.l10n.rename),
@@ -97,7 +98,7 @@ class _VibeDetailSheetState extends ConsumerState<VibeDetailSheet> {
     try {
       final text = await ref.read(vibeLibraryProvider.notifier).exportText(e);
       final safe = e.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final path = await FilePicker.platform.saveFile(
+      final path = await saveBytesAs(
         fileName: '$safe.naiv4vibe',
         bytes: utf8.encode(text),
       );

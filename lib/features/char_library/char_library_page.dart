@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/fast_scroll_handle.dart';
@@ -168,7 +169,7 @@ class _CharLibraryPageState extends ConsumerState<CharLibraryPage> {
   Future<void> _rename(CharRefEntry e) async {
     final l = context.l10n;
     final ctrl = TextEditingController(text: refDisplayName(l, e.name));
-    final name = await showDialog<String>(
+    final name = await showAppDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(l.rename),

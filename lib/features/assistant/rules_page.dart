@@ -12,8 +12,10 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/document_save.dart';
 import '../generate/widgets/common.dart' show confirmDialog, hintSnack;
 import 'presets/default_rules.dart';
 import 'presets/preset_rule.dart';
@@ -179,7 +181,7 @@ class RulesPresetPage extends ConsumerWidget {
     // 名字、作者、模型让用户过一眼:服务端预设文件里压根没写这几样,
     // 文件里写了的也可能想改个自己认得出的名字
     final conditional = file.rules.any((r) => r.when.isNotEmpty);
-    final meta = await showModalBottomSheet<_PresetMeta>(
+    final meta = await showAppSheet<_PresetMeta>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -215,7 +217,7 @@ class RulesPresetPage extends ConsumerWidget {
 
   /// 新建:填名字、作者、支持的模型,建一份空预设,直接进它的预设页加段落。
   Future<void> _create(BuildContext context, WidgetRef ref) async {
-    final meta = await showModalBottomSheet<_PresetMeta>(
+    final meta = await showAppSheet<_PresetMeta>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -278,7 +280,7 @@ class RulesPresetPage extends ConsumerWidget {
     required String fileName,
   }) async {
     try {
-      final path = await FilePicker.platform.saveFile(
+      final path = await saveBytesAs(
         fileName: fileName,
         bytes: utf8.encode(
           encodeRulesFile(

@@ -1013,6 +1013,7 @@
   "hintSaveLongPress": "Long-press “Save” for download settings",
   "hintStripSwipe": "Swipe up on images in the bottom film strip to share, favorite, or delete",
   "nothingToShare": "No images to share",
+  "shareFailed": "Couldn't open the share sheet. Please try again",
   "backToHistory": "Back to History",
   "savedToNamed": "Saved to {name}",
   "browseAlbums": "Browse Albums",

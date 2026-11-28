@@ -1,13 +1,16 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/store/app_stores.dart';
 import '../../core/net/remote_image.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/masonry_grid.dart';
 import '../../core/util/image_ops.dart' show decodeImageSize, img2imgResolution;
 import '../generate/generate_state.dart';
 import '../generate/models.dart'
@@ -57,6 +60,15 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
   final _scroll = ScrollController();
   Timer? _debounce;
   bool _showFilters = false;
+
+  // 瀑布流的比例表 / 附加高:几何按比例表对象缓存(见 MasonryGridDelegate),
+  // 输入没变就交回同一份,滚动、收藏切换引起的重建不必重排整片。
+  List<OnlineGalleryItem>? _gridItems;
+  bool _gridLoading = false;
+  int _gridColumns = 0;
+  (double, double) _gridFooters = (0, 0);
+  List<double> _gridAspects = const [];
+  List<double> _gridExtents = const [];
 
   @override
   void initState() {
@@ -162,7 +174,7 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
   Future<void> _editBlacklist() async {
     final state = ref.read(onlineGalleryProvider);
     final controller = TextEditingController(text: state.blacklist.join('\n'));
-    final value = await showDialog<String>(
+    final value = await showAppDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('黑名单标签'),
@@ -203,7 +215,7 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
   Future<void> _pickRatings() async {
     final state = ref.read(onlineGalleryProvider);
     final selected = {...state.ratings};
-    final value = await showModalBottomSheet<Set<String>>(
+    final value = await showAppSheet<Set<String>>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => StatefulBuilder(
@@ -696,7 +708,7 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
   }
 
   Future<void> _pickDateFilter() async {
-    final picked = await showModalBottomSheet<int>(
+    final picked = await showAppSheet<int>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -791,65 +803,102 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
               .floor()
               .clamp(2, 6)
               .toInt();
-          final buckets = List.generate(columns, (_) => <OnlineGalleryItem>[]);
-          final heights = List<double>.filled(columns, 0);
-          for (final item in displayItems) {
-            var target = 0;
-            for (var i = 1; i < columns; i++) {
-              if (heights[i] < heights[target]) target = i;
-            }
-            buckets[target].add(item);
-            // Use source dimensions when available, so portrait posts do not
-            // create the large empty row imposed by a fixed GridView tile.
-            final ratio = item.aspectRatio.clamp(.3, 3.5).toDouble();
-            heights[target] += 1 / ratio + .22;
-          }
+          _syncGrid(context, displayItems, state.loadingMore, columns);
+          // 懒加载的 SliverGrid:只建视口附近的卡片,滚远的连同解码图一起回收。
+          // 原先整份列表铺在 SingleChildScrollView 的几列 Column 里,几百张卡
+          // 全程挂着,解码图一张都放不掉。
           return PageStorage(
             bucket: ref.watch(onlineGalleryScrollStorageProvider),
-            child: SingleChildScrollView(
+            child: CustomScrollView(
               key: PageStorageKey('online-gallery-${state.listRevision}'),
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(6, 6, 6, 24),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (var column = 0; column < columns; column++)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Column(
-                          children: [
-                            for (final item in buckets[column]) ...[
-                              _OnlineCard(
-                                item: item,
-                                favorite: state.isFavorite(item),
-                                onTap: () => Navigator.of(context).push(
-                                  sharedAxisRoute(
-                                    OnlineGalleryDetailPage(item: item),
-                                  ),
-                                ),
-                                onFavorite: () =>
-                                    _notifier.toggleFavorite(item),
-                              ),
-                              const SizedBox(height: 8),
-                            ],
-                            if (state.loadingMore)
-                              const SizedBox(
-                                height: 120,
-                                child: _LoadingTile(),
-                              ),
-                          ],
-                        ),
-                      ),
+              slivers: [
+                SliverPadding(
+                  // 与原先「外边距 6 + 每列左右各 4、卡间 8、列尾 8 + 底 24」一致
+                  padding: const EdgeInsets.fromLTRB(10, 6, 10, 32),
+                  sliver: SliverGrid(
+                    gridDelegate: MasonryGridDelegate(
+                      crossAxisCount: columns,
+                      aspects: _gridAspects,
+                      extents: _gridExtents,
+                      mainAxisSpacing: 8,
+                      crossAxisSpacing: 8,
                     ),
-                ],
-              ),
+                    delegate: SliverChildBuilderDelegate((context, i) {
+                      // 末尾那几格是加载占位,每列一格
+                      if (i >= displayItems.length) return const _LoadingTile();
+                      final item = displayItems[i];
+                      return _OnlineCard(
+                        item: item,
+                        favorite: state.isFavorite(item),
+                        onTap: () => Navigator.of(context).push(
+                          sharedAxisRoute(OnlineGalleryDetailPage(item: item)),
+                        ),
+                        onFavorite: () => _notifier.toggleFavorite(item),
+                      );
+                    }, childCount: _gridAspects.length),
+                  ),
+                ),
+              ],
             ),
           );
         },
       ),
     );
+  }
+
+  /// 按需重算瀑布流的比例表与附加高。图那一截按 [_OnlineCard.imageRatio],
+  /// 图下方的作者行(AI TAG 另有平台行)是固定高,不随列宽缩放。
+  void _syncGrid(
+    BuildContext context,
+    List<OnlineGalleryItem> items,
+    bool loading,
+    int columns,
+  ) {
+    final footers = _cardFooters(context);
+    if (identical(items, _gridItems) &&
+        loading == _gridLoading &&
+        (!loading || columns == _gridColumns) &&
+        footers == _gridFooters) {
+      return;
+    }
+    _gridItems = items;
+    _gridLoading = loading;
+    _gridColumns = columns;
+    _gridFooters = footers;
+    final tail = loading ? columns : 0;
+    _gridAspects = [
+      for (final item in items) _OnlineCard.imageRatio(item),
+      // 加载占位没有按比例的那一截,整格就是固定的 120
+      for (var i = 0; i < tail; i++) double.infinity,
+    ];
+    _gridExtents = [
+      for (final item in items)
+        item.source == OnlineGallerySource.aiTag ? footers.$2 : footers.$1,
+      for (var i = 0; i < tail; i++) 120,
+    ];
+  }
+
+  /// 卡片图下方那几行的高:(只有作者行, 另加平台行)。懒加载的网格要先知道
+  /// 每格多高,所以按当前字号量一下;差个零点几像素也只是图那一截略高略矮
+  /// (卡片里图是 Expanded),不会溢出。
+  (double, double) _cardFooters(BuildContext context) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: '#0 Ag 国',
+        style: DefaultTextStyle.of(
+          context,
+        ).style.merge(_OnlineCard.metaStyle(context)),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final line = painter.height;
+    painter.dispose();
+    final author = _OnlineCard.authorPad.vertical + math.max(line, 12.0);
+    return (author, author + _OnlineCard.platformPad.vertical + line);
   }
 
   Widget _empty(
@@ -924,13 +973,23 @@ class _OnlineCard extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onFavorite;
 
+  /// 图那一截的宽高比;网格按它和图下方几行的高给每格定高。
+  static double imageRatio(OnlineGalleryItem item) =>
+      item.width > 0 && item.height > 0
+      ? item.aspectRatio.clamp(.3, 3.5).toDouble()
+      : .8;
+
+  static const platformPad = EdgeInsets.fromLTRB(8, 6, 8, 0);
+  static const authorPad = EdgeInsets.fromLTRB(8, 6, 5, 7);
+
+  /// 平台行、作者行的字。字号与行高一样,网格量一次就够。
+  static TextStyle metaStyle(BuildContext context) =>
+      context.texts.labelSmall!.copyWith(fontWeight: FontWeight.w600);
+
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
     final hasDimensions = item.width > 0 && item.height > 0;
-    final ratio = hasDimensions
-        ? item.aspectRatio.clamp(.3, 3.5).toDouble()
-        : .8;
     return Material(
       color: scheme.surfaceContainerLow,
       borderRadius: BorderRadius.circular(10),
@@ -940,54 +999,58 @@ class _OnlineCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Stack(
-              children: [
-                AspectRatio(
-                  aspectRatio: ratio,
-                  child: _RemoteThumb(
+            // 格子高度由网格给定(= 格宽 / 比例 + 下面几行),图占掉其余部分
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _RemoteThumb(
                     url: item.previewUrl.isEmpty
                         ? item.imageUrl
                         : item.previewUrl,
                     fit: hasDimensions ? BoxFit.cover : BoxFit.contain,
                   ),
-                ),
-                Positioned(
-                  top: 6,
-                  left: 6,
-                  child: _RatingBadge(rating: item.rating),
-                ),
-                Positioned(
-                  top: 2,
-                  right: 2,
-                  child: IconButton(
-                    tooltip: favorite ? '取消收藏' : '收藏',
-                    onPressed: onFavorite,
-                    padding: EdgeInsets.zero,
-                    icon: Icon(
-                      favorite ? Icons.star : Icons.star_border,
-                      color: favorite ? Colors.amber.shade300 : Colors.white,
-                      size: 22,
-                      shadows: const [
-                        Shadow(blurRadius: 3, color: Colors.black54),
-                      ],
+                  Positioned(
+                    top: 6,
+                    left: 6,
+                    child: _RatingBadge(rating: item.rating),
+                  ),
+                  Positioned(
+                    top: 2,
+                    right: 2,
+                    child: IconButton(
+                      tooltip: favorite ? '取消收藏' : '收藏',
+                      onPressed: onFavorite,
+                      padding: EdgeInsets.zero,
+                      icon: Icon(
+                        favorite ? Icons.star : Icons.star_border,
+                        color: favorite ? Colors.amber.shade300 : Colors.white,
+                        size: 22,
+                        shadows: const [
+                          Shadow(blurRadius: 3, color: Colors.black54),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             if (item.source == OnlineGallerySource.aiTag)
               Padding(
-                padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
+                padding: platformPad,
                 child: Text(
                   item.platform,
-                  style: context.texts.labelSmall!.copyWith(
+                  // 单行:网格按一行字给这块留高
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: metaStyle(context).copyWith(
                     color: scheme.primary,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(8, 6, 5, 7),
+              padding: authorPad,
               child: Row(
                 children: [
                   Expanded(
@@ -995,9 +1058,7 @@ class _OnlineCard extends StatelessWidget {
                       item.author.isEmpty ? '#${item.id}' : item.author,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: context.texts.labelSmall!.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: metaStyle(context),
                     ),
                   ),
                   Text(
@@ -1309,7 +1370,7 @@ class _OnlineGalleryDetailPageState
   }
 
   Future<void> _usePrompt() async {
-    final selection = await showModalBottomSheet<GalleryPromptImport>(
+    final selection = await showAppSheet<GalleryPromptImport>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,

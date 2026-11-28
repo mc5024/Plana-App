@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/store/app_stores.dart';
 import '../../../core/store/ui_prefs.dart';
 import '../../../core/theme/app_theme.dart';
@@ -107,7 +108,7 @@ Future<({String? id})?> _pickAlbum(
   bool includeAll = true,
   bool includeFavorites = true,
   ({String? id})? checked,
-}) => showModalBottomSheet<({String? id})>(
+}) => showAppSheet<({String? id})>(
   context: context,
   isScrollControlled: true,
   builder: (_) => _AlbumChoiceSheet(
@@ -274,7 +275,7 @@ class _AlbumChoiceSheet extends ConsumerWidget {
 }
 
 Future<String?> showAlbumName(BuildContext context, {GalleryAlbum? album}) =>
-    showDialog<String>(
+    showAppDialog<String>(
       context: context,
       builder: (_) => _AlbumNameDialog(album: album),
     );

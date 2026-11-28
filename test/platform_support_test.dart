@@ -19,6 +19,7 @@ void main() {
     expect(isIOSPlatform, isTrue);
     expect(supportsGenerationProgressNotifications, isFalse);
     expect(supportsBackgroundGeneration, isFalse);
-    expect(supportsGithubReleaseUpdate, isFalse);
+    // 查的是移植版仓库自己的 Releases(见 update_service.pickNewerIos)
+    expect(supportsGithubReleaseUpdate, isTrue);
   });
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
 import '../generate/generate_state.dart';
@@ -21,7 +22,7 @@ Future<void> showSaveLoraStackDialog(
   final stacks = ref.read(loraStacksProvider.notifier);
   final entries = stackEntriesFromActive(loras);
   if (entries.isEmpty) return;
-  final name = await showDialog<String>(
+  final name = await showAppDialog<String>(
     context: context,
     builder: (_) => _SaveLoraStackDialog(loras: loras, base: base),
   );

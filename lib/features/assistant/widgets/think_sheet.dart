@@ -11,6 +11,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/setting_row.dart';
 import '../../../core/util/haptics.dart';
@@ -21,7 +22,7 @@ import '../llm/http_provider.dart' show llmProviderFor;
 import '../../../l10n/l10n.dart';
 
 Future<void> showThinkSheet(BuildContext context) async {
-  await showModalBottomSheet<void>(
+  await showAppSheet<void>(
     context: context,
     isScrollControlled: true,
     showDragHandle: false,

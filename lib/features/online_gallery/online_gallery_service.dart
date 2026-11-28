@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -460,32 +461,74 @@ class OnlineGalleryService {
     final url =
         'https://gelbooru.com/index.php?page=post&s=list&pid=${(page - 1) * 42}&tags=${Uri.encodeQueryComponent(requestTags)}';
     final html = await _getText(url);
-    final items = <OnlineGalleryItem>[];
-    final article = RegExp(
-      r'''<article[^>]*class=["']thumbnail-preview["'][\s\S]*?</article>''',
-      caseSensitive: false,
+    final parsed = await _parseGelbooruListOffThread(
+      html,
+      query: query,
+      ratings: ratings,
+      blacklist: blacklist,
+      dateDays: dateDays,
     );
-    final articles = article.allMatches(html).toList(growable: false);
+    // Pagination is based on the number of source cards, not the number
+    // surviving local filters. Otherwise a blacklist/rating selection can
+    // incorrectly make page one look like the end of the Gelbooru feed.
+    return OnlineGalleryPageResult(
+      items: parsed.items,
+      hasMore: parsed.cards >= 20,
+    );
+  }
+
+  /// 匿名列表页是整页 HTML(上百 KB),一串正则扫下来在 UI isolate 上能顶掉
+  /// 一两帧;解析是纯函数,挪到后台跑。写成静态方法:闭包里没有 `this`,
+  /// 不会把带 http 客户端的服务对象一起拷过去。
+  static Future<({List<OnlineGalleryItem> items, int cards})>
+  _parseGelbooruListOffThread(
+    String html, {
+    required String query,
+    required Set<String> ratings,
+    required Set<String> blacklist,
+    required int dateDays,
+  }) => Isolate.run(
+    () => _parseGelbooruList(
+      html,
+      query: query,
+      ratings: ratings,
+      blacklist: blacklist,
+      dateDays: dateDays,
+    ),
+  );
+
+  static final _gelArticle = RegExp(
+    r'''<article[^>]*class=["']thumbnail-preview["'][\s\S]*?</article>''',
+    caseSensitive: false,
+  );
+  static final _gelPostId = RegExp(
+    r'''id=["']p([^"']+)''',
+    caseSensitive: false,
+  );
+  static final _gelImgSrc = RegExp(
+    r'''<img[^>]+src=["']([^"']+)''',
+    caseSensitive: false,
+  );
+  static final _gelTitle = RegExp(
+    r'''\btitle=["']([^"']*)''',
+    caseSensitive: false,
+  );
+
+  /// [cards] 是页上的源卡片数(翻页按它判),[items] 是过了本地筛选的。
+  static ({List<OnlineGalleryItem> items, int cards}) _parseGelbooruList(
+    String html, {
+    required String query,
+    required Set<String> ratings,
+    required Set<String> blacklist,
+    required int dateDays,
+  }) {
+    final items = <OnlineGalleryItem>[];
+    final articles = _gelArticle.allMatches(html).toList(growable: false);
     for (final match in articles) {
       final block = match.group(0) ?? '';
-      final id =
-          RegExp(
-            r'''id=["']p([^"']+)''',
-            caseSensitive: false,
-          ).firstMatch(block)?.group(1) ??
-          '';
-      final image =
-          RegExp(
-            r'''<img[^>]+src=["']([^"']+)''',
-            caseSensitive: false,
-          ).firstMatch(block)?.group(1) ??
-          '';
-      final title =
-          RegExp(
-            r'''\btitle=["']([^"']*)''',
-            caseSensitive: false,
-          ).firstMatch(block)?.group(1) ??
-          '';
+      final id = _gelPostId.firstMatch(block)?.group(1) ?? '';
+      final image = _gelImgSrc.firstMatch(block)?.group(1) ?? '';
+      final title = _gelTitle.firstMatch(block)?.group(1) ?? '';
       if (id.isEmpty || image.isEmpty) continue;
       final tags = _gelTags(title);
       final rating = _ratingFromText(title);
@@ -505,13 +548,7 @@ class OnlineGalleryService {
         items.add(item);
       }
     }
-    // Pagination is based on the number of source cards, not the number
-    // surviving local filters. Otherwise a blacklist/rating selection can
-    // incorrectly make page one look like the end of the Gelbooru feed.
-    return OnlineGalleryPageResult(
-      items: items,
-      hasMore: articles.length >= 20,
-    );
+    return (items: items, cards: articles.length);
   }
 
   /// 填了 Gelbooru 的 User ID + API Key 时走官方 DAPI:每张带原图地址、尺寸、
@@ -582,15 +619,14 @@ class OnlineGalleryService {
     );
   }
 
+  static final _fileExtension = RegExp(r'\.([A-Za-z0-9]+)(?:[?#]|$)');
+
   OnlineGalleryItem _gelbooruApiItem(Map<String, dynamic> j) {
     final file = _normalizeImageUrl(_string(j['file_url']));
     final sample = _normalizeImageUrl(_string(j['sample_url']));
     final preview = _normalizeImageUrl(_string(j['preview_url']));
     final extension =
-        RegExp(
-          r'\.([A-Za-z0-9]+)(?:[?#]|$)',
-        ).firstMatch(file)?.group(1)?.toLowerCase() ??
-        '';
+        _fileExtension.firstMatch(file)?.group(1)?.toLowerCase() ?? '';
     final video = const {
       'mp4',
       'webm',
@@ -625,19 +661,26 @@ class OnlineGalleryService {
     );
   }
 
+  static final _gelSection = RegExp(
+    r'''<section\b[^>]*\bclass=["'][^"']*\bimage-container\b[^"']*["'][^>]*>''',
+    caseSensitive: false,
+  );
+  static final _gelImageTag = RegExp(
+    r'''<img\b[^>]*\bid\s*=\s*["']image["'][^>]*>''',
+    caseSensitive: false,
+  );
+  static final _gelTagItem = RegExp(
+    r"""<li\b[^>]*class=["'][^"']*tag-type-(artist|copyright|character|general|metadata|meta)[^"']*["'][^>]*>([\s\S]*?)</li>""",
+    caseSensitive: false,
+  );
+  static final _gelTagLink = RegExp(
+    r"""<a\b[^>]*href=["']([^"']*)["'][^>]*>([\s\S]*?)</a>""",
+    caseSensitive: false,
+  );
+
   OnlineGalleryItem _parseGelbooruDetail(OnlineGalleryItem base, String html) {
-    final section =
-        RegExp(
-          r'''<section\b[^>]*\bclass=["'][^"']*\bimage-container\b[^"']*["'][^>]*>''',
-          caseSensitive: false,
-        ).firstMatch(html)?.group(0) ??
-        '';
-    final imageTag =
-        RegExp(
-          r'''<img\b[^>]*\bid\s*=\s*["']image["'][^>]*>''',
-          caseSensitive: false,
-        ).firstMatch(html)?.group(0) ??
-        '';
+    final section = _gelSection.firstMatch(html)?.group(0) ?? '';
+    final imageTag = _gelImageTag.firstMatch(html)?.group(0) ?? '';
     String attribute(String name, String source) =>
         RegExp(
           "$name\\s*=\\s*[\\\"']([^\\\"']*)",
@@ -656,19 +699,12 @@ class OnlineGalleryService {
         int.tryParse(attribute('height', imageTag)) ??
         base.height;
     final categories = <String, OnlineGalleryTagCategory>{};
-    final categorizedTags = RegExp(
-      r"""<li\b[^>]*class=["'][^"']*tag-type-(artist|copyright|character|general|metadata|meta)[^"']*["'][^>]*>([\s\S]*?)</li>""",
-      caseSensitive: false,
-    );
-    for (final match in categorizedTags.allMatches(html)) {
+    for (final match in _gelTagItem.allMatches(html)) {
       final name = match.group(1)!.toLowerCase();
       final category = OnlineGalleryTagCategory.values.byName(
         name == 'metadata' ? 'meta' : name,
       );
-      for (final link in RegExp(
-        r"""<a\b[^>]*href=["']([^"']*)["'][^>]*>([\s\S]*?)</a>""",
-        caseSensitive: false,
-      ).allMatches(match.group(2)!)) {
+      for (final link in _gelTagLink.allMatches(match.group(2)!)) {
         final href = _decodeHtml(link.group(1)!);
         if (!href.contains('s=list') || !href.contains('tags=')) continue;
         final tag = _plainText(link.group(2)!).trim().replaceAll(' ', '_');
@@ -940,7 +976,7 @@ class OnlineGalleryService {
   /// 通用。所以 Safebooru 改走 Danbooru 接口并钉 `rating:g`,同一把 Key 两边都用。
   static const _donmaiApi = 'https://danbooru.donmai.us';
 
-  bool _passes(
+  static bool _passes(
     OnlineGalleryItem item,
     Set<String> ratings,
     Set<String> blacklist,
@@ -948,11 +984,13 @@ class OnlineGalleryService {
       (ratings.length >= 4 || ratings.contains(item.rating)) &&
       !_isBlacklisted(item, blacklist);
 
-  bool _matchesQuery(OnlineGalleryItem item, String query) {
+  static final _queryTerms = RegExp(r'[\s,，]+');
+
+  static bool _matchesQuery(OnlineGalleryItem item, String query) {
     final terms = query
         .trim()
         .toLowerCase()
-        .split(RegExp(r'[\s,，]+'))
+        .split(_queryTerms)
         .where((term) => term.isNotEmpty)
         .toList();
     if (terms.isEmpty) return true;
@@ -962,7 +1000,7 @@ class OnlineGalleryService {
     return terms.every(text.contains);
   }
 
-  bool _matchesDate(OnlineGalleryItem item, int days) {
+  static bool _matchesDate(OnlineGalleryItem item, int days) {
     if (days <= 0 || item.createdAt == null) return true;
     final now = DateTime.now();
     final cutoff = days == 1
@@ -971,7 +1009,7 @@ class OnlineGalleryService {
     return item.createdAt!.isAfter(cutoff);
   }
 
-  bool _isBlacklisted(OnlineGalleryItem item, Set<String> blacklist) {
+  static bool _isBlacklisted(OnlineGalleryItem item, Set<String> blacklist) {
     if (blacklist.isEmpty) return false;
     final normalized = {
       for (final tag in item.tags) tag.toLowerCase().replaceAll(' ', '_'),
@@ -1106,44 +1144,45 @@ class OnlineGalleryService {
     'q' => 'questionable',
     _ => 'explicit',
   };
-  String _ratingFromText(String value) => value.contains('rating:explicit')
+  static String _ratingFromText(String value) =>
+      value.contains('rating:explicit')
       ? 'e'
       : value.contains('rating:questionable')
       ? 'q'
       : value.contains('rating:sensitive')
       ? 's'
       : 'g';
-  int _scoreFromText(String value) =>
-      int.tryParse(
-        RegExp(r'score:(-?\d+)').firstMatch(value)?.group(1) ?? '',
-      ) ??
-      0;
-  List<String> _gelTags(String value) => value
-      .replaceAll(
-        RegExp(r'\brating:\w+|\bscore:-?\d+', caseSensitive: false),
-        '',
-      )
-      .split(RegExp(r'[ ,]+'))
+  static final _scoreMark = RegExp(r'score:(-?\d+)');
+  static final _gelMetaTags = RegExp(
+    r'\brating:\w+|\bscore:-?\d+',
+    caseSensitive: false,
+  );
+  static final _gelTagSeparators = RegExp(r'[ ,]+');
+  static int _scoreFromText(String value) =>
+      int.tryParse(_scoreMark.firstMatch(value)?.group(1) ?? '') ?? 0;
+  static List<String> _gelTags(String value) => value
+      .replaceAll(_gelMetaTags, '')
+      .split(_gelTagSeparators)
       .where((x) => x.isNotEmpty)
       .toList();
-  String _decodeHtml(String value) => value
+  static String _decodeHtml(String value) => value
       .replaceAll('&amp;', '&')
       .replaceAll('&quot;', '"')
       .replaceAll('&#39;', "'")
       .replaceAll('&#039;', "'")
       .replaceAll('&lt;', '<')
       .replaceAll('&gt;', '>');
-  String _normalizeImageUrl(String value) {
+  static String _normalizeImageUrl(String value) {
     final decoded = value.trim();
     if (decoded.startsWith('//')) return 'https:$decoded';
     if (decoded.startsWith('/')) return 'https://gelbooru.com$decoded';
     return decoded;
   }
 
-  String _plainText(String value) => value
-      .replaceAll(RegExp(r'<[^>]+>'), ' ')
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
+  static final _htmlTag = RegExp(r'<[^>]+>');
+  static final _whitespace = RegExp(r'\s+');
+  static String _plainText(String value) =>
+      value.replaceAll(_htmlTag, ' ').replaceAll(_whitespace, ' ').trim();
   String _string(Object? value, [String fallback = '']) =>
       value?.toString() ?? fallback;
   int _int(Object? value) =>

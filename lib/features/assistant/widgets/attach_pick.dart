@@ -4,6 +4,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/store/app_stores.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/util/image_pick.dart';
@@ -19,7 +20,7 @@ Future<AttachSource?> showAttachSourceDialog(
   BuildContext context, {
   String? title,
 }) async {
-  final picked = await showDialog<AttachSource>(
+  final picked = await showAppDialog<AttachSource>(
     context: context,
     builder: (context) {
       Widget row(AttachSource s, IconData icon, String label) => ListTile(

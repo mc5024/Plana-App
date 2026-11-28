@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/store/app_stores.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/util/haptics.dart';
@@ -18,7 +19,7 @@ import '../display_names.dart';
 
 /// 一张画布的历史:最近几十次出图时的内容,点一条可以恢复或复制成新画布。
 Future<void> showCanvasHistory(BuildContext context, CanvasDraft canvas) =>
-    showModalBottomSheet<void>(
+    showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -115,7 +116,7 @@ class _HistorySheet extends ConsumerWidget {
     CanvasDraft canvas,
     CanvasHistoryEntry entry,
   ) async {
-    final action = await showModalBottomSheet<String>(
+    final action = await showAppSheet<String>(
       context: context,
       useSafeArea: true,
       builder: (sheet) => SafeArea(

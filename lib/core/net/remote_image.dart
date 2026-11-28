@@ -397,7 +397,9 @@ class RemoteImageProvider extends ImageProvider<RemoteImageProvider> {
     if (_downloading[url] case final f?) return f;
     final f = _fetch(url, chunks, headers: headers);
     _downloading[url] = f;
-    f.then((_) {}, onError: (_) => _downloading.remove(url));
+    f.then((_) {}, onError: (_) {
+      _downloading.remove(url);
+    });
     return f;
   }
 

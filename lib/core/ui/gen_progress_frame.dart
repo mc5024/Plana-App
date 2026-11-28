@@ -7,7 +7,8 @@ import '../theme/app_theme.dart';
 /// 带顺圆角外框进度环的生图容器(图库胶片条与 AI 助手内联图框共用):
 /// - 有确定进度时,进度弧沿外框从顶边正中顺时针平滑生长;
 /// - 无确定进度(准备 / 排队 / 超分 / 图像模型重绘)时,流光弧沿外框环绕,
-///   内容区叠加轻暗纱与斜向扫光。
+///   内容区叠加轻暗纱与斜向扫光。「减弱动态效果」开着时不扫光(暗纱照旧),
+///   外框流光留着 —— 它和系统转圈一样是「还在跑」的唯一信号。
 class GenProgressFrame extends StatefulWidget {
   const GenProgressFrame({
     super.key,
@@ -88,7 +89,11 @@ class _GenProgressFrameState extends State<GenProgressFrame>
     super.dispose();
   }
 
-  Widget _content({double? shimmerT, required bool dark}) => Padding(
+  Widget _content({
+    Animation<double>? shimmer,
+    bool sweep = true,
+    required bool dark,
+  }) => Padding(
     padding: EdgeInsets.all(widget.inset),
     child: ClipRRect(
       borderRadius: BorderRadius.circular(widget.innerRadius),
@@ -96,11 +101,13 @@ class _GenProgressFrameState extends State<GenProgressFrame>
         fit: StackFit.expand,
         children: [
           widget.child,
-          if (shimmerT != null)
+          if (shimmer != null)
             IgnorePointer(
               child: CustomPaint(
                 painter: _ShimmerVeilPainter(
-                  t: shimmerT,
+                  // 不扫光就不跟着转动重画
+                  t: sweep ? shimmer : kAlwaysDismissedAnimation,
+                  sweep: sweep,
                   hasPreview: widget.hasPreview,
                   dark: dark,
                 ),
@@ -117,19 +124,21 @@ class _GenProgressFrameState extends State<GenProgressFrame>
     final progress = widget.progress;
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (progress == null) {
+      // 动画直接交给画笔当 repaint:每一拍只重画外框与扫光,不重建内容子树
       final orbit = _ensureOrbit();
-      return AnimatedBuilder(
-        animation: orbit,
-        builder: (_, _) => CustomPaint(
-          foregroundPainter: _BorderProgressPainter(
-            progress: null,
-            orbitT: orbit.value,
-            radius: widget.radius,
-            strokeWidth: widget.strokeWidth,
-            trackColor: widget.trackColor,
-            progressColor: widget.progressColor,
-          ),
-          child: _content(shimmerT: orbit.value, dark: dark),
+      return CustomPaint(
+        foregroundPainter: _BorderProgressPainter(
+          progress: null,
+          orbit: orbit,
+          radius: widget.radius,
+          strokeWidth: widget.strokeWidth,
+          trackColor: widget.trackColor,
+          progressColor: widget.progressColor,
+        ),
+        child: _content(
+          shimmer: orbit,
+          sweep: !Motion.reduced(context),
+          dark: dark,
         ),
       );
     }
@@ -140,7 +149,6 @@ class _GenProgressFrameState extends State<GenProgressFrame>
       builder: (_, value, child) => CustomPaint(
         foregroundPainter: _BorderProgressPainter(
           progress: value,
-          orbitT: 0,
           radius: widget.radius,
           strokeWidth: widget.strokeWidth,
           trackColor: widget.trackColor,
@@ -178,17 +186,19 @@ Path _roundedBorderPath(Size size, double inset, double radius) {
 }
 
 class _BorderProgressPainter extends CustomPainter {
-  const _BorderProgressPainter({
+  _BorderProgressPainter({
     required this.progress,
-    required this.orbitT,
+    this.orbit,
     required this.radius,
     required this.strokeWidth,
     required this.trackColor,
     required this.progressColor,
-  });
+  }) : super(repaint: orbit);
 
   final double? progress;
-  final double orbitT;
+
+  /// 不确定态流光的转动进度,画的时候现读。
+  final Animation<double>? orbit;
   final double radius;
   final double strokeWidth;
   final Color trackColor;
@@ -229,7 +239,7 @@ class _BorderProgressPainter extends CustomPainter {
 
     // 不确定态:28% 周长流光弧顺时针环绕
     final seg = total * .28;
-    final start = (orbitT * total) % total;
+    final start = ((orbit?.value ?? 0) * total) % total;
     final end = start + seg;
     if (end <= total) {
       canvas.drawPath(metric.extractPath(start, end), fgPaint);
@@ -242,7 +252,7 @@ class _BorderProgressPainter extends CustomPainter {
   @override
   bool shouldRepaint(_BorderProgressPainter old) =>
       old.progress != progress ||
-      old.orbitT != orbitT ||
+      old.orbit != orbit ||
       old.radius != radius ||
       old.strokeWidth != strokeWidth ||
       old.trackColor != trackColor ||
@@ -250,13 +260,18 @@ class _BorderProgressPainter extends CustomPainter {
 }
 
 class _ShimmerVeilPainter extends CustomPainter {
-  const _ShimmerVeilPainter({
+  _ShimmerVeilPainter({
     required this.t,
+    required this.sweep,
     required this.hasPreview,
     required this.dark,
-  });
+  }) : super(repaint: t);
 
-  final double t;
+  /// 扫光走到哪,画的时候现读。
+  final Animation<double> t;
+
+  /// 画不画斜向扫光;false 只铺暗纱。
+  final bool sweep;
   final bool hasPreview;
   final bool dark;
 
@@ -270,11 +285,12 @@ class _ShimmerVeilPainter extends CustomPainter {
       bounds,
       Paint()..color = Colors.black.withValues(alpha: dimAlpha),
     );
+    if (!sweep) return;
 
     const skew = 0.32;
     final bandW = math.max(size.width * .65, 36.0);
     final skewPad = size.height * skew;
-    final eased = Curves.easeInOut.transform(t);
+    final eased = Curves.easeInOut.transform(t.value);
     final startX = -bandW / 2;
     final endX = size.width + bandW / 2 + skewPad;
     final cx = startX + (endX - startX) * eased;
@@ -298,5 +314,8 @@ class _ShimmerVeilPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ShimmerVeilPainter old) =>
-      old.t != t || old.hasPreview != hasPreview || old.dark != dark;
+      old.t != t ||
+      old.sweep != sweep ||
+      old.hasPreview != hasPreview ||
+      old.dark != dark;
 }

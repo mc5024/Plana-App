@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/util/haptics.dart';
@@ -50,7 +51,7 @@ const _snapOutDp = 12.0;
 /// + 自定义档(拖拽画布)+ 统一档位状态条(MP·比例·免费/付费/超限)+ 确认生效。
 /// 数值/交互对齐 web 桌面端。
 Future<void> showResolutionSheet(BuildContext context) {
-  return showModalBottomSheet(
+  return showAppSheet(
     context: context,
     useSafeArea: true,
     isScrollControlled: true,

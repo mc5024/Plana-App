@@ -32,7 +32,7 @@ const kOfflineTagSourceUrl =
 /// NovelAI 官网。本应用是第三方客户端,出图能力全部来自它。
 const kNovelAiUrl = 'https://novelai.net/';
 
-/// 自动打码的检测模型(`assets/models/censor_n.ort`,随包分发)。
+/// 自动打码的检测模型(`assets/models/censor_n.mlpackage`,Core ML,随包分发)。
 /// deepghs 在二次元数据上训练的 YOLOv8,MIT —— 详见 THIRD_PARTY_NOTICES.md。
 const kCensorModelUrl = 'https://huggingface.co/deepghs/anime_censor_detection';
 
@@ -46,6 +46,10 @@ const kQqGroupId = '1078261982';
 /// 「检查更新」不读它:App 不直连 GitHub,改查后端 `/api/app/releases`,
 /// 仓库名写在后端(server/backend/routes/app_download.py 的 APP_REPO),换仓库两边一起改。
 const kGithubRepo = 'mc5024/Plana-App';
+
+/// iOS 移植版的仓库(`owner/repo`):未签名 IPA 发在它的 Releases 里。iOS 上
+/// 「检查更新」直接查它的 GitHub Releases(后端那份列表只有安卓 APK)。
+const kIosReleaseRepo = 'StingGrey/Plana-App-ios';
 
 /// 本项目的许可证。GPL-3.0:分发修改版(含打包成 APK 分发)必须同样开源。
 const kLicense = 'GPL-3.0';

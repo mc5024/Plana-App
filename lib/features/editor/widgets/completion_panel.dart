@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/net/remote_image.dart';
 import '../../../core/store/ui_prefs.dart';
 import '../../../core/theme/app_skin.dart';
@@ -46,7 +47,7 @@ Future<Suggestion?> showSuggestionWikiDialog(
   required Map<String, WikiPreview> cache,
   Future<Suggestion?> Function(Suggestion current)? onReroll,
   bool showUse = true,
-}) => showDialog<Suggestion>(
+}) => showAppDialog<Suggestion>(
   context: context,
   builder: (ctx) => Theme(
     data: editorTheme(ctx),
@@ -901,7 +902,7 @@ class _WikiDialogState extends ConsumerState<_WikiDialog> {
 
   void _openFullImage(int initialIndex) {
     if (_images.isEmpty) return;
-    showDialog<void>(
+    showAppDialog<void>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: .88),
       builder: (ctx) => _FullImageDialog(

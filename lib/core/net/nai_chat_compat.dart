@@ -13,6 +13,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'nai_client.dart' show NaiException;
@@ -126,7 +127,24 @@ String _baseModel(String m) => m.endsWith('-inpainting')
 final _dataImage = RegExp(r'data:image/\w+;base64,([A-Za-z0-9+/=]+)');
 
 /// chat 响应 → 图片字节。内容里没有图时把那段文字当错误报出来。
-Uint8List naiChatImage(String responseBody) {
+Uint8List naiChatImage(String responseBody) =>
+    _unwrapChatImage(_parseChatImage(responseBody));
+
+/// 同 [naiChatImage],解析放后台 isolate:回复里那张图是几 MB 的 base64,
+/// 在 UI 线程上过一遍 JSON、正则、解码会卡掉好几帧。[body] 直接给字节,
+/// UTF-8 解码也一并挪过去。
+Future<Uint8List> naiChatImageInIsolate(Uint8List body) async =>
+    _unwrapChatImage(
+      await Isolate.run(
+        () => _parseChatImage(utf8.decode(body, allowMalformed: true)),
+      ),
+    );
+
+/// 纯解析(能在后台 isolate 跑,不碰 l10n):[fail] 0 成功、1 不是 JSON、
+/// 2 没有图片数据、3 回复是一段文字([text])。
+({Uint8List? bytes, int fail, String text}) _parseChatImage(
+  String responseBody,
+) {
   Object? content;
   try {
     final j = jsonDecode(responseBody);
@@ -135,13 +153,21 @@ Uint8List naiChatImage(String responseBody) {
     final msg = first is Map ? first['message'] : null;
     content = msg is Map ? msg['content'] : null;
   } catch (_) {
-    throw NaiException(l10nNow.notJsonResponse);
+    return (bytes: null, fail: 1, text: '');
   }
-  if (content is! String) throw NaiException(l10nNow.noImageData);
+  if (content is! String) return (bytes: null, fail: 2, text: '');
   final m = _dataImage.firstMatch(content);
   if (m == null) {
     final text = content.trim();
-    throw NaiException(text.isEmpty ? l10nNow.noImageData : text);
+    return (bytes: null, fail: text.isEmpty ? 2 : 3, text: text);
   }
-  return base64Decode(m.group(1)!);
+  return (bytes: base64Decode(m.group(1)!), fail: 0, text: '');
 }
+
+Uint8List _unwrapChatImage(({Uint8List? bytes, int fail, String text}) r) =>
+    switch (r.fail) {
+      0 => r.bytes!,
+      1 => throw NaiException(l10nNow.notJsonResponse),
+      3 => throw NaiException(r.text),
+      _ => throw NaiException(l10nNow.noImageData),
+    };

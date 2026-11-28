@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/util/haptics.dart';
 import '../gpu_rental.dart';
@@ -623,7 +624,7 @@ class _RentalConfigState extends ConsumerState<_RentalConfig> {
     RentalState s,
   ) async {
     final cur = s.idleSeconds;
-    final picked = await showModalBottomSheet<int>(
+    final picked = await showAppSheet<int>(
       context: context,
       useSafeArea: true,
       builder: (ctx) => SafeArea(
@@ -992,7 +993,7 @@ class _RentalRunning extends ConsumerWidget {
     RentalMachine m,
     int now,
   ) async {
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('关掉「${m.label}」'),
@@ -1033,7 +1034,7 @@ class _RentalRunning extends ConsumerWidget {
     int now,
   ) async {
     final multi = s.count > 1;
-    final r = await showDialog<bool>(
+    final r = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(multi ? '全部关机并结账' : '关机并结账'),
@@ -1258,7 +1259,7 @@ class _RentalNoAuth extends StatelessWidget {
 /// 算力来源弹层。模型弹层标题行那枚胶囊、创作页顶栏那枚,点的都是它 ——
 /// 通道切换、卡型、空闲关机、开关机全在这一处,不在两个地方各摆一半。
 Future<void> showRentalSheet(BuildContext context) =>
-    showModalBottomSheet<void>(
+    showAppSheet<void>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,

@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/live_progress/live_progress.dart';
+import '../../core/platform/background_task.dart';
 import 'canvas_models.dart';
 import 'gen_modules.dart';
 import 'generate_state.dart';
@@ -261,6 +262,9 @@ class GenQueueNotifier extends Notifier<GenQueueState> {
     // 单线程下两个 worker 不会抢到同一条。
     Future<void> worker() async {
       while (!state.stopping && !failed && state.items.isNotEmpty) {
+        // iOS 在后台时先不派(同循环,见 untilForeground)
+        await untilForeground(cancelled: () => state.stopping);
+        if (state.stopping || failed || state.items.isEmpty) break;
         final task = state.items.first;
         state = state.copyWith(items: state.items.sublist(1));
         var outcome = await gen.generate(

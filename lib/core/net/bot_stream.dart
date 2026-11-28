@@ -133,9 +133,17 @@ Future<List<Uint8List>> streamBotTask({
     String via,
   ) async {
     try {
-      final out = await Future.wait([
-        for (var i = 0; i < raw.length; i++) toPng(raw[i], urls[i]),
-      ]);
+      // 两张一组地还原:WebP → PNG 一张要十几倍于像素数的临时内存,四张高清图
+      // 一起开 isolate 是好几百 MB,iOS 会直接把进程杀掉
+      final out = <Uint8List>[];
+      for (var i = 0; i < raw.length; i += 2) {
+        out.addAll(
+          await Future.wait([
+            for (var k = i; k < raw.length && k < i + 2; k++)
+              toPng(raw[k], urls[k]),
+          ]),
+        );
+      }
       logi(
         '[bot] $taskId done$via: ${out.length} 张 / '
         '${raw.fold<int>(0, (a, b) => a + b.length)}B',
@@ -301,12 +309,14 @@ Future<List<Uint8List>> streamBotTask({
   // 一个低频的存活探测。2.5s 一轮打满一次生成要二十多个请求,全是白问。
   // WS 一断立刻回到 2.5s,兜底能力不变。
   var lastPollAt = 0;
+  var polling = false; // 上一轮还没回来(弱网下一轮要十几秒)就不再叠一轮
   final poll = Timer.periodic(const Duration(milliseconds: 2500), (_) async {
-    if (completer.isCompleted) return;
+    if (completer.isCompleted || polling) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     final gap = wsSub.live ? 30000 : 2500;
     if (now - lastPollAt < gap) return;
     lastPollAt = now;
+    polling = true;
     try {
       final t = await client.getTask(sessionId: sessionId, taskId: taskId);
       pollFails = 0; // 联系上了就清零
@@ -348,6 +358,8 @@ Future<List<Uint8List>> streamBotTask({
       if (++pollFails >= maxPollFails) {
         fail(BackendException('与后端失去连接,请检查网络'));
       }
+    } finally {
+      polling = false;
     }
   });
 
