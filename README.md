@@ -2,9 +2,9 @@
 
 <img src="assets/app_icon.png" width="96" alt="Plana App">
 
-# Plana App For IOS
+# Plana App For iOS
 
-**NovelAI 第三方IOS客户端** —— 更舒适的 AI 绘图IOS创作端
+**NovelAI 第三方iOS客户端** —— 更舒适的 AI 绘图iOS创作端
 
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/StingGrey/Plana-App-ios?include_prereleases&label=iOS%20release)](https://github.com/StingGrey/Plana-App-ios/releases)
