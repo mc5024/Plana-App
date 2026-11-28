@@ -3,6 +3,8 @@ import 'dart:isolate';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../net/remote_image.dart' show RemoteImageStore;
+
 /// 存储管理的目录扫描:各功能位置的占用与条目数。
 /// 纯文件系统视角,不碰业务 provider——扫描不加载任何库。
 class StorageCategory {
@@ -55,12 +57,17 @@ Future<StorageReport> scanStorage() async {
   try {
     docs = (await getApplicationDocumentsDirectory()).path;
   } catch (_) {}
-  final rep = await _scanInIsolate(sup, tmp, docs);
+  final img = RemoteImageStore.dir?.path;
+  final rep = await _scanInIsolate(sup, tmp, docs, img);
   return lastStorageReport = rep;
 }
 
-Future<StorageReport> _scanInIsolate(String sup, String tmp, String? docs) =>
-    Isolate.run(() => _scanSync(sup, tmp, docs));
+Future<StorageReport> _scanInIsolate(
+  String sup,
+  String tmp,
+  String? docs,
+  String? img,
+) => Isolate.run(() => _scanSync(sup, tmp, docs, img));
 
 /// 目录 → 支持目录下的分类 key(条目数按哪个子目录、哪些后缀数)。
 const _supDirs = <String, ({String key, String? countIn, List<String> ends})>{
@@ -76,7 +83,9 @@ const _supDirs = <String, ({String key, String? countIn, List<String> ends})>{
   'tag_previews': (key: 'tagPrev', countIn: '', ends: ['.jpg']),
 };
 
-StorageReport _scanSync(String sup, String tmp, String? docs) {
+/// [img] 是远端图缓存目录。iOS 上它在 Library/Caches(和临时目录是同一处),
+/// 不在支持目录里:单独数,并从「临时文件」里扣掉,免得记两遍。
+StorageReport _scanSync(String sup, String tmp, String? docs, String? img) {
   final bytes = <String, int>{};
   final counts = <String, int?>{};
   var supTotal = 0;
@@ -108,7 +117,19 @@ StorageReport _scanSync(String sup, String tmp, String? docs) {
       }
     }
   } catch (_) {}
-  final tmpBytes = _treeSize(Directory(tmp));
+  final tmpTree = _treeSize(Directory(tmp));
+  var tmpBytes = tmpTree;
+  var outside = 0; // 既不在支持目录、也不在临时目录里的远端图缓存
+  if (img != null && !img.startsWith('$sup/')) {
+    final n = _treeSize(Directory(img));
+    bytes['imgCache'] = (bytes['imgCache'] ?? 0) + n;
+    counts['imgCache'] = (counts['imgCache'] ?? 0) + (_countIn(img, []) ?? 0);
+    if (img.startsWith('$tmp/')) {
+      tmpBytes = (tmpTree - n).clamp(0, tmpTree);
+    } else {
+      outside = n;
+    }
+  }
   final categories = <StorageCategory>[
     for (final spec in _supDirs.values)
       StorageCategory(
@@ -120,7 +141,10 @@ StorageReport _scanSync(String sup, String tmp, String? docs) {
     StorageCategory(key: 'temp', bytes: tmpBytes, count: _countIn(tmp, [])),
   ];
   final total =
-      supTotal + tmpBytes + (docs == null ? 0 : _treeSize(Directory(docs)));
+      supTotal +
+      tmpTree +
+      outside +
+      (docs == null ? 0 : _treeSize(Directory(docs)));
   var categorized = 0;
   for (final c in categories) {
     categorized += c.bytes;
