@@ -384,6 +384,7 @@ List<Tok> _parse(
   List<FoldSpan>? folds,
   List<_GroupInfo>? groupInfos,
   List<(int, int)>? chainSeams,
+  bool withTrans = true,
 }) {
   final res = <Tok>[];
   var start = 0;
@@ -588,7 +589,7 @@ List<Tok> _parse(
         numMult: numMult,
         disabled: disabled,
         name: text.substring(nameS, nameE),
-        trans: translationOf(text.substring(nameS, nameE)),
+        trans: withTrans ? translationOf(text.substring(nameS, nameE)) : null,
         groupMult: groupMult,
         numGroup: ng,
         outerMult: outerMult,
@@ -1064,7 +1065,7 @@ bool _truncatedAt(String text, int lo, int hi) {
 /// 一起(`1.2::a::b` 清掉 a 的权重得到 `ab`)。
 String _unchain(String text, int lo, int hi) {
   final seams = <(int, int)>[];
-  _parse(text, chainSeams: seams);
+  _parse(text, chainSeams: seams, withTrans: false);
   var out = text;
   for (final (s, e) in seams.reversed) {
     if (s >= lo && e <= hi) out = out.replaceRange(s, e, ', ');
@@ -1472,7 +1473,7 @@ String sdToNaiSeg(String seg) {
 
 (String, int) deleteTok(String text, Tok t) {
   final infos = <_GroupInfo>[];
-  final toks = _parse(text, groupInfos: infos);
+  final toks = _parse(text, groupInfos: infos, withTrans: false);
   final i = toks.indexWhere(
     (x) => x.segStart == t.segStart && x.segEnd == t.segEnd,
   );
@@ -2375,23 +2376,103 @@ String extractUnitsDraft(
 String unfoldRef(String text, FoldRef r, Map<String, String> bodies) =>
     text.replaceRange(r.start, r.end, bodies[r.name] ?? '');
 
+bool _allInRange(int first, int last, Set<int> set) {
+  for (var i = first; i <= last; i++) {
+    if (!set.contains(i)) return false;
+  }
+  return true;
+}
+
 /// 输出串:**原样保留**(换行/间距/权重语法都不动),剔除禁用项
 /// (连同邻近逗号,同 deleteTok)并剥掉折叠记号。回写生成页 + 计 token。
 /// 早期按段 join(', ') 重组会抹掉用户换行,故改为原文剔除式。
 String outputOf(String text) {
+  if (!text.contains('~')) {
+    return stripFolds(text).replaceAll(kFoldZw, '').trim();
+  }
   var out = text;
   while (true) {
-    Tok? victim;
-    for (final t in parseToks(out)) {
-      if (t.disabled) {
-        victim = t;
-        break;
+    final infos = <_GroupInfo>[];
+    final seams = <(int, int)>[];
+    final toks = _parse(
+      out,
+      groupInfos: infos,
+      chainSeams: seams,
+      withTrans: false,
+    );
+    final dead = <int>[
+      for (var i = 0; i < toks.length; i++)
+        if (toks[i].disabled) i,
+    ];
+    if (dead.isEmpty) break;
+
+    final deadSet = dead.toSet();
+    final allDeadGroups = <_GroupInfo>[
+      for (final g in infos)
+        if (!g.empty && _allInRange(g.firstTok, g.lastTok, deadSet)) g,
+    ];
+
+    final rawRanges = <(int a, int b, int nameStart)>[];
+    for (final i in dead) {
+      final t = toks[i];
+      var a = t.segStart, b = t.segEnd;
+      for (final g in allDeadGroups) {
+        if (i < g.firstTok || i > g.lastTok) continue;
+        if (g.openStart < a) a = g.openStart;
+        if (g.closeStart >= 0 && g.closeEnd > b) b = g.closeEnd;
+      }
+      rawRanges.add((a, b, t.nameStart));
+    }
+
+    rawRanges.sort((x, y) => x.$1 != y.$1 ? x.$1 - y.$1 : y.$2 - x.$2);
+    final ranges = <(int a, int b, int nameStart)>[];
+    for (final r in rawRanges) {
+      if (ranges.isEmpty || r.$1 > ranges.last.$2) {
+        ranges.add(r);
+      } else if (r.$2 > ranges.last.$2) {
+        final prev = ranges.last;
+        ranges[ranges.length - 1] = (prev.$1, r.$2, prev.$3);
       }
     }
-    if (victim == null) break;
-    final (next, _) = deleteTok(out, victim);
-    // deleteTok 必删非空段:拆连写补的「, 」、替前一组补的 `::` 都比删掉的
-    // 那枚短,长度严格递减。万一没减(记号残片),停手,别在这儿死循环
+
+    if (seams.isNotEmpty) {
+      final commaSpans = <(int, int)>[
+        for (final (a, b, _) in ranges) _commaSpan(out, a, b),
+      ];
+      var unchained = out;
+      for (final (s, e) in seams.reversed) {
+        if (commaSpans.any((c) => s >= c.$1 && e <= c.$2)) {
+          unchained = unchained.replaceRange(s, e, ', ');
+        }
+      }
+      if (!identical(unchained, out)) {
+        out = unchained;
+        continue;
+      }
+    }
+
+    final unclosedEnds = <int>[
+      for (final n in _numGroupsOf(out))
+        if (!n.closed) n.end,
+    ];
+    bool truncated(int lo, int hi) {
+      for (final end in unclosedEnds) {
+        if (end >= lo && end < hi) return true;
+      }
+      return false;
+    }
+
+    var next = out;
+    for (var k = ranges.length - 1; k >= 0; k--) {
+      final (a, b, nameStart) = ranges[k];
+      final (s, e) = _withSeparator(next, a, b);
+      final close = !truncated(a, nameStart)
+          ? ''
+          : e > b
+          ? '::, '
+          : '::';
+      next = next.replaceRange(s, e, close);
+    }
     if (next.length >= out.length) break;
     out = next;
   }

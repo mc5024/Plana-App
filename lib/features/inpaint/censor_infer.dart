@@ -5,7 +5,10 @@
 ///
 library;
 
-import 'package:flutter/foundation.dart';
+import 'dart:async';
+import 'dart:isolate';
+import 'dart:typed_data';
+
 import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
 
 import '../../core/util/log.dart';
@@ -23,16 +26,22 @@ const int _kPadGray = 114;
 /// 懒加载的会话。模型 3.2MB,加载有开销,常驻直到 [disposeCensorSession]。
 OrtSession? _session;
 Future<OrtSession>? _loading;
+int _sessionGen = 0;
 
 Future<OrtSession> _ensureSession() {
   final s = _session;
   if (s != null) return Future.value(s);
+  final gen = _sessionGen;
   return _loading ??= OnnxRuntime()
       .createSessionFromAsset(_kAsset)
       .then(
-        (s) {
-          _session = s;
+        (s) async {
           _loading = null;
+          if (gen != _sessionGen) {
+            await s.close();
+            throw StateError('censor session disposed');
+          }
+          _session = s;
           return s;
         },
         onError: (Object e) {
@@ -52,6 +61,7 @@ Future<void> warmUpCensorSession() async {
 }
 
 Future<void> disposeCensorSession() async {
+  _sessionGen++;
   final s = _session;
   _session = null;
   if (s != null) await s.close();
@@ -59,12 +69,8 @@ Future<void> disposeCensorSession() async {
 
 /// 检测需要打码的区域。[rgba] 是 `ui.Image.toByteData(rawRgba)` 的裸字节。
 ///
-/// **不吃 PNG**:调用方(编辑器)本来就持有一份原生解码好的 `ui.Image`,
-/// 再在 Dart 里解一次 PNG 是白花几百毫秒 —— 实测那一下占了总耗时的大头。
-///
-/// **整图一遍 + 分块各一遍**:整图那遍保大目标,分块保小目标(见
-/// [planTiles] 的说明)。所有框都还原到整图坐标后一次性 NMS 去重 ——
-/// 重叠区域里同一个目标会被相邻块各检出一次,靠 NMS 合并。
+/// 整图 RGBA 仅跨 isolate 传递一次,在单一后台 worker 内按需流水线生成整图与各分块张量,
+/// 避免每块重复拷贝整张大图。
 Future<List<CensorBox>> detectCensorBoxes(
   Uint8List rgba,
   int srcW,
@@ -75,50 +81,140 @@ Future<List<CensorBox>> detectCensorBoxes(
   var msPre = 0, msRun = 0;
   var t0 = 0;
 
-  final fullInput = await compute(_preprocess, (rgba, srcW, srcH, null));
-  msPre += sw.elapsedMilliseconds;
-
   final tiles = planTiles(srcW, srcH);
   final total = 1 + tiles.length;
+  final worker = await _PreprocWorker.start(rgba, srcW, srcH);
+  try {
+    final fullInput = await worker.preprocess(null);
+    msPre += sw.elapsedMilliseconds;
 
-  // **流水线**:预处理跑在 isolate 里、不经插件那把全局锁,所以下一遍的张量
-  // 可以在当前这遍推理的同时备好 —— 省掉的正是每遍那次 PNG 解码。
-  //
-  // 推理本身**无法并发**:插件把整个 onMethodCall 包在一把全局锁里
-  // (FlutterOnnxruntimePlugin.kt),ORT 会话本身是支持并发 Run 的。
-  Future<Float32List>? pending = tiles.isEmpty
-      ? null
-      : compute(_preprocess, (rgba, srcW, srcH, tiles[0]));
+    Future<Float32List>? pending = tiles.isEmpty
+        ? null
+        : worker.preprocess(tiles[0]);
 
-  final boxes = <CensorBox>[];
-  t0 = sw.elapsedMilliseconds;
-  boxes.addAll(
-    decodeYolo(await _run(session, fullInput), lb: Letterbox.fit(srcW, srcH)),
-  );
-  msRun += sw.elapsedMilliseconds - t0;
-
-  for (var i = 0; i < tiles.length; i++) {
-    t0 = sw.elapsedMilliseconds;
-    final ti = await pending!;
-    msPre += sw.elapsedMilliseconds - t0;
-    // 先把下一遍的预处理起起来,再去等这一遍的推理
-    pending = i + 1 < tiles.length
-        ? compute(_preprocess, (rgba, srcW, srcH, tiles[i + 1]))
-        : null;
-
+    final boxes = <CensorBox>[];
     t0 = sw.elapsedMilliseconds;
     boxes.addAll(
-      decodeYolo(await _run(session, ti), lb: Letterbox.tile(tiles[i])),
+      decodeYolo(await _run(session, fullInput), lb: Letterbox.fit(srcW, srcH)),
     );
     msRun += sw.elapsedMilliseconds - t0;
+
+    for (var i = 0; i < tiles.length; i++) {
+      t0 = sw.elapsedMilliseconds;
+      final ti = await pending!;
+      msPre += sw.elapsedMilliseconds - t0;
+      pending = i + 1 < tiles.length ? worker.preprocess(tiles[i + 1]) : null;
+
+      t0 = sw.elapsedMilliseconds;
+      boxes.addAll(
+        decodeYolo(await _run(session, ti), lb: Letterbox.tile(tiles[i])),
+      );
+      msRun += sw.elapsedMilliseconds - t0;
+    }
+
+    final out = nms(boxes);
+    logd(
+      '[censor] $total 遍 ${sw.elapsedMilliseconds}ms'
+      ' (等预处理 $msPre / 推理 $msRun) → ${boxes.length} 框, NMS 后 ${out.length}',
+    );
+    return out;
+  } finally {
+    worker.close();
+  }
+}
+
+/// 单次检测复用的预处理 worker:整图 RGBA 只传一次,按请求顺序回传 NCHW 张量。
+class _PreprocWorker {
+  _PreprocWorker._(this._recv, this._isolate, this._send);
+
+  final ReceivePort _recv;
+  final Isolate _isolate;
+  final SendPort _send;
+  final _pending = <int, Completer<Float32List>>{};
+  int _nextId = 1;
+  bool _closed = false;
+
+  static Future<_PreprocWorker> start(
+    Uint8List rgba,
+    int srcW,
+    int srcH,
+  ) async {
+    final recv = ReceivePort();
+    final ready = Completer<SendPort>();
+    _PreprocWorker? worker;
+    recv.listen((msg) {
+      if (msg is SendPort) {
+        if (!ready.isCompleted) ready.complete(msg);
+        return;
+      }
+      if (msg == null) {
+        if (!ready.isCompleted) {
+          ready.completeError(StateError('preproc worker exited'));
+        }
+        worker?._failAll();
+        return;
+      }
+      if (msg is (int, TransferableTypedData)) {
+        final (id, ttd) = msg;
+        final c = worker?._pending.remove(id);
+        if (c != null && !c.isCompleted) {
+          c.complete(ttd.materialize().asFloat32List());
+        }
+      }
+    });
+    final ttd = TransferableTypedData.fromList([rgba]);
+    final iso = await Isolate.spawn(
+      _preprocWorkerMain,
+      (recv.sendPort, ttd, srcW, srcH),
+      onExit: recv.sendPort,
+    );
+    final send = await ready.future;
+    worker = _PreprocWorker._(recv, iso, send);
+    return worker;
   }
 
-  final out = nms(boxes);
-  logd(
-    '[censor] $total 遍 ${sw.elapsedMilliseconds}ms'
-    ' (等预处理 $msPre / 推理 $msRun) → ${boxes.length} 框, NMS 后 ${out.length}',
-  );
-  return out;
+  Future<Float32List> preprocess(IntRect? tile) {
+    if (_closed) return Future.error(StateError('preproc worker closed'));
+    final id = _nextId++;
+    final c = Completer<Float32List>();
+    _pending[id] = c;
+    _send.send((id, tile));
+    return c.future;
+  }
+
+  void _failAll() {
+    for (final c in _pending.values) {
+      if (!c.isCompleted) c.completeError(StateError('preproc worker closed'));
+    }
+    _pending.clear();
+  }
+
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    _send.send(null);
+    _recv.close();
+    _failAll();
+    _isolate.kill(priority: Isolate.immediate);
+  }
+}
+
+void _preprocWorkerMain((SendPort, TransferableTypedData, int, int) init) {
+  final (mainPort, ttd, srcW, srcH) = init;
+  final rgba = ttd.materialize().asUint8List();
+  final inbox = ReceivePort();
+  inbox.listen((msg) {
+    if (msg == null) {
+      inbox.close();
+      return;
+    }
+    if (msg is (int, IntRect?)) {
+      final (id, tile) = msg;
+      final tensor = _preprocess(rgba, srcW, srcH, tile);
+      mainPort.send((id, TransferableTypedData.fromList([tensor])));
+    }
+  });
+  mainPort.send(inbox.sendPort);
 }
 
 /// 跑一遍推理,拿回展平的输出张量。
@@ -129,12 +225,12 @@ Future<Float32List> _run(OrtSession session, Float32List input) async {
     kDetInputSize,
     kDetInputSize,
   ]);
+  Map<String, OrtValue?>? out;
   try {
-    final out = await session.run({_kInput: tensor});
+    out = await session.run({_kInput: tensor});
     final raw = out[_kOutput];
     if (raw == null) throw StateError('模型没有输出 $_kOutput');
     final flat = await raw.asFlattenedList();
-    await raw.dispose();
     // 插件返回的就是 Float32List(Android 侧是 FloatArray,走 Flutter 的
     // typed-data 快路径)。逐元素抄一遍等于把 5.8 万个 double 装箱读一遍,
     // 白扔几十毫秒 —— 能直接用就直接用。
@@ -143,20 +239,20 @@ Future<Float32List> _run(OrtSession session, Float32List input) async {
       flat.cast<num>().map((e) => e.toDouble()).toList(),
     );
   } finally {
+    if (out != null) {
+      for (final v in out.values) {
+        if (v != null) await v.dispose();
+      }
+    }
     await tensor.dispose();
   }
 }
 
 /// 后台 isolate:从整图裸 RGBA 直接采样出 NCHW 张量。
 ///
-/// 裁块、缩放、留边、归一化**融成一个循环**。之前是 copyCrop + copyResize
-/// + fill + compositeImage + getBytes 五次遍历再加一次逐像素 getPixel,
-/// 实测那套占了预处理的绝大部分。这里对每个输出像素反算源坐标、双线性
+/// 裁块、缩放、留边、归一化融成一个循环:对每个输出像素反算源坐标、双线性
 /// 采样一次就写进三个通道平面,中间不落任何位图。
-///
-/// [arg] 的第四项非空时只采该块(分块推理);为空时采整图。
-Float32List _preprocess((Uint8List, int, int, IntRect?) arg) {
-  final (rgba, srcW, srcH, tile) = arg;
+Float32List _preprocess(Uint8List rgba, int srcW, int srcH, IntRect? tile) {
   final tx = tile?.x ?? 0, ty = tile?.y ?? 0;
   final tw = tile?.w ?? srcW, th = tile?.h ?? srcH;
   final lb = Letterbox.fit(tw, th);

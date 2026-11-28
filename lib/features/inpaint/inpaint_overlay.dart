@@ -163,14 +163,16 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
   int _censorBlock = 4;
   int _censorColor = kCensorColorDefault; // 纯色档的填充色
 
-  /// 整图马赛克底片:画布按遮罩格从这上面取样 = 所见即所得。
-  ///
-  /// 底片的块和最终出图对齐同一套网格,所以预览与结果逐像素一致 ——
-  /// 不是"意思意思画个灰块"。块大小改动后重算,拖滑杆期间防抖。
+  /// 整图马赛克降采样底片:按块尺寸(block*8 px)缩成块级纹理,绘制时
+  /// 以 FilterQuality.none 硬边放大取样。
   ui.Image? _censorPreview;
   int _censorPreviewBlock = -1;
+  int _censorPreviewBlockPx = 32;
   Timer? _censorDebounce;
   bool _detecting = false; // 自动识别进行中(按钮置灰,防连点)
+
+  /// 高频手势(涂抹/缩放/平移/拖框)直接触发画布重绘,不重建外层面板。
+  final _canvasTick = _CanvasTick();
 
   // 扩图模式(对齐 web:四向 padding 恒 64 倍数,发送=白底扩后画布)
   int _padL = 0, _padT = 0, _padR = 0, _padB = 0;
@@ -286,7 +288,12 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
   Future<void> _decode() async {
     try {
       final codec = await ui.instantiateImageCodec(widget.session.imageBytes);
-      final frame = await codec.getNextFrame();
+      final ui.FrameInfo frame;
+      try {
+        frame = await codec.getNextFrame();
+      } finally {
+        codec.dispose();
+      }
       if (!mounted) {
         frame.image.dispose();
         return;
@@ -342,12 +349,14 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
   @override
   void dispose() {
     _censorDebounce?.cancel();
+    _canvasTick.dispose();
     _curve.dispose();
     _ac.dispose();
     _img?.dispose();
     _prevImg?.dispose();
     _previewImg?.dispose();
     _censorPreview?.dispose();
+    unawaited(disposeCensorSession());
     super.dispose();
   }
 
@@ -437,10 +446,9 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
     final from = _lastPaint;
     if (from == null) return;
     _grid!.paintLine(from, p, _brush, erase: _tool == _Tool.eraser);
-    setState(() {
-      _lastPaint = p;
-      _rev++;
-    });
+    _lastPaint = p;
+    _rev++;
+    _canvasTick.ping();
   }
 
   /// 工具钮点击:未选中先选中;已选中的画笔再点切换偏位套杆模式
@@ -805,7 +813,8 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
     }
     if (next != _crop) {
       _cropResized = true;
-      setState(() => _crop = next);
+      _crop = next;
+      _canvasTick.ping();
     }
   }
 
@@ -839,7 +848,10 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
       if (_cropMode && _hitCropHandle(p)) return;
       // 不立即落笔:双指缩放时第一指总会先到一拍,等移动/抬手再确认涂抹
       _pendingStroke = _cursorFor(p);
-      if (_assist) setState(() => _fingerAt = p); // 立即显示把手与偏位光标
+      if (_assist) {
+        _fingerAt = p;
+        _canvasTick.ping();
+      }
     } else {
       _pendingStroke = null;
       _pzScale0 = null; // update 首帧 rebase
@@ -864,10 +876,9 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
       final k = d.scale / _pzGesture0;
       final ns = (_pzScale0! * k).clamp(_fitScale * 0.5, _fitScale * 10.0);
       final ratio = ns / _pzScale0!;
-      setState(() {
-        _offset = d.localFocalPoint - (_pzFocal0! - _pzOffset0!) * ratio;
-        _scale = ns;
-      });
+      _offset = d.localFocalPoint - (_pzFocal0! - _pzOffset0!) * ratio;
+      _scale = ns;
+      _canvasTick.ping();
     } else if (_expandDrag != null) {
       _updateExpandDrag(d.localFocalPoint);
     } else if (_cropDrag != null) {
@@ -875,11 +886,12 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
     } else if (_expandMode) {
       // 扩图模式单指未命中把手:平移画布
       if (d.focalPointDelta != Offset.zero) {
-        setState(() => _offset += d.focalPointDelta);
+        _offset += d.focalPointDelta;
+        _canvasTick.ping();
       }
     } else {
       final touch = _toImg(d.localFocalPoint);
-      if (_assist) _fingerAt = touch; // 把手随指(strokeTo 的 setState 一并刷新)
+      if (_assist) _fingerAt = touch; // 把手随指(strokeTo 一并刷新)
       // 仍是单指且开始移动:确认涂抹,先补落悬置起点
       final pending = _pendingStroke;
       if (pending != null) {
@@ -899,7 +911,10 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
       _beginStroke(pending);
     }
     _endStroke();
-    if (_fingerAt != null) setState(() => _fingerAt = null);
+    if (_fingerAt != null) {
+      _fingerAt = null;
+      _canvasTick.ping();
+    }
     _cropDrag = null;
     // 点按把手(按下未拖动即抬手):该向 +64 一个单位
     final tapDir = _expandDrag;
@@ -996,44 +1011,95 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
 
   // ---------- 打码 ----------
 
-  /// 重算整图马赛克底片(画布取样用)。块大小没变就复用。
-  ///
-  /// 满遮罩跑一遍 [censorPng] 得到的底片,和最终出图对齐**同一套 8px 网格**,
-  /// 所以按遮罩格从它上面取样画出来的预览与结果逐像素相同 —— 不是近似示意。
+  /// GPU 降采样生成整图马赛克块级底片:每像素对应一个 (block*8)^2 块,
+  /// 绘制时以 FilterQuality.none 硬边放大并按 8px 遮罩格裁剪取样。
   Future<void> _rebuildCensorPreview() async {
     final img = _img;
     if (img == null) return;
-    final block = _censorBlock;
+    final block = _censorBlock.clamp(kCensorBlockMin, kCensorBlockMax);
     if (_censorPreviewBlock == block && _censorPreview != null) return;
-    final full = MaskGrid(img.width, img.height);
-    full.cells.fillRange(0, full.cells.length, 1);
+    final bpx = block * 8;
+    final w = img.width, h = img.height;
+    final fullCols = w ~/ bpx, fullRows = h ~/ bpx;
+    final fullW = fullCols * bpx, fullH = fullRows * bpx;
+    final bw = (w + bpx - 1) ~/ bpx;
+    final bh = (h + bpx - 1) ~/ bpx;
+    ui.Picture? picture;
+    ui.Image? out;
     try {
-      final png = await censorPng(
-        _currentBytes,
-        full.encode(),
-        style: CensorStyle.mosaic,
-        block: block,
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(
+        recorder,
+        ui.Rect.fromLTWH(0, 0, bw.toDouble(), bh.toDouble()),
       );
-      if (!mounted) return;
-      final codec = await ui.instantiateImageCodec(png);
-      final frame = await codec.getNextFrame();
-      // 等这一趟的功夫用户又拖了滑杆 —— 这张已经过期,直接扔
+      final paint = Paint()..filterQuality = FilterQuality.medium;
+      if (fullCols > 0 && fullRows > 0) {
+        canvas.drawImageRect(
+          img,
+          ui.Rect.fromLTWH(0, 0, fullW.toDouble(), fullH.toDouble()),
+          ui.Rect.fromLTWH(0, 0, fullCols.toDouble(), fullRows.toDouble()),
+          paint,
+        );
+      }
+      if (fullW < w && fullRows > 0) {
+        canvas.drawImageRect(
+          img,
+          ui.Rect.fromLTWH(
+            fullW.toDouble(),
+            0,
+            (w - fullW).toDouble(),
+            fullH.toDouble(),
+          ),
+          ui.Rect.fromLTWH(fullCols.toDouble(), 0, 1, fullRows.toDouble()),
+          paint,
+        );
+      }
+      if (fullH < h && fullCols > 0) {
+        canvas.drawImageRect(
+          img,
+          ui.Rect.fromLTWH(
+            0,
+            fullH.toDouble(),
+            fullW.toDouble(),
+            (h - fullH).toDouble(),
+          ),
+          ui.Rect.fromLTWH(0, fullRows.toDouble(), fullCols.toDouble(), 1),
+          paint,
+        );
+      }
+      if (fullW < w && fullH < h) {
+        canvas.drawImageRect(
+          img,
+          ui.Rect.fromLTWH(
+            fullW.toDouble(),
+            fullH.toDouble(),
+            (w - fullW).toDouble(),
+            (h - fullH).toDouble(),
+          ),
+          ui.Rect.fromLTWH(fullCols.toDouble(), fullRows.toDouble(), 1, 1),
+          paint,
+        );
+      }
+      picture = recorder.endRecording();
+      out = await picture.toImage(bw, bh);
+      picture.dispose();
+      picture = null;
       if (!mounted || _censorBlock != block) {
-        frame.image.dispose();
+        out.dispose();
         return;
       }
       final old = _censorPreview;
       setState(() {
-        _censorPreview = frame.image;
+        _censorPreview = out;
         _censorPreviewBlock = block;
+        _censorPreviewBlockPx = bpx;
       });
-      // 旧底片延到下一帧再放:当场 dispose 有可能砍掉一张还没光栅化的
-      // 帧里正引用着的图。
       if (old != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
       }
     } catch (_) {
-      // 预览失败不拦功能:画布退回实心遮罩,打码本身照常能出图
+      picture?.dispose();
+      out?.dispose();
     }
   }
 
@@ -1171,7 +1237,7 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
     setState(() => _censorBlock = b);
     _censorDebounce?.cancel();
     _censorDebounce = Timer(
-      const Duration(milliseconds: 240),
+      const Duration(milliseconds: 80),
       () => unawaited(_rebuildCensorPreview()),
     );
   }
@@ -1448,72 +1514,15 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
                                         onScaleStart: _onScaleStart,
                                         onScaleUpdate: _onScaleUpdate,
                                         onScaleEnd: _onScaleEnd,
-                                        child: CustomPaint(
-                                          painter: _CanvasPainter(
-                                            // 按住对比:显示重绘前的底图
-                                            // (扩图后旧图对位,新增区露画布底=遮挡)
-                                            image:
-                                                _showOriginal &&
-                                                    _prevImg != null
-                                                ? _prevImg!
-                                                : img,
-                                            imageOffset:
-                                                _showOriginal &&
-                                                    _prevImg != null
-                                                ? _prevImgOffset
-                                                : Offset.zero,
-                                            rects: _showOriginal
-                                                ? const []
-                                                : _maskRects,
-                                            maskOutline:
-                                                _showOriginal || !_maskAsOutline
-                                                ? null
-                                                : _maskOutline,
-                                            rev: _rev,
-                                            scale: _scale,
-                                            offset: _offset,
-                                            crop: _showOriginal ? null : _crop,
-                                            cropActive: _cropMode,
-                                            // 扩图可视化(生成中/对比中隐藏)
-                                            expandUi:
-                                                _expandMode &&
-                                                _previewDst == null &&
-                                                !_showOriginal,
-                                            padL: _padL,
-                                            padT: _padT,
-                                            padR: _padR,
-                                            padB: _padB,
-                                            cursor: _showOriginal
-                                                ? null
-                                                : _cursorPoint,
-                                            finger: _showOriginal
-                                                ? null
-                                                : _fingerAt,
-                                            brush: _brush,
-                                            erasing: _tool == _Tool.eraser,
-                                            // 框用主题浅金(容器色),
-                                            // 外缘黑描边兜底可读性
-                                            accent: scheme.primaryContainer,
-                                            onAccent: scheme.onPrimaryContainer,
-                                            preview: _showOriginal
-                                                ? null
-                                                : _previewImg,
-                                            previewDst: _previewDst,
-                                            previewClip: _previewClip,
-                                            // 打码所见即所得(按住对比时让位)
-                                            censorImg:
-                                                _censorMode &&
-                                                    !_showOriginal &&
-                                                    _censorStyle ==
-                                                        CensorStyle.mosaic
-                                                ? _censorPreview
-                                                : null,
-                                            censorSolid:
-                                                _censorMode &&
-                                                !_showOriginal &&
-                                                _censorStyle ==
-                                                    CensorStyle.solid,
-                                            censorColor: Color(_censorColor),
+                                        child: RepaintBoundary(
+                                          child: CustomPaint(
+                                            painter: _CanvasPainter(
+                                              state: this,
+                                              baseImage: img,
+                                              accent: scheme.primaryContainer,
+                                              onAccent:
+                                                  scheme.onPrimaryContainer,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -2093,8 +2102,9 @@ ui.Rect _cropMoveHandle(IntRect c, double scale, Offset offset, Size viewport) {
   var y = offset.dy + (c.y + c.h) * scale + gap;
   if (y + h > viewport.height) {
     y = top - gap - h;
-    final label = _cropLabel(c, scale, offset, Colors.black).rect;
-    x = math.max(x, label.right + 8);
+    final label = _cropLabel(c, scale, offset, Colors.black);
+    label.text.dispose();
+    x = math.max(x, label.rect.right + 8);
   }
   return ui.Rect.fromLTWH(
     x.clamp(0.0, math.max(0.0, viewport.width - w)),
@@ -2104,82 +2114,97 @@ ui.Rect _cropMoveHandle(IntRect c, double scale, Offset offset, Size viewport) {
   );
 }
 
+class _CanvasTick extends ChangeNotifier {
+  void ping() => notifyListeners();
+}
+
 class _CanvasPainter extends CustomPainter {
-  const _CanvasPainter({
-    required this.image,
-    required this.rects,
-    required this.maskOutline,
-    required this.rev,
-    required this.scale,
-    required this.offset,
-    required this.crop,
-    required this.cropActive,
-    required this.cursor,
-    required this.finger,
-    required this.brush,
-    required this.erasing,
+  _CanvasPainter({
+    required _InpaintOverlayState state,
+    required this.baseImage,
     required this.accent,
     required this.onAccent,
-    this.imageOffset = Offset.zero,
-    this.expandUi = false,
-    this.padL = 0,
-    this.padT = 0,
-    this.padR = 0,
-    this.padB = 0,
-    this.preview,
-    this.previewDst,
-    this.previewClip,
-    this.censorImg,
-    this.censorSolid = false,
-    this.censorColor = const Color(0xFF000000),
-  });
+  }) : _s = state,
+       _sig = (
+         baseImage,
+         state._showOriginal,
+         state._prevImg,
+         state._maskAsOutline,
+         state._rev,
+         state._scale,
+         state._offset,
+         state._crop,
+         state._cropMode,
+         state._mode,
+         state._padL,
+         state._padT,
+         state._padR,
+         state._padB,
+         state._cursorPoint,
+         state._fingerAt,
+         state._brush,
+         state._tool,
+         accent,
+         onAccent,
+         state._previewImg,
+         state._previewDst,
+         state._censorStyle,
+         state._censorPreview,
+         state._censorPreviewBlockPx,
+         state._censorColor,
+       ),
+       super(repaint: state._canvasTick);
 
-  final ui.Image image;
-  final List<ui.Rect> rects;
-
-  /// 非空 = 遮罩画轮廓而非实心([rects] 此时不用)。见 `_maskAsOutline`。
-  final ui.Path? maskOutline;
-  final int rev;
-  final double scale;
-  final Offset offset;
-  final IntRect? crop;
-  final bool cropActive;
-  final Offset? cursor; // 图坐标;非空时画笔刷光标(网格方块)
-  final Offset? finger; // 偏位套杆的手指把手位置;非空时画把手+连杆
-  final double brush;
-  final bool erasing;
-  final Color accent; // 局部框/标签主题色(scheme.primary)
-  final Color onAccent; // 标签文字色(scheme.onPrimary)
-
-  /// 底图绘制偏移:扩图完成后「按住对比」把旧图对位到 (padL, padT),
-  /// 新增区露出画布底色即天然遮挡(web 用深底遮新增区,同义)。
-  final Offset imageOffset;
-
-  /// 扩图可视化(新增区棋盘/虚线框/四边把手/尺寸标签)。
-  final bool expandUi;
-  final int padL, padT, padR, padB;
-
-  /// 流式预览帧:clip 到发送时的遮罩快照后画进 [previewDst]
-  /// (遮罩区换新内容、其余保持原图,对齐 web 的 mask 混合预览)。
-  final ui.Image? preview;
-  final ui.Rect? previewDst;
-  final List<ui.Rect>? previewClip;
-
-  /// 打码模式的整图马赛克底片:遮罩格从它上面按同坐标取样,画出来的
-  /// 就是出图结果本身(同一套 8px 网格)。非打码模式恒为 null。
-  final ui.Image? censorImg;
-
-  /// 打码=纯色:遮罩直接盖 [censorColor],预览即成品,不需要底片。
-  final bool censorSolid;
-
-  /// 纯色档的填充色(仅 [censorSolid] 为真时有意义)。
-  final Color censorColor;
+  final _InpaintOverlayState _s;
+  final ui.Image baseImage;
+  final Color accent;
+  final Color onAccent;
+  final Object _sig;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final showOriginal = _s._showOriginal;
+    final image = showOriginal && _s._prevImg != null
+        ? _s._prevImg!
+        : baseImage;
+    final imageOffset = showOriginal && _s._prevImg != null
+        ? _s._prevImgOffset
+        : Offset.zero;
+    final rects = showOriginal ? const <ui.Rect>[] : _s._maskRects;
+    final maskOutline = showOriginal || !_s._maskAsOutline
+        ? null
+        : _s._maskOutline;
+    final scale = _s._scale;
+    final offset = _s._offset;
+    final crop = showOriginal ? null : _s._crop;
+    final cropActive = _s._cropMode;
+    final expandUi = _s._expandMode && _s._previewDst == null && !showOriginal;
+    final padL = _s._padL;
+    final padT = _s._padT;
+    final padR = _s._padR;
+    final padB = _s._padB;
+    final cursor = showOriginal ? null : _s._cursorPoint;
+    final finger = showOriginal ? null : _s._fingerAt;
+    final brush = _s._brush;
+    final erasing = _s._tool == _Tool.eraser;
+    final preview = showOriginal ? null : _s._previewImg;
+    final previewDst = _s._previewDst;
+    final previewClip = _s._previewClip;
+    final censorImg =
+        _s._censorMode &&
+            !showOriginal &&
+            _s._censorStyle == CensorStyle.mosaic
+        ? _s._censorPreview
+        : null;
+    final censorBlockPx = _s._censorPreviewBlockPx;
+    final censorSolid =
+        _s._censorMode && !showOriginal && _s._censorStyle == CensorStyle.solid;
+    final censorColor = Color(_s._censorColor);
+
     canvas.save();
     canvas.translate(offset.dx, offset.dy);
     canvas.scale(scale);
+    final localClip = canvas.getLocalClipBounds();
 
     canvas.drawImageRect(
       image,
@@ -2193,33 +2218,46 @@ class _CanvasPainter extends CustomPainter {
       Paint()..filterQuality = FilterQuality.medium,
     );
 
-    if (expandUi) _paintExpandZones(canvas);
+    if (expandUi) {
+      _paintExpandZones(
+        canvas,
+        image: image,
+        scale: scale,
+        padL: padL,
+        padT: padT,
+        padR: padR,
+        padB: padB,
+        clip: localClip,
+      );
+    }
 
     // 流式预览:遮罩区显示新内容(clip 遮罩快照),其余保持原图;
     // 预览期间不再蒙紫,免得挡住效果。
-    final pv = preview;
-    final dst = previewDst;
-    if (pv != null && dst != null) {
+    if (preview != null && previewDst != null) {
       canvas.save();
-      final clip = previewClip;
-      if (clip != null && clip.isNotEmpty) {
+      if (previewClip != null && previewClip.isNotEmpty) {
         final path = Path();
-        for (final r in clip) {
+        for (final r in previewClip) {
           path.addRect(r);
         }
         canvas.clipPath(path);
       }
       canvas.drawImageRect(
-        pv,
-        ui.Rect.fromLTWH(0, 0, pv.width.toDouble(), pv.height.toDouble()),
-        dst,
+        preview,
+        ui.Rect.fromLTWH(
+          0,
+          0,
+          preview.width.toDouble(),
+          preview.height.toDouble(),
+        ),
+        previewDst,
         Paint()..filterQuality = FilterQuality.medium,
       );
       canvas.restore();
     } else if (maskOutline != null) {
       // 出图后:只描并集外轮廓,不铺实心 —— 结果像素一点不挡
       canvas.drawPath(
-        maskOutline!,
+        maskOutline,
         Paint()
           ..color = _maskPurple
           ..style = PaintingStyle.stroke
@@ -2232,12 +2270,22 @@ class _CanvasPainter extends CustomPainter {
         for (final r in rects) {
           canvas.drawRect(r, p);
         }
-      } else if (censorImg != null) {
-        // 马赛克打码:从整图底片同坐标取样。filterQuality=none —— 块必须是
-        // 硬边方块,插值一平滑就成了模糊,那是另一回事(而且可反推)。
+      } else if (censorImg != null && censorBlockPx > 0) {
+        // 马赛克打码:按块尺寸映射到降采样底片,FilterQuality.none 保持硬边方块。
+        final inv = 1.0 / censorBlockPx;
         final p = Paint()..filterQuality = FilterQuality.none;
         for (final r in rects) {
-          canvas.drawImageRect(censorImg!, r, r, p);
+          canvas.drawImageRect(
+            censorImg,
+            ui.Rect.fromLTRB(
+              r.left * inv,
+              r.top * inv,
+              r.right * inv,
+              r.bottom * inv,
+            ),
+            r,
+            p,
+          );
         }
       } else {
         // 遮罩(紫,50%+)
@@ -2248,14 +2296,13 @@ class _CanvasPainter extends CustomPainter {
       }
     }
 
-    // 局部裁切框(对齐 web:框外 40% 暗化 + 三分构图线 + 外黑内黄双描边)
-    final c = crop;
-    if (c != null && cropActive) {
+    // 局部裁切框(对齐 web:框外 40% 暗化 + 外黑内黄双描边)
+    if (crop != null && cropActive) {
       final rect = ui.Rect.fromLTWH(
-        c.x.toDouble(),
-        c.y.toDouble(),
-        c.w.toDouble(),
-        c.h.toDouble(),
+        crop.x.toDouble(),
+        crop.y.toDouble(),
+        crop.w.toDouble(),
+        crop.h.toDouble(),
       );
       final iw = image.width.toDouble();
       final ih = image.height.toDouble();
@@ -2271,8 +2318,7 @@ class _CanvasPainter extends CustomPainter {
         dim,
       );
 
-      // 框身:一圈虚线,不画三分线。
-      final dashed = _dashPath(Path()..addRect(rect), 7 / scale, 5 / scale);
+      final dashed = _dashedRectPath(rect, 7 / scale, 5 / scale, localClip);
       canvas.drawPath(
         dashed,
         Paint()
@@ -2288,8 +2334,6 @@ class _CanvasPainter extends CustomPainter {
           ..strokeWidth = 1.8 / scale,
       );
 
-      // 拉杆:四条边中点各一根短杠(单边拉),四个角各一个 L 形角柄
-      // (两条边一起拉)。
       final barLen = 22 / scale;
       final arm = 16 / scale;
       final bar = Paint()
@@ -2343,11 +2387,11 @@ class _CanvasPainter extends CustomPainter {
         ..strokeWidth = 1.6 / scale;
       final gridCount = math.max(1, (brush / 8).round());
       final half = gridCount ~/ 2;
-      final gx = ((cursor!.dx / 8).floor() - half) * 8.0;
-      final gy = ((cursor!.dy / 8).floor() - half) * 8.0;
+      final gx = ((cursor.dx / 8).floor() - half) * 8.0;
+      final gy = ((cursor.dy / 8).floor() - half) * 8.0;
       cursorRect = ui.Rect.fromLTWH(gx, gy, gridCount * 8.0, gridCount * 8.0);
       canvas.drawPath(
-        _dashPath(Path()..addRect(cursorRect), 6 / scale, 5 / scale),
+        _dashedRectPath(cursorRect, 6 / scale, 5 / scale, localClip),
         p,
       );
     }
@@ -2356,14 +2400,14 @@ class _CanvasPainter extends CustomPainter {
     if (finger != null && cursor != null && cursorRect != null) {
       final handleR = 30 / scale;
       void stroke(Paint p) {
-        canvas.drawCircle(finger!, handleR, p);
-        final dir = cursor! - finger!;
+        canvas.drawCircle(finger, handleR, p);
+        final dir = cursor - finger;
         final len = dir.distance;
         if (len > handleR) {
           final unit = dir / len;
           canvas.drawLine(
-            finger! + unit * handleR,
-            cursor! - unit * (cursorRect!.width / 2),
+            finger + unit * handleR,
+            cursor - unit * (cursorRect!.width / 2),
             p,
           );
         }
@@ -2382,7 +2426,7 @@ class _CanvasPainter extends CustomPainter {
           ..strokeWidth = 1.8 / scale,
       );
       canvas.drawCircle(
-        finger!,
+        finger,
         handleR,
         Paint()..color = Colors.white.withValues(alpha: .10),
       );
@@ -2391,28 +2435,52 @@ class _CanvasPainter extends CustomPainter {
     canvas.restore();
 
     // 屏幕空间:裁切尺寸标签(框左上角上方)与整体拖动把手
-    if (c != null && cropActive) {
-      final label = _cropLabel(c, scale, offset, onAccent);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(label.rect, const Radius.circular(5)),
-        Paint()..color = accent,
-      );
-      label.text.paint(
-        canvas,
-        Offset(
-          label.rect.left + 8,
-          label.rect.center.dy - label.text.height / 2,
-        ),
-      );
-      _paintMoveHandle(canvas, _cropMoveHandle(c, scale, offset, size));
+    if (crop != null && cropActive) {
+      final label = _cropLabel(crop, scale, offset, onAccent);
+      try {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(label.rect, const Radius.circular(5)),
+          Paint()..color = accent,
+        );
+        label.text.paint(
+          canvas,
+          Offset(
+            label.rect.left + 8,
+            label.rect.center.dy - label.text.height / 2,
+          ),
+        );
+      } finally {
+        label.text.dispose();
+      }
+      _paintMoveHandle(canvas, _cropMoveHandle(crop, scale, offset, size));
     }
 
-    if (expandUi) _paintExpandHandles(canvas);
+    if (expandUi) {
+      _paintExpandHandles(
+        canvas,
+        image: image,
+        scale: scale,
+        offset: offset,
+        padL: padL,
+        padT: padT,
+        padR: padR,
+        padB: padB,
+      );
+    }
   }
 
   /// 图空间的扩图可视化:新增区白底 + 主题色棋盘(将被生成填充的区域),
   /// 扩后总区虚线框(黑影垫底,层次同局部框);未拖出扩展时画图缘淡虚线提示。
-  void _paintExpandZones(Canvas canvas) {
+  void _paintExpandZones(
+    Canvas canvas, {
+    required ui.Image image,
+    required double scale,
+    required int padL,
+    required int padT,
+    required int padR,
+    required int padB,
+    required ui.Rect clip,
+  }) {
     final iw = image.width.toDouble();
     final ih = image.height.toDouble();
     final total = ui.Rect.fromLTRB(
@@ -2437,7 +2505,7 @@ class _CanvasPainter extends CustomPainter {
         canvas.drawRect(z, base);
         _checker(canvas, z, cell, check);
       }
-      final dashed = _dashPath(Path()..addRect(total), 7 / scale, 5 / scale);
+      final dashed = _dashedRectPath(total, 7 / scale, 5 / scale, clip);
       canvas.drawPath(
         dashed,
         Paint()
@@ -2453,7 +2521,7 @@ class _CanvasPainter extends CustomPainter {
           ..strokeWidth = 2.2 / scale,
       );
     } else {
-      final dashed = _dashPath(Path()..addRect(total), 7 / scale, 5 / scale);
+      final dashed = _dashedRectPath(total, 7 / scale, 5 / scale, clip);
       canvas.drawPath(
         dashed,
         Paint()
@@ -2497,11 +2565,21 @@ class _CanvasPainter extends CustomPainter {
       textDirection: TextDirection.ltr,
     )..layout();
     tp.paint(canvas, rect.center - Offset(tp.width / 2, tp.height / 2));
+    tp.dispose();
   }
 
   /// 屏幕空间的扩图把手(四边中点外侧,固定屏幕尺寸)与总尺寸标签:
   /// 把手内容 = 该向 padding 数值(>0)或朝外双 chevron(=0,提示可拖)。
-  void _paintExpandHandles(Canvas canvas) {
+  void _paintExpandHandles(
+    Canvas canvas, {
+    required ui.Image image,
+    required double scale,
+    required Offset offset,
+    required int padL,
+    required int padT,
+    required int padR,
+    required int padB,
+  }) {
     Offset ts(double x, double y) =>
         Offset(x * scale + offset.dx, y * scale + offset.dy);
     final iw = image.width.toDouble();
@@ -2566,41 +2644,19 @@ class _CanvasPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _CanvasPainter old) =>
-      old.image != image ||
-      old.imageOffset != imageOffset ||
-      // 实心⇄轮廓的切换不改 rev,得单独比
-      (old.maskOutline == null) != (maskOutline == null) ||
-      old.rev != rev ||
-      old.scale != scale ||
-      old.offset != offset ||
-      old.crop != crop ||
-      old.cropActive != cropActive ||
-      old.expandUi != expandUi ||
-      old.padL != padL ||
-      old.padT != padT ||
-      old.padR != padR ||
-      old.padB != padB ||
-      old.cursor != cursor ||
-      old.finger != finger ||
-      old.brush != brush ||
-      old.erasing != erasing ||
-      old.accent != accent ||
-      old.preview != preview ||
-      old.previewDst != previewDst ||
-      old.censorImg != censorImg ||
-      old.censorSolid != censorSolid ||
-      old.censorColor != censorColor;
+  bool shouldRepaint(covariant _CanvasPainter old) => old._sig != _sig;
 }
 
-/// 棋盘格填充(隔格绘制),cell 为图空间尺寸。
+/// 棋盘格填充(隔格绘制),cell 为图空间尺寸;按当前可视裁剪区限域避免高倍缩放全区枚举。
 void _checker(ui.Canvas canvas, ui.Rect r, double cell, Paint p) {
+  final vis = canvas.getLocalClipBounds().intersect(r);
+  if (vis.isEmpty) return;
   canvas.save();
   canvas.clipRect(r);
-  final x0 = (r.left / cell).floor();
-  final x1 = (r.right / cell).ceil();
-  final y0 = (r.top / cell).floor();
-  final y1 = (r.bottom / cell).ceil();
+  final x0 = (vis.left / cell).floor();
+  final x1 = (vis.right / cell).ceil();
+  final y0 = (vis.top / cell).floor();
+  final y1 = (vis.bottom / cell).ceil();
   for (var gy = y0; gy < y1; gy++) {
     for (var gx = x0; gx < x1; gx++) {
       if ((gx + gy).isEven) {
@@ -2611,17 +2667,44 @@ void _checker(ui.Canvas canvas, ui.Rect r, double cell, Paint p) {
   canvas.restore();
 }
 
-/// 把路径虚线化(按弧长步进抽段)。
-Path _dashPath(Path src, double dash, double gap) {
+/// 轴对齐矩形的虚线路径(纯数值步进并按可视区裁剪,避免 PathMetrics 提取开销)。
+Path _dashedRectPath(ui.Rect r, double dash, double gap, ui.Rect clip) {
   final out = Path();
-  for (final metric in src.computeMetrics()) {
-    var d = 0.0;
-    while (d < metric.length) {
-      final len = math.min(dash, metric.length - d);
-      out.addPath(metric.extractPath(d, d + len), Offset.zero);
-      d += dash + gap;
+  final step = dash + gap;
+  if (step <= 0) return out..addRect(r);
+  final hasClip = clip.isFinite && !clip.isEmpty;
+  final pad = step;
+
+  void horiz(double y) {
+    if (hasClip && (y < clip.top - pad || y > clip.bottom + pad)) return;
+    final lo = hasClip ? math.max(r.left, clip.left - pad) : r.left;
+    final hi = hasClip ? math.min(r.right, clip.right + pad) : r.right;
+    if (hi <= lo) return;
+    final k0 = ((lo - r.left) / step).floor().clamp(0, 1 << 20);
+    for (var x = r.left + k0 * step; x < hi; x += step) {
+      out
+        ..moveTo(x, y)
+        ..lineTo(math.min(x + dash, r.right), y);
     }
   }
+
+  void vert(double x) {
+    if (hasClip && (x < clip.left - pad || x > clip.right + pad)) return;
+    final lo = hasClip ? math.max(r.top, clip.top - pad) : r.top;
+    final hi = hasClip ? math.min(r.bottom, clip.bottom + pad) : r.bottom;
+    if (hi <= lo) return;
+    final k0 = ((lo - r.top) / step).floor().clamp(0, 1 << 20);
+    for (var y = r.top + k0 * step; y < hi; y += step) {
+      out
+        ..moveTo(x, y)
+        ..lineTo(x, math.min(y + dash, r.bottom));
+    }
+  }
+
+  horiz(r.top);
+  horiz(r.bottom);
+  vert(r.left);
+  vert(r.right);
   return out;
 }
 

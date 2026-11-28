@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/editor_theme.dart';
 import '../chrome_scroll.dart';
+import '../data/suggestions.dart' show transCacheRev;
 import '../editor_models.dart';
 import 'rich_tag_controller.dart';
 import '../../../core/util/haptics.dart';
@@ -31,38 +33,29 @@ const String kChipInputPad = '\u200b';
 /// 去掉占位符后的**有效**文本。页面与本视图共用一处,免得两边各写各的。
 String chipInputBody(String raw) => raw.replaceAll(kChipInputPad, '');
 
-/// 把选中的这批搬到间隙 [g] 之后顺序完全没变 → 这个落点是空操作。
-/// 直接按 moveUnits 的换算跑一遍新序,与原序比对,省得逐种情况讨论。
-bool _noOpGap(Set<int> sel, int g, int n) {
-  var at = 0;
-  for (var i = 0; i < g && i < n; i++) {
-    if (!sel.contains(i)) at++;
-  }
-  final sorted = sel.toList()..sort();
-  final next = [
-    for (var i = 0; i < n; i++)
-      if (!sel.contains(i)) i,
-  ]..insertAll(at.clamp(0, n - sel.length), sorted);
-  for (var i = 0; i < n; i++) {
-    if (next[i] != i) return false;
-  }
-  return true;
-}
-
 /// 哪些间隙是**有意义**的落点(纯下标运算,不依赖布局)。
 ///
 /// ⊕ 画在哪儿、以及面板上那颗「移动」要不要能点,读的都是这一份 ——
 /// 两处各写各的判据,迟早出现「按钮亮着但一个 ⊕ 都没有」。
 Set<int> chipValidGaps(Set<int> sel, int n) {
   if (sel.isEmpty || n == 0 || sel.length >= n) return const {};
+  var lo = n;
+  var hi = -1;
+  var count = 0;
+  for (final i in sel) {
+    if (i < 0 || i >= n) continue;
+    if (i < lo) lo = i;
+    if (i > hi) hi = i;
+    count++;
+  }
+  if (count == 0 || count >= n) return const {};
+  final contiguous = (hi - lo + 1) == count;
   final out = <int>{};
   for (var g = 0; g <= n; g++) {
-    // 落点等于原位就没意义:间隙两侧都被选中(搬过去还是那儿),或者
-    // 紧贴选中块的两端。判据 —— 间隙左右各自是不是选中项。
     final leftSel = g > 0 && sel.contains(g - 1);
     final rightSel = g < n && sel.contains(g);
     if (leftSel && rightSel) continue;
-    if (_noOpGap(sel, g, n)) continue;
+    if (contiguous && g >= lo && g <= hi + 1) continue;
     out.add(g);
   }
   return out;
@@ -192,8 +185,93 @@ class _ChipFlowViewState extends State<ChipFlowView>
   );
   bool _pulsing = false;
 
+  /// 仅内容、折叠表、显式刷新或译文缓存版本变化时驱动芯片流重建。
+  final _docRev = ValueNotifier<int>(0);
+  late String _lastDocText;
+  Map<String, String> _lastDocBodies = const {};
+  int _lastRefreshTick = 0;
+  int _lastTransRev = -1;
+
+  String? _parsedText;
+  Map<String, String> _parsedBodies = const {};
+  int _parsedRev = -1;
+  List<TopUnit> _units = const [];
+  List<UnitGroup> _groups = const [];
+  Map<int, UnitGroup> _groupByFirst = const {};
+  Map<String, int> _foldCounts = const {};
+
+  void _syncDoc({required bool notify}) {
+    final text = widget.controller.text;
+    final bodies = widget.foldBodies;
+    final tick = widget.controller.refreshTick;
+    final rev = transCacheRev;
+    final changed =
+        text != _lastDocText ||
+        !mapEquals(bodies, _lastDocBodies) ||
+        tick != _lastRefreshTick ||
+        rev != _lastTransRev;
+    if (!changed) return;
+    _lastDocText = text;
+    _lastDocBodies = bodies.isEmpty ? const {} : Map<String, String>.of(bodies);
+    _lastRefreshTick = tick;
+    _lastTransRev = rev;
+    if (notify) _docRev.value++;
+  }
+
+  void _onController() => _syncDoc(notify: true);
+
+  void _ensureParsed(String text) {
+    final bodies = widget.foldBodies;
+    final rev = transCacheRev;
+    if (_parsedText == text &&
+        _parsedRev == rev &&
+        mapEquals(_parsedBodies, bodies)) {
+      return;
+    }
+    final units = topLevelUnits(text, bodies);
+    final groups = unitGroups(text, units);
+    final byFirst = {for (final g in groups) g.first: g};
+    final foldCounts = <String, int>{};
+    for (final u in units) {
+      if (!u.isFold) continue;
+      final name = u.fold!.name;
+      foldCounts.putIfAbsent(name, () => parseToks(bodies[name] ?? '').length);
+    }
+    _parsedText = text;
+    _parsedBodies = bodies.isEmpty ? const {} : Map<String, String>.of(bodies);
+    _parsedRev = rev;
+    _units = units;
+    _groups = groups;
+    _groupByFirst = byFirst;
+    _foldCounts = foldCounts;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _lastDocText = widget.controller.text;
+    _lastDocBodies = widget.foldBodies.isEmpty
+        ? const {}
+        : Map<String, String>.of(widget.foldBodies);
+    _lastRefreshTick = widget.controller.refreshTick;
+    _lastTransRev = transCacheRev;
+    widget.controller.addListener(_onController);
+  }
+
+  @override
+  void didUpdateWidget(ChipFlowView old) {
+    super.didUpdateWidget(old);
+    if (old.controller != widget.controller) {
+      old.controller.removeListener(_onController);
+      widget.controller.addListener(_onController);
+    }
+    _syncDoc(notify: false);
+  }
+
   @override
   void dispose() {
+    widget.controller.removeListener(_onController);
+    _docRev.dispose();
     _moveAnim.dispose();
     _pulse.dispose();
     super.dispose();
@@ -397,10 +475,12 @@ class _ChipFlowViewState extends State<ChipFlowView>
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: Listenable.merge([widget.controller, _moveAnim]),
+      animation: _docRev,
       builder: (context, _) {
         final text = widget.controller.text;
-        final units = topLevelUnits(text, widget.foldBodies);
+        _ensureParsed(text);
+        final units = _units;
+        final groups = _groups;
         final sel = {
           for (final i in _sel)
             if (i < units.length) i,
@@ -408,15 +488,15 @@ class _ChipFlowViewState extends State<ChipFlowView>
         while (_chipKeys.length < units.length) {
           _chipKeys.add(GlobalKey());
         }
-        final groups = unitGroups(text, units);
-        _scheduleAnchors(units.length, groups);
+        if ((widget.placing && sel.isNotEmpty) || _anchors.isNotEmpty) {
+          _scheduleAnchors(units.length, groups);
+        }
         bool pendingOf(TopUnit u) =>
             widget.showTrans &&
             !u.isFold &&
             u.tok!.trans == null &&
             widget.translating(u.tok!.name);
         _syncPulse(units.any(pendingOf));
-        final t = Curves.easeOutCubic.transform(_moveAnim.value);
         return GestureDetector(
           // 没选中时点空白 = 聚焦输入框:芯片之间的缝隙本来什么也不是,
           // 让它接管「我要接着打字」这个最高频的意图。
@@ -447,7 +527,7 @@ class _ChipFlowViewState extends State<ChipFlowView>
                       runSpacing: 8,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        ..._rows(text, units, groups, sel, pendingOf, t),
+                        ..._rows(text, units, sel, pendingOf),
                         _inputBox(units.isEmpty),
                       ],
                     ),
@@ -572,8 +652,7 @@ class _ChipFlowViewState extends State<ChipFlowView>
     );
   }
 
-  int _memberCount(FoldRef f) =>
-      parseToks(widget.foldBodies[f.name] ?? '').length;
+  int _memberCount(FoldRef f) => _foldCounts[f.name] ?? 0;
 
   /// 落位阶段里被选中的那几枚是**搬运物**:淡出读作「已拿起」,好让用户一眼
   /// 分清「要搬的」和「可以落在哪儿」。点击本身由 [_tapChip] 挡掉。
@@ -583,17 +662,14 @@ class _ChipFlowViewState extends State<ChipFlowView>
   List<Widget> _rows(
     String text,
     List<TopUnit> units,
-    List<UnitGroup> groups,
     Set<int> sel,
     bool Function(TopUnit u) pendingOf,
-    double t,
   ) {
     // own=false:这颗的选中态归外面那只框管,高亮和落位半透明都别再来一遍。
     Widget one(int i, double band, {bool own = true}) {
       final mine = own ? sel : const <int>{};
       return _slide(
         i,
-        t,
         _place(
           i,
           mine,
@@ -602,6 +678,7 @@ class _ChipFlowViewState extends State<ChipFlowView>
       );
     }
 
+    final sortedSel = sel.length > 1 ? (sel.toList()..sort()) : sel.toList();
     final out = <Widget>[];
     for (var i = 0; i < units.length; i++) {
       // 正文里的换行在这儿断行:芯片模式**不新增**排版能力,只是把注音模式
@@ -613,14 +690,14 @@ class _ChipFlowViewState extends State<ChipFlowView>
       final gap = _newlinesBefore(text, units, i);
       if (gap > 0) out.add(_LineBreak(blank: gap > 1));
 
-      final g = groups.where((r) => r.first == i).firstOrNull;
+      final g = _groupByFirst[i];
       if (g == null) {
         out.add(one(i, 1));
         continue;
       }
       // 「选中整组」把成员一次收齐 —— 那时选中的是**这只框**,里头几颗回到
       // 常态。每颗各自再高亮一遍既吵,也说不清选中的到底是框还是某一颗。
-      final whole = g.coversExactly(sel.toList()..sort());
+      final whole = g.coversExactly(sortedSel);
       final band = _GroupBand(
         mult: g.mult,
         fontSize: widget.fontSize,
@@ -663,10 +740,18 @@ class _ChipFlowViewState extends State<ChipFlowView>
       : chip;
 
   /// FLIP:动画中把第 [i] 颗 chip 从起始位移滑回 0(paint-time,不改布局)。
-  Widget _slide(int i, double t, Widget child) {
+  Widget _slide(int i, Widget child) {
     final start = _startOffsets[i];
-    if (start == null || t >= 1) return child;
-    return Transform.translate(offset: start * (1 - t), child: child);
+    if (start == null) return child;
+    return AnimatedBuilder(
+      animation: _moveAnim,
+      child: child,
+      builder: (_, c) {
+        final t = Curves.easeOutCubic.transform(_moveAnim.value);
+        if (t >= 1) return c!;
+        return Transform.translate(offset: start * (1 - t), child: c);
+      },
+    );
   }
 }
 

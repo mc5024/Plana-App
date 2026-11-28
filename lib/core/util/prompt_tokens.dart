@@ -17,6 +17,7 @@ final _reParens = RegExp(r'[()]');
 // 上一个画师名后面(`aartist:b`),加了词边界反而摘不掉。
 final _reArtistPrefix = RegExp(r'artist:\s*', caseSensitive: false);
 final _reSpaces = RegExp(r'\s+');
+final _reSep = RegExp(r'[，,\n]');
 
 String cleanPromptToken(String s) {
   var t = s.replaceAll(_reWeight, '');
@@ -34,7 +35,7 @@ String cleanPromptToken(String s) {
 /// 逗号(中英文)/ 换行切词 → 清洗 → 去重集合。
 Set<String> tokenizeSet(String text) {
   final out = <String>{};
-  for (final p in text.split(RegExp(r'[，,\n]'))) {
+  for (final p in text.split(_reSep)) {
     final t = cleanPromptToken(p);
     if (t.isNotEmpty) out.add(t);
   }

@@ -284,9 +284,7 @@ int paintBoxes(
     final gy1 = (b.y1 / 8).ceil().clamp(0, grid.gh);
     for (var gy = gy0; gy < gy1; gy++) {
       for (var gx = gx0; gx < gx1; gx++) {
-        final i = gy * grid.gw + gx;
-        if (grid.cells[i] == 0) painted++;
-        grid.cells[i] = 1;
+        if (grid.setCell(gy * grid.gw + gx, 1)) painted++;
       }
     }
   }

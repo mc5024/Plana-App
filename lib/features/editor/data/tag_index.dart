@@ -39,6 +39,8 @@ final _reOddTag = RegExp(r'[()\[\]{}:]');
 
 /// 补全拆词的分隔符,同后端 `autocomplete.py` 的 `_SPLIT`。
 final _reSplit = RegExp(r"[_\s\-():\[\]/.,'!?&;~*+=]+");
+final _reUnderscores = RegExp('_+');
+final _reNonAlnum = RegExp('[^a-z0-9]');
 
 /// [_reSplit] 的逐字节版(分隔符全是 ASCII,UTF-8 多字节字符里不会撞上)。
 final _splitBytes = () {
@@ -353,6 +355,9 @@ class TagIndex implements OfflineTagMeta {
   late final int _tableOff;
   late final int _mask;
 
+  /// 底层只读索引字节视图,供后台 isolate 一次性载入复用。
+  Uint8List get rawBytes => _b;
+
   @override
   String? transOf(String key) {
     final p = _find(key);
@@ -433,7 +438,7 @@ class TagIndex implements OfflineTagMeta {
         .trim()
         .toLowerCase()
         .replaceAll(' ', '_')
-        .replaceAll(RegExp('_+'), '_');
+        .replaceAll(_reUnderscores, '_');
     if (q.length < 2) return const [];
     final qb = utf8.encode(q);
     final words = [
@@ -514,7 +519,7 @@ class TagIndex implements OfflineTagMeta {
   List<TagHit> correct(String query, {int limit = 15}) {
     final q = query.trim().toLowerCase().replaceAll(' ', '_');
     if (q.startsWith('/') || q.codeUnits.any((c) => c > 0x7F)) return const [];
-    if (q.replaceAll(RegExp('[^a-z0-9]'), '').length < 3) return const [];
+    if (q.replaceAll(_reNonAlnum, '').length < 3) return const [];
     final qb = Uint8List.fromList(q.codeUnits);
     final maxDist = q.length ~/ 4 > 3 ? q.length ~/ 4 : 3;
     final qTri = _trigrams(qb, 0, qb.length);

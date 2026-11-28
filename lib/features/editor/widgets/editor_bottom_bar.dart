@@ -64,7 +64,9 @@ class EditorBottomBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = context.scheme;
-    final st = ref.watch(editorProvider);
+    final (activePositive, canUndo) = ref.watch(
+      editorProvider.select((s) => (s.activePositive, s.canUndo)),
+    );
     final notifier = ref.read(editorProvider.notifier);
     final favs = ref.watch(tagFavoritesProvider);
 
@@ -148,7 +150,7 @@ class EditorBottomBar extends ConsumerWidget {
                   children: [
                     Expanded(
                       child: _PosNegToggle(
-                        positive: st.activePositive,
+                        positive: activePositive,
                         onChanged: notifier.setActivePositive,
                       ),
                     ),
@@ -188,7 +190,7 @@ class EditorBottomBar extends ConsumerWidget {
                                 child: _GroupAction(
                                   icon: Icons.undo,
                                   label: context.l10n.undo,
-                                  enabled: st.canUndo,
+                                  enabled: canUndo,
                                   onTap: notifier.undo,
                                 ),
                               ),
