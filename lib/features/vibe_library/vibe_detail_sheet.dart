@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/document_save.dart';
 import '../generate/generate_state.dart';
@@ -67,7 +68,7 @@ class _VibeDetailSheetState extends ConsumerState<VibeDetailSheet> {
   Future<void> _rename(VibeEntry e) async {
     final shown = vibeDisplayName(context.l10n, e.name);
     final ctl = TextEditingController(text: shown);
-    final name = await showDialog<String>(
+    final name = await showAppDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(context.l10n.rename),

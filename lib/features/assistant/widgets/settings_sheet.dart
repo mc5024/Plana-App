@@ -11,6 +11,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/ui/setting_row.dart';
 import '../../../core/util/document_save.dart';
 import '../../generate/prompt_sections.dart' show SectionImport;
@@ -29,7 +30,7 @@ import '../tools_page.dart';
 import '../../../l10n/l10n.dart';
 
 Future<void> showAssistantSettings(BuildContext context) async {
-  await showModalBottomSheet<void>(
+  await showAppSheet<void>(
     context: context,
     isScrollControlled: true,
     // 抓手和圆角由 SettingSheet 自己画(与编辑器设置同一套),

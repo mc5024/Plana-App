@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/theme/app_theme.dart';
 import 'fixed_tags.dart';
 
@@ -23,7 +24,7 @@ class _FixedTagsPageState extends ConsumerState<FixedTagsPage>
   }
 
   Future<void> _add() async {
-    final entry = await showDialog<FixedTagEntry>(
+    final entry = await showAppDialog<FixedTagEntry>(
       context: context,
       builder: (_) => const _FixedTagEditor(),
     );
@@ -31,7 +32,7 @@ class _FixedTagsPageState extends ConsumerState<FixedTagsPage>
   }
 
   Future<void> _edit(FixedTagEntry entry) async {
-    final next = await showDialog<FixedTagEntry>(
+    final next = await showAppDialog<FixedTagEntry>(
       context: context,
       builder: (_) => _FixedTagEditor(initial: entry),
     );
@@ -39,7 +40,7 @@ class _FixedTagsPageState extends ConsumerState<FixedTagsPage>
   }
 
   Future<void> _clear() async {
-    final yes = await showDialog<bool>(
+    final yes = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('清空固定词'),

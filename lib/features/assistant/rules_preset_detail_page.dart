@@ -9,6 +9,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/haptics.dart';
@@ -244,7 +245,7 @@ class _RulesPresetDetailPageState extends ConsumerState<RulesPresetDetailPage> {
     required Set<RulesFamily> initial,
     bool allowEmpty = true,
     Set<RulesFamily> locked = const {},
-  }) => showDialog<Set<RulesFamily>>(
+  }) => showAppDialog<Set<RulesFamily>>(
     context: context,
     builder: (context) {
       var sel = {...initial};
@@ -391,7 +392,7 @@ class _RulesPresetDetailPageState extends ConsumerState<RulesPresetDetailPage> {
     String? label,
   }) async {
     final ctrl = TextEditingController(text: initial);
-    final v = await showDialog<String>(
+    final v = await showAppDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(title),

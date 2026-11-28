@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/store/app_stores.dart';
 import '../../core/store/prefs_store.dart';
 import '../../core/theme/app_theme.dart';
@@ -29,7 +30,7 @@ Future<void> showFloatThemeIntro(BuildContext context, WidgetRef ref) async {
   markFloatThemeIntroSeen(ref.read(prefsStoreProvider));
   final before = ref.read(themeSettingsProvider);
   if (before.float) return;
-  final picked = await showDialog<FloatAccent>(
+  final picked = await showAppDialog<FloatAccent>(
     context: context,
     builder: (_) => const _IntroDialog(),
   );

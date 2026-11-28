@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'app_modals.dart';
 import '../theme/app_theme.dart';
 import '../../l10n/l10n.dart';
 
@@ -268,7 +269,7 @@ abstract final class Help {
 /// 弹出参数说明。桌面端靠 hover 浮气泡,手机上没有 hover,也没地方稳稳浮一张
 /// 卡片(参数本身就在 sheet 里),所以走底部弹层:拇指可达、挤不出屏幕。
 Future<void> showParamHelp(BuildContext context, ParamHelp help) {
-  return showModalBottomSheet<void>(
+  return showAppSheet<void>(
     context: context,
     isScrollControlled: true, // 采样算法那条有 6 条要点,默认高度装不下
     useSafeArea: true,

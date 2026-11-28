@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/labeled_dropdown.dart';
@@ -693,7 +694,7 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
       init = init.copyWith(enhanceScale: scales.first);
     }
 
-    final picked = await showModalBottomSheet<_UpscalePick>(
+    final picked = await showAppSheet<_UpscalePick>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,

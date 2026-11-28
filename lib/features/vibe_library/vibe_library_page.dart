@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/auth/bot_session_store.dart';
 import '../../core/net/anlas_provider.dart';
 import '../../core/net/backend_client.dart';
@@ -464,7 +465,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
   /// 批量给选中(已勾选)条目追加一个标签。
   Future<void> _batchTag(List<VibeEntry> checked) async {
     final ctl = TextEditingController();
-    final tag = await showDialog<String>(
+    final tag = await showAppDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(context.l10n.batchAddTag),
@@ -512,7 +513,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
       for (final t in _lib.knownTags)
         if (t != _kFavTag) t,
     ];
-    final result = await showModalBottomSheet<List<String>>(
+    final result = await showAppSheet<List<String>>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -525,7 +526,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
   }
 
   void _openDetail(VibeEntry e) async {
-    final added = await showModalBottomSheet<bool>(
+    final added = await showAppSheet<bool>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -602,7 +603,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
       return;
     }
     final res =
-        await showModalBottomSheet<
+        await showAppSheet<
           ({String name, double strength, double ie, List<String> models})
         >(
           context: context,
@@ -1226,7 +1227,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
   }
 
   Future<void> _manageTags(List<String> tags) async {
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -2456,7 +2457,7 @@ class _TagManagerSheetState extends ConsumerState<_TagManagerSheet> {
 
     Future<void> rename(String old) async {
       final ctl = TextEditingController(text: old);
-      final neu = await showDialog<String>(
+      final neu = await showAppDialog<String>(
         context: context,
         builder: (context) => AlertDialog(
           title: Text(context.l10n.renameTag),

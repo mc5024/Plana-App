@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/net/remote_image.dart';
 import '../../../core/store/ui_prefs.dart';
 import '../../../core/theme/app_skin.dart';
@@ -37,7 +38,7 @@ import '../../../l10n/l10n.dart';
 /// 法典的三个弹层:词条详情、法典选择、来源致谢。
 
 Future<T?> _sheet<T>(BuildContext context, Widget child) =>
-    showModalBottomSheet<T>(
+    showAppSheet<T>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,

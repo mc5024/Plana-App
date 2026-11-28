@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show MethodCall;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import 'app_modals.dart';
 import '../../features/generate/widgets/common.dart' show hintSnack;
 import '../../l10n/l10n.dart';
 import '../store/app_stores.dart';
@@ -599,7 +600,7 @@ class _GalleryPickerPageState extends ConsumerState<GalleryPickerPage>
   Future<void> _switchAlbum() async {
     if (_confirming) return;
     final albums = _albumsFuture ??= _fetchAlbums();
-    final picked = await showModalBottomSheet<AssetPathEntity>(
+    final picked = await showAppSheet<AssetPathEntity>(
       context: context,
       isScrollControlled: true,
       constraints: BoxConstraints(

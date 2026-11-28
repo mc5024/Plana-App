@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/auth/nai_credential_login.dart';
 import '../../../core/auth/nai_keys.dart';
 import '../../../core/auth/token_probe.dart';
@@ -27,7 +28,7 @@ import '../../../l10n/l10n.dart';
 /// [NaiKey.endpoint]),不是全局设置 —— 中转站各有各的地址,做成全局的话
 /// 官方那几把会被一起带跑偏。
 Future<bool> showTokenAddSheet(BuildContext context) async =>
-    await showModalBottomSheet<bool>(
+    await showAppSheet<bool>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,

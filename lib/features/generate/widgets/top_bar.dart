@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/auth/auth_mode.dart';
 import '../../../core/auth/bot_session_store.dart';
 import '../../../core/theme/app_skin.dart';
@@ -26,7 +27,7 @@ class GenerateTopBar extends ConsumerWidget {
 
   Future<void> _pickModel(BuildContext context, WidgetRef ref) async {
     final current = ref.read(generateProvider).params.model;
-    final picked = await showModalBottomSheet<String>(
+    final picked = await showAppSheet<String>(
       context: context,
       // 定高七成屏(与高级设置那张 .86 同一路数)。不按内容高:各类条目数不同,
       // 贴内容会让弹层随分类横滑抽动;而默认的 9/16 封顶在矮屏/大字号机型上

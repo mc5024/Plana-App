@@ -7,6 +7,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/setting_row.dart';
@@ -25,7 +26,7 @@ Future<AssistantMode?> showModeSheet(
   BuildContext context, {
   required AssistantMode current,
 }) async {
-  final picked = await showModalBottomSheet<AssistantMode>(
+  final picked = await showAppSheet<AssistantMode>(
     context: context,
     isScrollControlled: true,
     showDragHandle: false,

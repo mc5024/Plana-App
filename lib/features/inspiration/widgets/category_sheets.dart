@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../generate/widgets/common.dart' show confirmDialog, hintSnack;
@@ -12,7 +13,7 @@ import '../../../l10n/l10n.dart';
 /// 删除(自定义类别与场景、其他)。
 /// 版式同标签池管理那张。
 Future<void> showCategoryManagerSheet(BuildContext context) =>
-    showModalBottomSheet<void>(
+    showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -200,7 +201,7 @@ class _ManagerSheet extends ConsumerWidget {
         : tagCategoryDef(tagCategoryByWebId(key)!).label;
     final input = TextEditingController(text: current);
     final scheme = context.scheme;
-    final name = await showDialog<String>(
+    final name = await showAppDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(context.l10n.renameShort),
@@ -324,7 +325,7 @@ Set<String> takenCategoryLabels(TagLibraryState lib, {String? except}) => {
 Future<CategoryForm?> showCategoryEditSheet(
   BuildContext context, {
   TagCategoryDef? edit,
-}) => showModalBottomSheet<CategoryForm>(
+}) => showAppSheet<CategoryForm>(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,

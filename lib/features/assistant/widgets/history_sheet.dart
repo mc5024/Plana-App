@@ -5,6 +5,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../generate/widgets/common.dart' show confirmDialog, dropFocusSoon;
@@ -13,7 +14,7 @@ import '../application/assistant_controller.dart';
 import '../../../l10n/l10n.dart';
 
 Future<void> showHistorySheet(BuildContext context) async {
-  await showModalBottomSheet(
+  await showAppSheet(
     context: context,
     isScrollControlled: true,
     builder: (_) => const _HistorySheet(),

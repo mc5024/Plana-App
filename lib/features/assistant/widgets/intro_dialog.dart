@@ -7,11 +7,12 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/ui/setting_row.dart';
 import '../assistant_settings.dart';
 import '../../../l10n/l10n.dart';
 
-Future<void> showAssistantIntro(BuildContext context) => showDialog<void>(
+Future<void> showAssistantIntro(BuildContext context) => showAppDialog<void>(
   context: context,
   barrierDismissible: false,
   builder: (_) => const _IntroDialog(),

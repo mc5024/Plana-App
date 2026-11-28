@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/auth/nai_credential_login.dart';
 import '../../../core/auth/token_store.dart';
 import '../../../core/net/nai_client.dart';
@@ -13,7 +14,7 @@ import '../../../l10n/l10n.dart';
 /// 续期凭证。成功 pop 出 JWT(调用方回填令牌输入框,顺带触发档位查询);
 /// 取消返回 null。引导页与「账号与接入」共用。
 Future<String?> showCredentialLoginSheet(BuildContext context) =>
-    showModalBottomSheet<String>(
+    showAppSheet<String>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,

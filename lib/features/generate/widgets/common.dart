@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/param_help.dart';
 import '../../../core/ui/param_input.dart';
@@ -849,7 +850,7 @@ Future<bool> confirmDialog(
   bool danger = true,
 }) async {
   assert(message != null || body != null);
-  final ok = await showDialog<bool>(
+  final ok = await showAppDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       title: Text(title),

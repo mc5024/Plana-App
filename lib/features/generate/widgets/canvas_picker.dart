@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/util/haptics.dart';
 import '../canvas_state.dart';
@@ -35,7 +36,7 @@ class CanvasPicker extends ConsumerWidget {
           borderRadius: BorderRadius.circular(12),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
-            onTap: () => showModalBottomSheet<void>(
+            onTap: () => showAppSheet<void>(
               context: context,
               isScrollControlled: true,
               useSafeArea: true,
@@ -98,7 +99,7 @@ Future<void> _renameCanvas(
   CanvasDraft canvas,
 ) async {
   final shown = canvasDisplayName(context.l10n, canvas.name);
-  final result = await showDialog<String>(
+  final result = await showAppDialog<String>(
     context: context,
     builder: (_) => _CanvasNameDialog(name: shown),
   );

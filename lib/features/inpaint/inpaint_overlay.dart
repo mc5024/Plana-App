@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/store/app_stores.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
@@ -1127,7 +1128,7 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
   /// 选纯色档的填充色。预设四档灰阶,见 [kCensorColors] 的取舍说明。
   Future<void> _pickCensorColor() async {
     final scheme = context.scheme;
-    final picked = await showModalBottomSheet<int>(
+    final picked = await showAppSheet<int>(
       context: context,
       backgroundColor: context.raisedFill(scheme.surfaceContainer),
       showDragHandle: true,
@@ -2010,7 +2011,7 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
   Future<void> _editExpandSize() async {
     final img = _img;
     if (img == null) return;
-    final res = await showDialog<({int w, int h})>(
+    final res = await showAppDialog<({int w, int h})>(
       context: context,
       builder: (_) => _ExpandSizeDialog(
         initW: img.width + _padL + _padR,

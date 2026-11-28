@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/auth/bot_session_store.dart';
 import '../../core/net/backend_client.dart';
 import '../../core/theme/app_skin.dart';
@@ -68,7 +69,7 @@ class _ApiKeysPageState extends ConsumerState<ApiKeysPage> {
 
   Future<void> _create() async {
     final ctrl = TextEditingController();
-    final name = await showDialog<String>(
+    final name = await showAppDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('新建密钥'),
@@ -120,7 +121,7 @@ class _ApiKeysPageState extends ConsumerState<ApiKeysPage> {
 
   /// 完整密钥只这一次:弹窗里给全串和复制,关掉就再也看不到了。
   Future<void> _showCreated(CreatedApiKey made) {
-    return showDialog<void>(
+    return showAppDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (context) {

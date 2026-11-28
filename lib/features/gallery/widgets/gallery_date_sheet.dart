@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_skin.dart';
 import '../gallery_date_filter.dart';
 import 'gallery_range_picker.dart';
@@ -9,7 +10,7 @@ Future<GalleryDateFilter?> showGalleryDateFilter(
   BuildContext context,
   GalleryDateFilter current,
 ) async {
-  final kind = await showModalBottomSheet<GalleryDateKind>(
+  final kind = await showAppSheet<GalleryDateKind>(
     context: context,
     isScrollControlled: true,
     builder: (context) => _DateFilterSheet(current: current),
@@ -46,7 +47,7 @@ Future<GalleryDateFilter?> showGalleryDateFilter(
           );
   }
   final end = current.end;
-  final range = await showDialog<DateTimeRange>(
+  final range = await showAppDialog<DateTimeRange>(
     context: context,
     builder: (context) => GalleryRangePicker(
       firstDate: first,

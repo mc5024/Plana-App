@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/store/app_stores.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/prompt_convert.dart' show replacePromptUnderscores;
@@ -739,7 +740,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
     setState(() => _sheetOpen = true);
     (_chipMode ? _inputFocus : _focus).unfocus();
     final size = MediaQuery.of(context).size;
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: false,
@@ -809,7 +810,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
   /// 编辑器设置弹层:开关即时生效(经 build 的 ref.listen 反映到当前会话)。
   Future<void> _openSettings() async {
     _focus.unfocus();
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       // 内容超过默认 9/16 屏高上限,自控高度(弹层内部滚动,封顶见 _maxHeight)
       isScrollControlled: true,

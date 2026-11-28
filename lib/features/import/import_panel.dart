@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/auth/auth_mode.dart';
 import '../../core/auth/bot_session_store.dart';
 import '../../core/net/backend_client.dart';
@@ -1245,7 +1246,7 @@ class _ImportImagePanelState extends ConsumerState<ImportImagePanel> {
 
   /// AI 反推:弹窗选模型 → 反推 → 成功后关弹窗,面板切到「反推结果」单条正向页。
   Future<void> _reverse() async {
-    final tags = await showDialog<String>(
+    final tags = await showAppDialog<String>(
       context: context,
       builder: (_) => _ReverseDialog(bytes: _imageBytes),
     );

@@ -1,6 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/store/storage_stats.dart' show fmtBytes;
 import '../../core/theme/app_theme.dart';
 import '../generate/models.dart' show loraTypeLabel;
@@ -40,7 +41,7 @@ class LoraUploadDraft {
 /// 传输本身**不在这儿跑** —— 交给管理器页,面板关掉、去别的 tab 逛都不打断,
 /// 免得几百兆的传输被一个模态框绑在原地。
 Future<LoraUploadDraft?> showLoraUploadSheet(BuildContext context) {
-  return showModalBottomSheet<LoraUploadDraft>(
+  return showAppSheet<LoraUploadDraft>(
     context: context,
     isScrollControlled: true,
     builder: (_) => const _LoraUploadSheet(),

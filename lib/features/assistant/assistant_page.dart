@@ -21,6 +21,7 @@ import 'package:flutter/material.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/store/app_stores.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
@@ -489,7 +490,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
     final isUser = m.role == MsgRole.user;
     // 跑着的时候不能截断对话:回复会接在截断后的位置上
     final idle = !ref.read(assistantProvider).running;
-    final action = await showModalBottomSheet<String>(
+    final action = await showAppSheet<String>(
       context: context,
       builder: (context) => SafeArea(
         child: Column(
@@ -561,7 +562,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
   /// 排着的那句长按:复制 / 拿回输入框改 / 取消发送。
   Future<void> _queuedMenu(QueuedAsk q) async {
     Haptics.medium();
-    final action = await showModalBottomSheet<String>(
+    final action = await showAppSheet<String>(
       context: context,
       builder: (context) => SafeArea(
         child: Column(

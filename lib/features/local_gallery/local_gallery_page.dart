@@ -12,6 +12,7 @@ import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart' show XFile;
 
+import '../../core/ui/app_modals.dart';
 import '../../core/store/app_stores.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/share_sheet.dart';
@@ -67,7 +68,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
           result,
     ];
     if (hidden.isEmpty || !mounted) return;
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       showDragHandle: true,
       constraints: BoxConstraints(
@@ -291,7 +292,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
       }
       return;
     }
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -365,7 +366,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
   }
 
   Future<String?> _chooseCollection(List<LocalGalleryCollection> items) {
-    return showModalBottomSheet<String>(
+    return showAppSheet<String>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -396,7 +397,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
     required List<String> options,
     required bool allowCreate,
   }) async {
-    final result = await showModalBottomSheet<String>(
+    final result = await showAppSheet<String>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -427,7 +428,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
 
   Future<String?> _textInput(String title, {required String hint}) async {
     final controller = TextEditingController();
-    final value = await showDialog<String>(
+    final value = await showAppDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(title),
@@ -657,7 +658,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
   }
 
   Future<void> _pickDateFilter() async {
-    final picked = await showModalBottomSheet<int>(
+    final picked = await showAppSheet<int>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -683,7 +684,7 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
 
   Future<String?> _chooseCollectionFilter(
     List<LocalGalleryCollection> collections,
-  ) => showModalBottomSheet<String>(
+  ) => showAppSheet<String>(
     context: context,
     showDragHandle: true,
     builder: (ctx) => SafeArea(

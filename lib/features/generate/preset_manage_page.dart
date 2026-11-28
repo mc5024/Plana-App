@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
 import 'prompt_presets.dart';
@@ -19,7 +20,7 @@ class PromptPresetManagePage extends ConsumerWidget {
     PromptPreset? preset,
   }) async {
     final r =
-        await showModalBottomSheet<
+        await showAppSheet<
           ({String name, String positive, String negative, bool suffix})
         >(
           context: context,

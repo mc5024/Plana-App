@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/net/anlas_provider.dart';
 import '../../../core/platform/platform_support.dart';
 import '../../../core/theme/app_theme.dart';
@@ -18,7 +19,7 @@ import '../../../l10n/l10n.dart';
 /// 循环生成面板:选张数 → 看预估 → 开始;运行中切换为批次进度 + 停止。
 /// 抓手由 BottomSheetTheme(showDragHandle: true)统一提供。
 Future<void> showLoopSheet(BuildContext context) {
-  return showModalBottomSheet(
+  return showAppSheet(
     context: context,
     isScrollControlled: true,
     builder: (_) => const _LoopSheet(),

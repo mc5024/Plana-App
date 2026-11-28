@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/store/app_stores.dart';
 import '../../core/net/remote_image.dart';
 import '../../core/theme/app_theme.dart';
@@ -173,7 +174,7 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
   Future<void> _editBlacklist() async {
     final state = ref.read(onlineGalleryProvider);
     final controller = TextEditingController(text: state.blacklist.join('\n'));
-    final value = await showDialog<String>(
+    final value = await showAppDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('黑名单标签'),
@@ -214,7 +215,7 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
   Future<void> _pickRatings() async {
     final state = ref.read(onlineGalleryProvider);
     final selected = {...state.ratings};
-    final value = await showModalBottomSheet<Set<String>>(
+    final value = await showAppSheet<Set<String>>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => StatefulBuilder(
@@ -707,7 +708,7 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
   }
 
   Future<void> _pickDateFilter() async {
-    final picked = await showModalBottomSheet<int>(
+    final picked = await showAppSheet<int>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -1369,7 +1370,7 @@ class _OnlineGalleryDetailPageState
   }
 
   Future<void> _usePrompt() async {
-    final selection = await showModalBottomSheet<GalleryPromptImport>(
+    final selection = await showAppSheet<GalleryPromptImport>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,

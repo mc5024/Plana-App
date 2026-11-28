@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_theme.dart';
 import '../artist_models.dart';
 import '../tag_models.dart';
@@ -69,7 +70,7 @@ Future<TagFilters?> showTagFilterSheet(
   required bool hasModels,
   required List<TagSort> sorts,
   required TagSort defaultSort,
-}) => showModalBottomSheet<TagFilters>(
+}) => showAppSheet<TagFilters>(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,

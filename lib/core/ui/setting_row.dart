@@ -9,6 +9,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'app_modals.dart';
 import '../../features/editor/widgets/tag_panel.dart' show RepeatBtn;
 import '../theme/app_skin.dart';
 import '../theme/app_theme.dart';
@@ -118,7 +119,7 @@ class SettingChoiceRow<T> extends StatelessWidget {
   final String? Function(T)? optionNote;
 
   Future<void> _open(BuildContext context) async {
-    final picked = await showDialog<T>(
+    final picked = await showAppDialog<T>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(title),

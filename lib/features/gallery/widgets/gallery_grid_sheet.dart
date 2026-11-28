@@ -21,6 +21,7 @@ import '../../../core/store/app_stores.dart';
 import '../../../core/store/ui_prefs.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/ui/app_modals.dart';
 import '../../../core/ui/fast_scroll_handle.dart';
 import '../../../core/util/document_save.dart';
 import '../../generate/models.dart' show modelName;
@@ -64,6 +65,7 @@ Future<void> showGalleryGrid(BuildContext context, {bool trash = false}) {
   final l = MaterialLocalizations.of(context);
   return navigator.push(
     _GridSheetRoute<void>(
+      reduceMotion: Motion.reduced(context),
       builder: (_) => _GalleryGridSheet(trash: trash),
       capturedThemes: InheritedTheme.capture(
         from: context,
@@ -89,6 +91,7 @@ Future<List<String>> showGalleryPicker(
   final l = MaterialLocalizations.of(context);
   final picked = await navigator.push<Object?>(
     _GridSheetRoute<Object?>(
+      reduceMotion: Motion.reduced(context),
       builder: (_) => _GalleryGridSheet(pickMax: max),
       capturedThemes: InheritedTheme.capture(
         from: context,
@@ -107,9 +110,10 @@ Future<List<String>> showGalleryPicker(
 const _barrierTap = Object();
 
 /// 图库面板的路由:遮罩点击改成 `maybePop(_barrierTap)`,其余同
-/// [showModalBottomSheet]。
-class _GridSheetRoute<T> extends ModalBottomSheetRoute<T> {
+/// [showAppSheet](进出节奏、减弱动态效果也一样)。
+class _GridSheetRoute<T> extends AppSheetRoute<T> {
   _GridSheetRoute({
+    required super.reduceMotion,
     required super.builder,
     required super.isScrollControlled,
     super.capturedThemes,
@@ -585,7 +589,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
         await showAlbumName(context, album: ref.read(albumsProvider).album(id));
       } else if (action == 'delete' && id != null) {
         final name = ref.read(albumsProvider).name(id);
-        final confirmed = await showDialog<bool>(
+        final confirmed = await showAppDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
             title: Text(context.l10n.deleteAlbumQ(name)),
@@ -972,7 +976,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
     final scheme = context.scheme;
     // 弹层关闭后焦点会回落到搜索框(它一直在树里),不先收就会顺带弹出键盘
     _searchFocus.unfocus();
-    final picked = await showModalBottomSheet<(T,)>(
+    final picked = await showAppSheet<(T,)>(
       context: context,
       isScrollControlled: true,
       constraints: BoxConstraints(
@@ -2094,7 +2098,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   Future<void> _deleteAlbums() async {
     final ids = _pickedAlbums.toList();
     if (ids.isEmpty) return;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(context.l10n.deleteNAlbumsQ(ids.length)),
@@ -2505,7 +2509,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   /// 彻底删除前确认(单张、多选、清空回收站共用)。
   Future<bool> _confirmPurge(String title, String confirm) async {
     final scheme = context.scheme;
-    final yes = await showDialog<bool>(
+    final yes = await showAppDialog<bool>(
       context: context,
       builder: (dctx) => AlertDialog(
         title: Text(title),
@@ -2533,7 +2537,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
     final ids = _picked.toList();
     if (ids.isEmpty) return;
     final scheme = context.scheme;
-    final yes = await showDialog<bool>(
+    final yes = await showAppDialog<bool>(
       context: context,
       builder: (dctx) => AlertDialog(
         title: Text(context.l10n.deleteNImagesQ(ids.length)),

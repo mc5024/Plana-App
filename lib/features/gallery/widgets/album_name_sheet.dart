@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_theme.dart';
 import '../save_settings.dart';
 import '../../../l10n/l10n.dart';
@@ -13,7 +14,7 @@ Future<String?> showAlbumNameSheet(
   BuildContext context, {
   required List<String> recent,
   required int count,
-}) => showModalBottomSheet<String>(
+}) => showAppSheet<String>(
   context: context,
   isScrollControlled: true,
   constraints: BoxConstraints(

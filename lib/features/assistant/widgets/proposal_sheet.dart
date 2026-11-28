@@ -16,6 +16,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../generate/char_position.dart' show positionChipLabel;
 import '../../generate/widgets/common.dart' show dropFocusSoon;
@@ -40,7 +41,7 @@ Future<void> showProposalSheet(
   required String emptyNote,
   required AssistantMsg msg,
 }) async {
-  await showModalBottomSheet<void>(
+  await showAppSheet<void>(
     context: context,
     isScrollControlled: true,
     builder: (_) => _ProposalSheet(

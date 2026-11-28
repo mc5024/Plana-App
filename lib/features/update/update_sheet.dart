@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/ui/app_modals.dart';
 import '../../core/theme/app_theme.dart';
 import '../generate/widgets/common.dart' show hintSnack;
 import '../profile/widgets/settings_ui.dart';
@@ -84,7 +85,7 @@ class _UpdateRowState extends ConsumerState<UpdateRow> {
 /// 新版本提示。只提示 + 交给浏览器打开下载地址(最新正式版是安装包直链),
 /// **应用自己不下载不安装** —— 那两步交给浏览器和系统。
 Future<void> showUpdateSheet(BuildContext context, UpdateCheck check) {
-  return showModalBottomSheet<void>(
+  return showAppSheet<void>(
     context: context,
     isScrollControlled: true,
     builder: (_) =>
