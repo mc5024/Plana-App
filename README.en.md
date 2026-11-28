@@ -20,6 +20,9 @@
 
 ---
 
+> The app UI is available in Simplified Chinese, English and Japanese (since 1.2.3); a few settings pages and
+> the linked [IOS_PORT.md](IOS_PORT.md) are still Chinese-only.
+
 ## Highlights
 
 - **Prompt editor** A dedicated full-screen editor built for mobile, with completion candidates popping up at the bottom as you type.
@@ -151,10 +154,10 @@ chmod +x tool/prepare_ios.sh
 Then open `ios/Runner.xcworkspace`, pick your own developer Team under Signing & Capabilities, and run on a device.
 The script sets up the Photos and local network permissions, the app icon, the minimum OS version and an unsigned build check.
 
-The first iOS edition does not promise to keep streaming generation alive in the background; see [IOS_PORT.md](IOS_PORT.md).
+The first iOS edition does not promise to keep streaming generation alive in the background; see [IOS_PORT.md](IOS_PORT.md) (in Chinese).
 
 Release packages are built locally on macOS; the build command and IPA packaging steps are in
-[Local build](IOS_PORT.md#本地构建未签名-ipa). Without a Mac, download the IPA from Releases and re-sign it with
+[Local build](IOS_PORT.md#本地构建未签名-ipa) (in Chinese). Without a Mac, download the IPA from Releases and re-sign it with
 Sideloadly / AltStore.
 
 ### Tests
