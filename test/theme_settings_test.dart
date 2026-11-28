@@ -59,13 +59,39 @@ void main() {
     }
   });
 
-  test('浮卡深色底:蓝色是原夜空,其余各带色调', () {
-    final night = AppTheme.float(Brightness.dark).colorScheme.surface;
-    expect(night, const Color(0xFF0B1220));
+  test('深色模式一律纯黑底,浮卡的凹槽跟页面一样黑', () {
+    const black = Color(0xFF000000);
+    for (final t in [
+      for (final s in themeSeeds) AppTheme.dark(s.color),
+      for (final a in floatAccents) AppTheme.float(Brightness.dark, a),
+    ]) {
+      expect(t.colorScheme.surface, black);
+      expect(t.scaffoldBackgroundColor, black);
+    }
+    for (final a in floatAccents) {
+      final s = AppTheme.float(Brightness.dark, a).colorScheme;
+      expect(
+        [
+          s.surfaceContainer,
+          s.surfaceContainerHigh,
+          s.surfaceContainerHighest,
+          s.secondaryContainer,
+        ],
+        everyElement(black),
+        reason: a.key,
+      );
+    }
+  });
+
+  test('浮卡深色卡片:蓝色是原夜空,其余各带色调', () {
+    final night = AppTheme.float(
+      Brightness.dark,
+    ).colorScheme.surfaceContainerLow;
+    expect(night, const Color(0xFF141D2E));
     final others = {
       for (final a in floatAccents)
         if (a != kFloatBlue)
-          AppTheme.float(Brightness.dark, a).colorScheme.surface,
+          AppTheme.float(Brightness.dark, a).colorScheme.surfaceContainerLow,
     };
     expect(others, hasLength(floatAccents.length - 1));
     expect(others, isNot(contains(night)));

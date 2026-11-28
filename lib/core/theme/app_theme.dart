@@ -82,8 +82,8 @@ abstract final class AppTheme {
 
   /// 浮卡:固定配色,不走种子取色,[accent] 只换主色。
   /// 浅色:页面浅灰,卡片 / 弹层白(Low);卡内凹槽 / 按钮(Container / High /
-  /// Highest)比页面深一档。深色:夜空(蓝色为海军蓝,其余转到各自色相),
-  /// 卡片比页面亮一档、带细边。选中态为实心主色;次级按钮(secondaryContainer)为凹槽灰;
+  /// Highest)比页面深一档。深色:页面与凹槽纯黑,卡片为夜空色(蓝色为海军蓝,
+  /// 其余转到各自色相)、带细边。选中态为实心主色;次级按钮(secondaryContainer)为凹槽灰;
   /// 底栏白底无胶囊。
   static ThemeData float(
     Brightness brightness, [
@@ -174,6 +174,9 @@ abstract final class AppTheme {
 
   /// 浮卡浅色卡内凹槽 / 按钮的灰。
   static const Color _floatGrey = Color(0xFFEBEDF0);
+
+  /// 深色模式的页面底:种子、浮卡各档一律纯黑。
+  static const Color _black = Color(0xFF000000);
 
   /// 蓝色原样;其余主色容器色取自各自种子,深色底转到各自色相。
   /// 第三色(点数胶囊、计数徽章的粉)照种子主题的取法:蓝色取旧版浅蓝档,
@@ -278,15 +281,15 @@ abstract final class AppTheme {
         onPrimaryContainer: const Color(0xFFD0E5FD),
         secondary: const Color(0xFFAEBDCF),
         onSecondary: const Color(0xFF1F2D3B),
-        secondaryContainer: const Color(0xFF0B1220),
+        secondaryContainer: _black,
         onSecondaryContainer: const Color(0xFFE6EDF7),
-        surface: const Color(0xFF0B1220),
+        surface: _black,
         surfaceBright: const Color(0xFF141D2E),
         surfaceContainerLowest: const Color(0xFF141D2E),
         surfaceContainerLow: const Color(0xFF141D2E),
-        surfaceContainer: const Color(0xFF0B1220),
-        surfaceContainerHigh: const Color(0xFF0B1220),
-        surfaceContainerHighest: const Color(0xFF0B1220),
+        surfaceContainer: _black,
+        surfaceContainerHigh: _black,
+        surfaceContainerHighest: _black,
         onSurface: const Color(0xFFE6EDF7),
         onSurfaceVariant: const Color(0xFF9DAAC0),
         outline: const Color(0xFF718099),
@@ -351,7 +354,7 @@ abstract final class AppTheme {
 
   /// M3 默认 surface 阶梯太贴(暗色 背景N6/卡片N10,亮色 背景N98/卡片N96),
   /// 层级观感弱。用种子的中性调色板重排一条间距更大的阶梯:
-  /// 暗色 背景压深、容器逐级提亮;亮色改「灰底白卡」,容器逐级压灰。
+  /// 暗色 背景纯黑、容器逐级提亮;亮色改「灰底白卡」,容器逐级压灰。
   static ColorScheme _widenSurfaces(
     ColorScheme s,
     Color seedColor,
@@ -366,8 +369,8 @@ abstract final class AppTheme {
     Color t(int tone) => Color(neutral.get(tone));
     return brightness == Brightness.dark
         ? s.copyWith(
-            surface: t(4),
-            surfaceContainerLowest: t(2),
+            surface: _black,
+            surfaceContainerLowest: _black,
             surfaceContainerLow: t(12),
             surfaceContainer: t(18),
             surfaceContainerHigh: t(24),
