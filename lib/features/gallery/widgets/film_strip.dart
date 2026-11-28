@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart' show Ticker;
 import '../../../core/theme/app_skin.dart';
 import '../../../core/ui/gen_progress_frame.dart';
 import '../../../core/ui/prefix_extent_list.dart';
+import '../../../core/ui/press_scale.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../generate/gen_jobs.dart' show GenJob;
 import '../../generate/widgets/common.dart' show StripeThumb;
@@ -859,31 +860,33 @@ class _GenThumbState extends State<_GenThumb> {
     final preview = job.preview;
     if (preview == null) _drop();
     const inset = _thumbBorder + _thumbPad;
-    return GestureDetector(
-      onTap: widget.onTap,
-      child: SizedBox(
-        width: w + inset * 2,
-        height: _thumbSlotH,
-        child: GenProgressFrame(
-          progress: job.progress,
-          hasPreview: preview != null,
-          radius: 14,
-          innerRadius: 10,
-          inset: inset,
-          strokeWidth: _thumbBorder,
-          trackColor: active
-              ? scheme.primary.withValues(alpha: .22)
-              : scheme.outlineVariant.withValues(alpha: .8),
-          progressColor: active
-              ? scheme.primary
-              : scheme.onSurfaceVariant.withValues(alpha: .72),
-          child: preview != null
-              ? Image(
-                  image: _imageOf(preview, aspect, w),
-                  fit: BoxFit.cover,
-                  gaplessPlayback: true,
-                )
-              : StripeThumb(width: w, height: h, radius: 0),
+    return PressScale(
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: SizedBox(
+          width: w + inset * 2,
+          height: _thumbSlotH,
+          child: GenProgressFrame(
+            progress: job.progress,
+            hasPreview: preview != null,
+            radius: 14,
+            innerRadius: 10,
+            inset: inset,
+            strokeWidth: _thumbBorder,
+            trackColor: active
+                ? scheme.primary.withValues(alpha: .22)
+                : scheme.outlineVariant.withValues(alpha: .8),
+            progressColor: active
+                ? scheme.primary
+                : scheme.onSurfaceVariant.withValues(alpha: .72),
+            child: preview != null
+                ? Image(
+                    image: _imageOf(preview, aspect, w),
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                  )
+                : StripeThumb(width: w, height: h, radius: 0),
+          ),
         ),
       ),
     );
@@ -933,28 +936,38 @@ class _FilmThumb extends StatelessWidget {
       // 占位保住原来的宽度,否则拿起一张整条会往左塌一截,
       // 拖回来时又弹回去 —— 拖到哪儿了就更看不清了
       childWhenDragging: _vacantSlot(scheme, w),
-      child: GestureDetector(
-        onTap: onTap,
-        child: _shell(
-          scheme,
-          selected: selected,
-          child: Stack(
-            children: [
-              ResultThumb(
-                result: result,
-                width: w,
-                height: _thumbH,
-                radius: 10,
-              ),
-              if (result.badge != ResultBadge.none)
-                Positioned(
-                  left: 4,
-                  top: 4,
-                  child: ResultBadgeChip(badge: result.badge, maxWidth: w - 8),
+      // 按下微缩;往上一拎变成拖动时手指已挪出触摸容差,先弹回再被拿起
+      child: PressScale(
+        child: GestureDetector(
+          onTap: onTap,
+          child: _shell(
+            scheme,
+            selected: selected,
+            child: Stack(
+              children: [
+                ResultThumb(
+                  result: result,
+                  width: w,
+                  height: _thumbH,
+                  radius: 10,
                 ),
-              if (result.saved)
-                const Positioned(right: 4, top: 4, child: SavedMark(size: 14)),
-            ],
+                if (result.badge != ResultBadge.none)
+                  Positioned(
+                    left: 4,
+                    top: 4,
+                    child: ResultBadgeChip(
+                      badge: result.badge,
+                      maxWidth: w - 8,
+                    ),
+                  ),
+                if (result.saved)
+                  const Positioned(
+                    right: 4,
+                    top: 4,
+                    child: SavedMark(size: 14),
+                  ),
+              ],
+            ),
           ),
         ),
       ),

@@ -23,6 +23,7 @@ import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/app_modals.dart';
 import '../../../core/ui/fast_scroll_handle.dart';
+import '../../../core/ui/press_scale.dart';
 import '../../../core/util/document_save.dart';
 import '../../generate/models.dart' show modelName;
 import '../../generate/widgets/common.dart'
@@ -3482,90 +3483,97 @@ class _GridThumb extends StatelessWidget {
       f((box.localToGlobal(Offset.zero) & box.size).deflate(5));
     }
 
-    return GestureDetector(
-      onTap: () => withRect(onTap),
-      onLongPress: onLongPress == null ? null : () => withRect(onLongPress!),
-      child: AnimatedContainer(
-        duration: Motion.fast,
-        curve: Motion.standard,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: ring ? scheme.primary : Colors.transparent,
-            width: 2.5,
+    // 按下微缩(抬起菜单的起点矩形按未缩的布局量,差的那 1.5% 看不出来)
+    return PressScale(
+      child: GestureDetector(
+        onTap: () => withRect(onTap),
+        onLongPress: onLongPress == null ? null : () => withRect(onLongPress!),
+        child: AnimatedContainer(
+          duration: Motion.fast,
+          curve: Motion.standard,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: ring ? scheme.primary : Colors.transparent,
+              width: 2.5,
+            ),
           ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(2.5),
-          child: LayoutBuilder(
-            builder: (_, c) => Stack(
-              children: [
-                ResultThumb(
-                  result: result,
-                  width: c.maxWidth,
-                  height: c.maxHeight,
-                  radius: 10,
-                ),
-                // 多选模式左上角换勾选圆标(角标让位)
-                if (selecting)
-                  Positioned(
-                    left: 5,
-                    top: 5,
-                    child: AnimatedContainer(
-                      duration: Motion.fast,
-                      width: 22,
-                      height: 22,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: picked
-                            ? scheme.primary
-                            : Colors.black.withValues(alpha: .35),
-                        border: picked
-                            ? null
-                            : Border.all(
-                                color: Colors.white.withValues(alpha: .85),
-                                width: 1.5,
+          child: Padding(
+            padding: const EdgeInsets.all(2.5),
+            child: LayoutBuilder(
+              builder: (_, c) => Stack(
+                children: [
+                  ResultThumb(
+                    result: result,
+                    width: c.maxWidth,
+                    height: c.maxHeight,
+                    radius: 10,
+                  ),
+                  // 多选模式左上角换勾选圆标(角标让位)
+                  if (selecting)
+                    Positioned(
+                      left: 5,
+                      top: 5,
+                      child: AnimatedContainer(
+                        duration: Motion.fast,
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: picked
+                              ? scheme.primary
+                              : Colors.black.withValues(alpha: .35),
+                          border: picked
+                              ? null
+                              : Border.all(
+                                  color: Colors.white.withValues(alpha: .85),
+                                  width: 1.5,
+                                ),
+                        ),
+                        child: picked
+                            ? Icon(
+                                Icons.check,
+                                size: 15,
+                                color: scheme.onPrimary,
+                              )
+                            : null,
+                      ),
+                    )
+                  else if (result.badge != ResultBadge.none)
+                    Positioned(
+                      left: 5,
+                      top: 5,
+                      child: ResultBadgeChip(badge: result.badge),
+                    ),
+                  if (result.saved)
+                    const Positioned(right: 5, top: 5, child: SavedMark()),
+                  // 右下角生成时刻(日期由段头承担,段内标时刻才是增量信息)
+                  if (galleryTimeBadge(result.createdAt) case final String t
+                      when showTime && t.isNotEmpty)
+                    Positioned(
+                      right: 5,
+                      bottom: 5,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: .45),
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: Text(
+                          t,
+                          style: mono(context, size: 9, weight: FontWeight.w600)
+                              .copyWith(
+                                color: Colors.white.withValues(alpha: .92),
+                                height: 1,
                               ),
-                      ),
-                      child: picked
-                          ? Icon(Icons.check, size: 15, color: scheme.onPrimary)
-                          : null,
-                    ),
-                  )
-                else if (result.badge != ResultBadge.none)
-                  Positioned(
-                    left: 5,
-                    top: 5,
-                    child: ResultBadgeChip(badge: result.badge),
-                  ),
-                if (result.saved)
-                  const Positioned(right: 5, top: 5, child: SavedMark()),
-                // 右下角生成时刻(日期由段头承担,段内标时刻才是增量信息)
-                if (galleryTimeBadge(result.createdAt) case final String t
-                    when showTime && t.isNotEmpty)
-                  Positioned(
-                    right: 5,
-                    bottom: 5,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: .45),
-                        borderRadius: BorderRadius.circular(7),
-                      ),
-                      child: Text(
-                        t,
-                        style: mono(context, size: 9, weight: FontWeight.w600)
-                            .copyWith(
-                              color: Colors.white.withValues(alpha: .92),
-                              height: 1,
-                            ),
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

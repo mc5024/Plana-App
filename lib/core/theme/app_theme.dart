@@ -315,7 +315,11 @@ abstract final class AppTheme {
         dense: Typography.englishLike2021,
       ),
       scaffoldBackgroundColor: scheme.surface,
-      splashFactory: InkSparkle.splashFactory,
+      // iOS 上点按不起水波:只给一层低透明度的按压高亮,跟系统列表、按钮按下变暗
+      // 一个意思。显眼的主按钮 / 卡片另外叠一层按下微缩(见 PressScale)。
+      splashFactory: NoSplash.splashFactory,
+      splashColor: Colors.transparent,
+      highlightColor: scheme.onSurface.withValues(alpha: .08),
       visualDensity: VisualDensity.standard,
       navigationBarTheme: NavigationBarThemeData(
         height: 68,

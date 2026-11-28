@@ -19,6 +19,7 @@ import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_settings.dart';
 import '../../core/ui/expand_body.dart';
+import '../../core/ui/press_scale.dart';
 import '../../core/ui/theme_swatches.dart';
 import '../profile/bot_auth_panel.dart';
 import '../profile/widgets/credential_login_sheet.dart';
@@ -174,25 +175,31 @@ class _WelcomePageState extends ConsumerState<WelcomePage> {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  FilledButton(
-                    onPressed: last
-                        ? (_finishing ? null : _finish)
-                        : notifyPage
-                        ? () => _notifyChoice(true)
-                        : (needPick ? null : _next),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(50),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(25),
-                      ),
-                    ),
-                    child: Text(
-                      last
-                          ? context.l10n.getStarted
+                  // 引导页唯一的主按钮:按下微缩
+                  PressScale(
+                    enabled:
+                        !(last && _finishing) &&
+                        !(needPick && !last && !notifyPage),
+                    child: FilledButton(
+                      onPressed: last
+                          ? (_finishing ? null : _finish)
                           : notifyPage
-                          ? context.l10n.enableNotifications
-                          : context.l10n.next,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
+                          ? () => _notifyChoice(true)
+                          : (needPick ? null : _next),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(50),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(25),
+                        ),
+                      ),
+                      child: Text(
+                        last
+                            ? context.l10n.getStarted
+                            : notifyPage
+                            ? context.l10n.enableNotifications
+                            : context.l10n.next,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
                     ),
                   ),
                   // 次要出口:通知页「暂不开启」,接入页「暂时跳过」(按直连处理)

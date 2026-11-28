@@ -7,6 +7,7 @@ import '../../../core/net/remote_image.dart';
 import '../../../core/ui/lift_menu.dart' show globalRectOf;
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/ui/press_scale.dart';
 import '../../../core/ui/fade_in_once.dart';
 import '../artist_models.dart';
 import '../tag_models.dart';
@@ -160,67 +161,74 @@ class TagCard extends StatelessWidget {
   }) {
     final scheme = context.scheme;
     final inset = compact ? 4.0 : 5.0;
-    return AnimatedContainer(
-      duration: Motion.fast,
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(14)),
-      foregroundDecoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: selected
-              ? scheme.primary
-              : context.skin.edge ?? scheme.outlineVariant,
-          width: selected ? 2 : 1,
+    // 预览图盖住了 InkWell 的按压高亮,满铺图的卡靠按下微缩给手感
+    return PressScale(
+      child: AnimatedContainer(
+        duration: Motion.fast,
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(14)),
+        foregroundDecoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: selected
+                ? scheme.primary
+                : context.skin.edge ?? scheme.outlineVariant,
+            width: selected ? 2 : 1,
+          ),
         ),
-      ),
-      child: Material(
-        color: scheme.surfaceContainer,
-        child: InkWell(
-          onTap: onTap,
-          onLongPress: onLift == null
-              ? onLongPress
-              : () {
-                  if (globalRectOf(context) case final r?) onLift!(r);
-                },
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              _TonedPreview(
-                url: previewUrl,
-                name: entry.name,
-                decodeWidth: decodeWidth,
-                mosaic: mosaic,
-                left: !centered,
-                overlay: (dark) => Positioned(
-                  left: inset + 1,
-                  right: inset + 1,
-                  bottom: inset + 1,
-                  child: _namePlate(dark, compact: compact, centered: centered),
-                ),
-              ),
-              if (mosaic)
-                Center(
-                  child: Container(
-                    width: compact ? 30 : 40,
-                    height: compact ? 30 : 40,
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: .42),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      Icons.visibility_off_outlined,
-                      size: compact ? 17 : 21,
-                      color: Colors.white,
+        child: Material(
+          color: scheme.surfaceContainer,
+          child: InkWell(
+            onTap: onTap,
+            onLongPress: onLift == null
+                ? onLongPress
+                : () {
+                    if (globalRectOf(context) case final r?) onLift!(r);
+                  },
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                _TonedPreview(
+                  url: previewUrl,
+                  name: entry.name,
+                  decodeWidth: decodeWidth,
+                  mosaic: mosaic,
+                  left: !centered,
+                  overlay: (dark) => Positioned(
+                    left: inset + 1,
+                    right: inset + 1,
+                    bottom: inset + 1,
+                    child: _namePlate(
+                      dark,
+                      compact: compact,
+                      centered: centered,
                     ),
                   ),
                 ),
-              if (showCheck)
-                Positioned(
-                  top: inset + 1,
-                  left: inset + 1,
-                  child: _check(scheme, compact: compact),
-                ),
-            ],
+                if (mosaic)
+                  Center(
+                    child: Container(
+                      width: compact ? 30 : 40,
+                      height: compact ? 30 : 40,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: .42),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.visibility_off_outlined,
+                        size: compact ? 17 : 21,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                if (showCheck)
+                  Positioned(
+                    top: inset + 1,
+                    left: inset + 1,
+                    child: _check(scheme, compact: compact),
+                  ),
+              ],
+            ),
           ),
         ),
       ),

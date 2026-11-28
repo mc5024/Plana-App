@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/ui/press_scale.dart';
 import '../gallery_groups.dart';
 import '../models.dart';
 import 'result_thumb.dart';
@@ -85,148 +86,150 @@ class GalleryStackCard extends StatelessWidget {
         ? null
         : this.cover ?? group.items.firstOrNull;
     final piled = stacked && group.items.length > 1;
-    return GestureDetector(
-      onTap: onTap,
-      onLongPress: onLongPress == null
-          ? null
-          : () {
-              // 封面是卡片左上那块正方形(边框 + 内距共 4),叠影露在它右下。
-              final box = context.findRenderObject() as RenderBox?;
-              if (box == null || !box.hasSize) return;
-              final side = box.size.width - (piled ? _peek * 2 : 0) - 8;
-              onLongPress!(
-                box.localToGlobal(const Offset(4, 4)) & Size.square(side),
-              );
-            },
-      behavior: HitTestBehavior.opaque,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Expanded 而不是 AspectRatio:格高由 childAspectRatio 定死,名字那两行
-          // 在大字号下会变高,让图去吸收才不会溢出(溢出在 debug 下是黄条)。
-          Expanded(
-            child: LayoutBuilder(
-              builder: (_, c) {
-                final side = math.min(c.maxWidth, c.maxHeight);
-                final w = side - (piled ? _peek * 2 : 0);
-                return SizedBox(
-                  width: side,
-                  height: side,
-                  child: Stack(
-                    children: [
-                      if (piled) ...[
-                        _plate(scheme, _peek * 2, w, .62, _at(2) ?? _at(1)),
-                        _plate(scheme, _peek, w, .38, _at(1)),
-                      ],
-                      Positioned(
-                        left: 0,
-                        top: 0,
-                        child: AnimatedContainer(
-                          duration: Motion.fast,
-                          curve: Motion.standard,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(13),
-                            border: Border.all(
-                              color: picked
-                                  ? scheme.primary
-                                  : Colors.transparent,
-                              width: 2.5,
-                            ),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(1.5),
-                            child: cover == null
-                                ? Container(
-                                    width: w - 8,
-                                    height: w - 8,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: scheme.surfaceContainerHighest,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Icon(
-                                      coverIcon ?? emptyIcon,
-                                      size: 36,
-                                      color: scheme.onSurfaceVariant,
-                                    ),
-                                  )
-                                : ResultThumb(
-                                    result: cover,
-                                    width: w - 8,
-                                    height: w - 8,
-                                    radius: 10,
-                                  ),
-                          ),
-                        ),
-                      ),
-                      if (isSaveAlbum && !selecting)
-                        Positioned(
-                          top: 8,
-                          left: w - 34,
-                          child: Semantics(
-                            label: context.l10n.newImagesSaveHere,
-                            child: Container(
-                              width: 26,
-                              height: 26,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: scheme.primary,
-                              ),
-                              child: Icon(
-                                Icons.move_to_inbox,
-                                size: 15,
-                                color: scheme.onPrimary,
-                              ),
-                            ),
-                          ),
-                        ),
-                      if (selecting)
-                        Positioned(
-                          left: 5,
-                          top: 5,
-                          child: Container(
-                            width: 22,
-                            height: 22,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: picked
-                                  ? scheme.primary
-                                  : Colors.black.withValues(alpha: .35),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: .9),
-                                width: 1.5,
-                              ),
-                            ),
-                            child: picked
-                                ? Icon(
-                                    Icons.check,
-                                    size: 14,
-                                    color: scheme.onPrimary,
-                                  )
-                                : null,
-                          ),
-                        ),
-                    ],
-                  ),
+    return PressScale(
+      child: GestureDetector(
+        onTap: onTap,
+        onLongPress: onLongPress == null
+            ? null
+            : () {
+                // 封面是卡片左上那块正方形(边框 + 内距共 4),叠影露在它右下。
+                final box = context.findRenderObject() as RenderBox?;
+                if (box == null || !box.hasSize) return;
+                final side = box.size.width - (piled ? _peek * 2 : 0) - 8;
+                onLongPress!(
+                  box.localToGlobal(const Offset(4, 4)) & Size.square(side),
                 );
               },
+        behavior: HitTestBehavior.opaque,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Expanded 而不是 AspectRatio:格高由 childAspectRatio 定死,名字那两行
+            // 在大字号下会变高,让图去吸收才不会溢出(溢出在 debug 下是黄条)。
+            Expanded(
+              child: LayoutBuilder(
+                builder: (_, c) {
+                  final side = math.min(c.maxWidth, c.maxHeight);
+                  final w = side - (piled ? _peek * 2 : 0);
+                  return SizedBox(
+                    width: side,
+                    height: side,
+                    child: Stack(
+                      children: [
+                        if (piled) ...[
+                          _plate(scheme, _peek * 2, w, .62, _at(2) ?? _at(1)),
+                          _plate(scheme, _peek, w, .38, _at(1)),
+                        ],
+                        Positioned(
+                          left: 0,
+                          top: 0,
+                          child: AnimatedContainer(
+                            duration: Motion.fast,
+                            curve: Motion.standard,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(13),
+                              border: Border.all(
+                                color: picked
+                                    ? scheme.primary
+                                    : Colors.transparent,
+                                width: 2.5,
+                              ),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(1.5),
+                              child: cover == null
+                                  ? Container(
+                                      width: w - 8,
+                                      height: w - 8,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: scheme.surfaceContainerHighest,
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Icon(
+                                        coverIcon ?? emptyIcon,
+                                        size: 36,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    )
+                                  : ResultThumb(
+                                      result: cover,
+                                      width: w - 8,
+                                      height: w - 8,
+                                      radius: 10,
+                                    ),
+                            ),
+                          ),
+                        ),
+                        if (isSaveAlbum && !selecting)
+                          Positioned(
+                            top: 8,
+                            left: w - 34,
+                            child: Semantics(
+                              label: context.l10n.newImagesSaveHere,
+                              child: Container(
+                                width: 26,
+                                height: 26,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: scheme.primary,
+                                ),
+                                child: Icon(
+                                  Icons.move_to_inbox,
+                                  size: 15,
+                                  color: scheme.onPrimary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (selecting)
+                          Positioned(
+                            left: 5,
+                            top: 5,
+                            child: Container(
+                              width: 22,
+                              height: 22,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: picked
+                                    ? scheme.primary
+                                    : Colors.black.withValues(alpha: .35),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: .9),
+                                  width: 1.5,
+                                ),
+                              ),
+                              child: picked
+                                  ? Icon(
+                                      Icons.check,
+                                      size: 14,
+                                      color: scheme.onPrimary,
+                                    )
+                                  : null,
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
             ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            group.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.texts.bodyMedium!.copyWith(
-              fontWeight: FontWeight.w600,
+            const SizedBox(height: 6),
+            Text(
+              group.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.texts.bodyMedium!.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
             ),
-          ),
-          Text(
-            context.l10n.imagesN(group.items.length),
-            maxLines: 1,
-            style: context.texts.bodySmall!.copyWith(color: scheme.outline),
-          ),
-        ],
+            Text(
+              context.l10n.imagesN(group.items.length),
+              maxLines: 1,
+              style: context.texts.bodySmall!.copyWith(color: scheme.outline),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -17,6 +17,7 @@ import '../../core/store/app_stores.dart';
 import '../../core/store/prefs_store.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/press_scale.dart';
 import '../assistant/assistant_page.dart';
 import '../cloud_sync/cloud_sync_progress.dart' show CloudSyncTabIcon;
 import '../gallery/gallery_page.dart';
@@ -461,7 +462,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           // 仅横滑仍锁(防抢涂抹手势)。
           onDestinationSelected: (i) =>
               ref.read(shellIndexProvider.notifier).select(i),
-          destinations: [
+          destinations: _pressable([
             NavigationDestination(
               icon: const _NavIcon(Icons.draw_outlined, Symbols.draw_rounded),
               selectedIcon: const _NavIcon(
@@ -520,12 +521,18 @@ class _AppShellState extends ConsumerState<AppShell> {
               ),
               label: context.l10n.tabProfile,
             ),
-          ],
+          ]),
         ),
       ),
     );
   }
 }
+
+/// 底栏各格按下整格微缩、松手弹回:底栏是最常按的地方,按下去得有手感。
+/// NavigationBar 把每格包在自己的布局里,包一层不影响它认格子、算选中。
+List<Widget> _pressable(List<Widget> destinations) => [
+  for (final d in destinations) PressScale(scale: .94, child: d),
+];
 
 /// 平板首页工作台:设置、结果画布、历史记录同时可见。生成设置继续复用手机端
 /// 的完整组件,因此模型切换、模块排序、吸底生成按钮和持久化状态完全同源。

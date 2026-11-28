@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/net/remote_image.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/fade_in_once.dart';
+import '../../../core/ui/press_scale.dart';
 import 'codex_models.dart';
 
 /// 法典的共用卡片与图片渐显。
@@ -63,86 +64,89 @@ class CodexCard extends StatelessWidget {
     final scheme = context.scheme;
     final url = codexImageUrl(codex, entry, media);
     final aspect = fixedAspect ?? (entry.aspect <= 0 ? 0.75 : entry.aspect);
-    return Material(
-      color: scheme.surfaceContainer,
-      clipBehavior: Clip.antiAlias,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: onTap,
-        child: Stack(
-          children: [
-            AspectRatio(
-              aspectRatio: aspect,
-              child: url == null
-                  ? _placeholder(context)
-                  : FadeInOnce(
-                      source: url,
-                      builder: (_, frame) => RemoteImage(
-                        url,
-                        fit: BoxFit.cover,
-                        decodeWidth: decodeWidth,
-                        gaplessPlayback: true,
-                        frameBuilder: frame,
-                        errorBuilder: (_, _, _) => _placeholder(context),
+    // 例图盖住了 InkWell 的按压高亮,靠按下微缩给手感
+    return PressScale(
+      child: Material(
+        color: scheme.surfaceContainer,
+        clipBehavior: Clip.antiAlias,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          onTap: onTap,
+          child: Stack(
+            children: [
+              AspectRatio(
+                aspectRatio: aspect,
+                child: url == null
+                    ? _placeholder(context)
+                    : FadeInOnce(
+                        source: url,
+                        builder: (_, frame) => RemoteImage(
+                          url,
+                          fit: BoxFit.cover,
+                          decodeWidth: decodeWidth,
+                          gaplessPlayback: true,
+                          frameBuilder: frame,
+                          errorBuilder: (_, _, _) => _placeholder(context),
+                        ),
+                      ),
+              ),
+              if (url != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    padding: compact
+                        ? const EdgeInsets.fromLTRB(8, 12, 8, 6)
+                        : const EdgeInsets.fromLTRB(10, 16, 10, 8),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.transparent,
+                          Colors.black.withValues(alpha: .66),
+                        ],
                       ),
                     ),
-            ),
-            if (url != null)
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: Container(
-                  padding: compact
-                      ? const EdgeInsets.fromLTRB(8, 12, 8, 6)
-                      : const EdgeInsets.fromLTRB(10, 16, 10, 8),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.transparent,
-                        Colors.black.withValues(alpha: .66),
-                      ],
-                    ),
-                  ),
-                  child: Text(
-                    entry.title,
-                    maxLines: compact ? 1 : 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: compact ? 11.5 : 12.5,
-                      height: 1.25,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
+                    child: Text(
+                      entry.title,
+                      maxLines: compact ? 1 : 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: compact ? 11.5 : 12.5,
+                        height: 1.25,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            if (entry.isNew)
-              Positioned(
-                left: 7,
-                top: 7,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 1.5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.tertiary,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    'NEW',
-                    style: context.texts.labelSmall!.copyWith(
-                      color: scheme.onTertiary,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 9,
+              if (entry.isNew)
+                Positioned(
+                  left: 7,
+                  top: 7,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.tertiary,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      'NEW',
+                      style: context.texts.labelSmall!.copyWith(
+                        color: scheme.onTertiary,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 9,
+                      ),
                     ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
