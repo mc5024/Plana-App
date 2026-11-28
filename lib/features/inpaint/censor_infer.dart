@@ -1,39 +1,39 @@
-/// 自动打码的推理层:图片字节 → letterbox 张量 → ORT → [CensorBox]。
+/// 自动打码的推理层:图片字节 → letterbox 张量 → Core ML → [CensorBox]。
 ///
-/// 只有这一个文件知道用的是 ONNX Runtime。几何/解码/NMS 全在
-/// [censor_detect.dart],换推理框架时这里重写、那边不动。
+/// 只有这一个文件知道推理跑在哪。几何/解码/NMS 全在 [censor_detect.dart],
+/// 换推理框架时这里重写、那边不动。
 ///
+/// **iOS 走 Core ML**(tool/ios/SceneDelegate.swift 的 CensorModelBridge):模型
+/// 从 YOLOv8 权重直接转成 Core ML(输入输出与原来的 ONNX 同形,见
+/// tool/coreml/convert_censor.py),系统可以排到神经网络引擎上跑,也省掉了随包的
+/// 整套 ONNX Runtime。预处理与解码仍在 Dart,原生侧只管跑一遍张量进、张量出。
 library;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/util/log.dart';
 import 'censor_detect.dart';
 import 'inpaint_ops.dart' show IntRect;
 
-/// 模型资源键与输入输出名(与导出时一致,改模型要跟着改)。
-const String _kAsset = 'assets/models/censor_n.ort';
-const String _kInput = 'images';
-const String _kOutput = 'output0';
+const _channel = MethodChannel('plana/censor');
 
 /// letterbox 留边填充色。YOLO 训练时用的就是 114 灰,填别的会让边缘出幻觉框。
 const int _kPadGray = 114;
 
-/// 懒加载的会话。模型 3.2MB,加载有开销,常驻直到 [disposeCensorSession]。
-OrtSession? _session;
-Future<OrtSession>? _loading;
+/// 模型加载(首次要在设备上编译 Core ML 包,一两秒;之后读缓存)。
+/// 常驻直到 [disposeCensorSession]。
+Future<void>? _loading;
+var _loaded = false;
 
-Future<OrtSession> _ensureSession() {
-  final s = _session;
-  if (s != null) return Future.value(s);
-  return _loading ??= OnnxRuntime()
-      .createSessionFromAsset(_kAsset)
+Future<void> _ensureSession() {
+  if (_loaded) return Future.value();
+  return _loading ??= _channel
+      .invokeMethod<void>('load')
       .then(
-        (s) {
-          _session = s;
+        (_) {
+          _loaded = true;
           _loading = null;
-          return s;
         },
         onError: (Object e) {
           _loading = null;
@@ -52,9 +52,11 @@ Future<void> warmUpCensorSession() async {
 }
 
 Future<void> disposeCensorSession() async {
-  final s = _session;
-  _session = null;
-  if (s != null) await s.close();
+  if (!_loaded) return;
+  _loaded = false;
+  try {
+    await _channel.invokeMethod<void>('dispose');
+  } catch (_) {}
 }
 
 /// 检测需要打码的区域。[rgba] 是 `ui.Image.toByteData(rawRgba)` 的裸字节。
@@ -70,7 +72,7 @@ Future<List<CensorBox>> detectCensorBoxes(
   int srcW,
   int srcH,
 ) async {
-  final session = await _ensureSession();
+  await _ensureSession();
   final sw = Stopwatch()..start();
   var msPre = 0, msRun = 0;
   var t0 = 0;
@@ -81,11 +83,11 @@ Future<List<CensorBox>> detectCensorBoxes(
   final tiles = planTiles(srcW, srcH);
   final total = 1 + tiles.length;
 
-  // **流水线**:预处理跑在 isolate 里、不经插件那把全局锁,所以下一遍的张量
-  // 可以在当前这遍推理的同时备好 —— 省掉的正是每遍那次 PNG 解码。
+  // **流水线**:预处理跑在 isolate 里,下一遍的张量可以在当前这遍推理的同时
+  // 备好 —— 省掉的正是每遍那次 PNG 解码。
   //
-  // 推理本身**无法并发**:插件把整个 onMethodCall 包在一把全局锁里
-  // (FlutterOnnxruntimePlugin.kt),ORT 会话本身是支持并发 Run 的。
+  // 推理本身一遍接一遍:原生侧在一条串行队列上跑(同一个模型并发推理没好处,
+  // 只会抢同一块神经网络引擎)。
   Future<Float32List>? pending = tiles.isEmpty
       ? null
       : compute(_preprocess, (rgba, srcW, srcH, tiles[0]));
@@ -93,7 +95,7 @@ Future<List<CensorBox>> detectCensorBoxes(
   final boxes = <CensorBox>[];
   t0 = sw.elapsedMilliseconds;
   boxes.addAll(
-    decodeYolo(await _run(session, fullInput), lb: Letterbox.fit(srcW, srcH)),
+    decodeYolo(await _run(fullInput), lb: Letterbox.fit(srcW, srcH)),
   );
   msRun += sw.elapsedMilliseconds - t0;
 
@@ -107,9 +109,7 @@ Future<List<CensorBox>> detectCensorBoxes(
         : null;
 
     t0 = sw.elapsedMilliseconds;
-    boxes.addAll(
-      decodeYolo(await _run(session, ti), lb: Letterbox.tile(tiles[i])),
-    );
+    boxes.addAll(decodeYolo(await _run(ti), lb: Letterbox.tile(tiles[i])));
     msRun += sw.elapsedMilliseconds - t0;
   }
 
@@ -121,30 +121,11 @@ Future<List<CensorBox>> detectCensorBoxes(
   return out;
 }
 
-/// 跑一遍推理,拿回展平的输出张量。
-Future<Float32List> _run(OrtSession session, Float32List input) async {
-  final tensor = await OrtValue.fromList(input, [
-    1,
-    3,
-    kDetInputSize,
-    kDetInputSize,
-  ]);
-  try {
-    final out = await session.run({_kInput: tensor});
-    final raw = out[_kOutput];
-    if (raw == null) throw StateError('模型没有输出 $_kOutput');
-    final flat = await raw.asFlattenedList();
-    await raw.dispose();
-    // 插件返回的就是 Float32List(Android 侧是 FloatArray,走 Flutter 的
-    // typed-data 快路径)。逐元素抄一遍等于把 5.8 万个 double 装箱读一遍,
-    // 白扔几十毫秒 —— 能直接用就直接用。
-    if (flat is Float32List) return flat;
-    return Float32List.fromList(
-      flat.cast<num>().map((e) => e.toDouble()).toList(),
-    );
-  } finally {
-    await tensor.dispose();
-  }
+/// 跑一遍推理,拿回展平的输出张量(`[1, 4 + 类别数, 8400]`,与原 ONNX 同形)。
+Future<Float32List> _run(Float32List input) async {
+  final out = await _channel.invokeMethod<Float32List>('run', input);
+  if (out == null) throw StateError('模型没有输出');
+  return out;
 }
 
 /// 后台 isolate:从整图裸 RGBA 直接采样出 NCHW 张量。

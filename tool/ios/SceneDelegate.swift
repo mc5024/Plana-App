@@ -1,3 +1,4 @@
+import CoreML
 import Flutter
 import MobileCoreServices
 import UIKit
@@ -9,6 +10,7 @@ class SceneDelegate: FlutterSceneDelegate, UIDropInteractionDelegate {
   private var cloudFolderBridge: CloudFolderBridge?
   private var documentExportBridge: DocumentExportBridge?
   private var backgroundTaskBridge: BackgroundTaskBridge?
+  private var censorModelBridge: CensorModelBridge?
 
   override func scene(
     _ scene: UIScene,
@@ -33,6 +35,7 @@ class SceneDelegate: FlutterSceneDelegate, UIDropInteractionDelegate {
     installCloudFolderBridge()
     installDocumentExportBridge()
     installBackgroundTaskBridge()
+    installCensorModelBridge()
   }
 
   private func installCloudFolderBridge() {
@@ -54,6 +57,13 @@ class SceneDelegate: FlutterSceneDelegate, UIDropInteractionDelegate {
           let controller = window?.rootViewController as? FlutterViewController
     else { return }
     backgroundTaskBridge = BackgroundTaskBridge(messenger: controller.binaryMessenger)
+  }
+
+  private func installCensorModelBridge() {
+    guard censorModelBridge == nil,
+          let controller = window?.rootViewController as? FlutterViewController
+    else { return }
+    censorModelBridge = CensorModelBridge(messenger: controller.binaryMessenger)
   }
 
   private func installImageDropInteraction() {
@@ -662,5 +672,140 @@ final class BackgroundTaskBridge {
   private func end(_ id: Int) {
     guard let task = tasks.removeValue(forKey: id) else { return }
     UIApplication.shared.endBackgroundTask(task)
+  }
+}
+
+/// 自动打码的检测模型(Dart 侧 lib/features/inpaint/censor_infer.dart)。
+///
+/// 模型以 Core ML 包(`.mlpackage`)作为 Flutter 资源随包分发,首次使用时在设备上
+/// 编译成 `.mlmodelc` 并缓存进 Library/Caches(按构建号区分,系统清掉了就重编)。
+/// 不在 Xcode 工程里挂模型:工程每次由 prepare_ios.sh 现生成,资源走 Flutter 更省事。
+///
+/// 只做「张量进、张量出」:输入 `images` 是 Dart 侧备好的 [1,3,640,640] Float32
+/// (letterbox + 归一化),输出 `output0` 原样展平回去,解码与 NMS 仍在 Dart。
+/// 推理在一条串行队列上跑,不占主线程。
+final class CensorModelBridge {
+  private static let asset = "assets/models/censor_n.mlpackage/Manifest.json"
+  private static let inputName = "images"
+  private static let outputName = "output0"
+  private static let side = 640
+
+  private let channel: FlutterMethodChannel
+  private let queue = DispatchQueue(label: "plana.censor", qos: .userInitiated)
+  private var model: MLModel?
+
+  init(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "plana/censor", binaryMessenger: messenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { return result(FlutterMethodNotImplemented) }
+      switch call.method {
+      case "load":
+        self.perform(result) { try self.loaded(); return nil }
+      case "run":
+        guard let input = call.arguments as? FlutterStandardTypedData else {
+          return result(FlutterError(code: "args", message: "缺少输入张量", details: nil))
+        }
+        self.perform(result) { try self.run(input.data) }
+      case "dispose":
+        self.queue.async { self.model = nil }
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private func perform(_ result: @escaping FlutterResult, _ job: @escaping () throws -> Any?) {
+    queue.async {
+      let reply: Any?
+      do {
+        reply = try job()
+      } catch {
+        reply = FlutterError(code: "coreml", message: error.localizedDescription, details: nil)
+      }
+      DispatchQueue.main.async { result(reply) }
+    }
+  }
+
+  /// 已加载的模型;没有就从缓存读,缓存也没有就现编(只在串行队列上调)。
+  private func loaded() throws -> MLModel {
+    if let model { return model }
+    let config = MLModelConfiguration()
+    config.computeUnits = .all
+    let compiled = try compiledModelURL()
+    let m = try MLModel(contentsOf: compiled, configuration: config)
+    model = m
+    return m
+  }
+
+  private func compiledModelURL() throws -> URL {
+    let fm = FileManager.default
+    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+    let dir = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+      .appendingPathComponent("coreml", isDirectory: true)
+    let target = dir.appendingPathComponent("censor_n-\(build).mlmodelc", isDirectory: true)
+    if fm.fileExists(atPath: target.path) { return target }
+
+    let key = FlutterDartProject.lookupKey(forAsset: Self.asset)
+    guard let manifest = Bundle.main.path(forResource: key, ofType: nil) else {
+      throw CocoaError(.fileNoSuchFile)
+    }
+    let package = URL(fileURLWithPath: manifest).deletingLastPathComponent()
+    let temp = try MLModel.compileModel(at: package)
+    // 旧构建号编出来的那份一并清掉
+    try? fm.removeItem(at: dir)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    try fm.moveItem(at: temp, to: target)
+    return target
+  }
+
+  private func run(_ data: Data) throws -> FlutterStandardTypedData {
+    let model = try loaded()
+    let count = 3 * Self.side * Self.side
+    guard data.count == count * MemoryLayout<Float>.size else {
+      throw CocoaError(.coderInvalidValue)
+    }
+    let input = try MLMultiArray(
+      shape: [1, 3, NSNumber(value: Self.side), NSNumber(value: Self.side)],
+      dataType: .float32
+    )
+    data.withUnsafeBytes { raw in
+      input.dataPointer.copyMemory(from: raw.baseAddress!, byteCount: raw.count)
+    }
+    let features = try MLDictionaryFeatureProvider(
+      dictionary: [Self.inputName: MLFeatureValue(multiArray: input)]
+    )
+    let out = try model.prediction(from: features)
+    guard let array = out.featureValue(for: Self.outputName)?.multiArrayValue else {
+      throw CocoaError(.coderValueNotFound)
+    }
+    return FlutterStandardTypedData(float32: try Self.flatten(array))
+  }
+
+  /// 输出按逻辑顺序展平成连续的 Float32。神经网络引擎给的数组可能带行尾填充
+  /// (strides 不连续),不能直接整块拷。
+  private static func flatten(_ array: MLMultiArray) throws -> Data {
+    guard array.dataType == .float32 else { throw CocoaError(.coderInvalidValue) }
+    let shape = array.shape.map(\.intValue)
+    let strides = array.strides.map(\.intValue)
+    let total = shape.reduce(1, *)
+    var out = [Float](repeating: 0, count: total)
+    array.withUnsafeBufferPointer(ofType: Float.self) { src in
+      var index = [Int](repeating: 0, count: shape.count)
+      for i in 0..<total {
+        var offset = 0
+        for d in 0..<shape.count { offset += index[d] * strides[d] }
+        out[i] = src[offset]
+        // 末维先进位
+        var d = shape.count - 1
+        while d >= 0 {
+          index[d] += 1
+          if index[d] < shape[d] { break }
+          index[d] = 0
+          d -= 1
+        }
+      }
+    }
+    return out.withUnsafeBufferPointer { Data(buffer: $0) }
   }
 }
