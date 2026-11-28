@@ -10,6 +10,7 @@ import '../../core/ui/app_modals.dart';
 import '../../core/store/app_stores.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/fade_rise.dart';
 import '../../core/ui/param_input.dart';
 import '../generate/canvas_state.dart';
 import '../generate/gen_modules.dart';
@@ -1613,19 +1614,10 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
                                       bottom: 12,
                                       child: AnimatedSwitcher(
                                         duration: Motion.fast,
-                                        switchInCurve: Curves.easeOutCubic,
-                                        switchOutCurve: Curves.easeIn,
-                                        transitionBuilder: (child, anim) =>
-                                            FadeTransition(
-                                              opacity: anim,
-                                              child: SlideTransition(
-                                                position: Tween<Offset>(
-                                                  begin: const Offset(0, .3),
-                                                  end: Offset.zero,
-                                                ).animate(anim),
-                                                child: child,
-                                              ),
-                                            ),
+                                        switchInCurve: Motion.emphasized,
+                                        switchOutCurve: Motion.standard,
+                                        transitionBuilder:
+                                            FadeRise.transition(),
                                         child: _slider == null
                                             ? const SizedBox.shrink(
                                                 key: ValueKey('noslider'),

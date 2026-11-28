@@ -8,6 +8,7 @@ import '../../core/ui/share_sheet.dart';
 import '../../core/store/app_stores.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/fade_rise.dart';
 import '../generate/generation_controller.dart';
 import '../generate/widgets/common.dart' show hintSnack, sharedAxisRoute;
 import '../local_gallery/local_gallery_page.dart';
@@ -390,16 +391,7 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
               duration: Motion.medium,
               switchInCurve: Motion.emphasized,
               switchOutCurve: Motion.standard,
-              transitionBuilder: (child, anim) => FadeTransition(
-                opacity: anim,
-                child: SlideTransition(
-                  position: Tween<Offset>(
-                    begin: const Offset(0, 0.5),
-                    end: Offset.zero,
-                  ).animate(anim),
-                  child: child,
-                ),
-              ),
+              transitionBuilder: FadeRise.transition(dy: .5),
               // 切看历史图时胶囊让位(进度看占位卡),不挡图
               child: showGen
                   ? const _FollowedPill(key: ValueKey('pill'))

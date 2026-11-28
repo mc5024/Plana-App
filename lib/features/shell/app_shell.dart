@@ -41,10 +41,14 @@ import '../../l10n/l10n.dart';
 /// 全局骨架:5 tab 底部导航 + PageView 切页。
 ///
 /// **横滑翻 tab 已关掉**(physics 恒为 NeverScrollable),切页只认底部导航点按与
-/// 程序跳转(生成完跳图库、缺 token 跳我的)。PageView 留着只为那段横向推移动画。
-/// 关掉的理由:页内本来就需要横向手势(图库大图翻页、缩放平移),tab 级横滑与它们
-/// 长期抢竞技场 —— 以前靠「碰一下图就锁 shell」的补丁压着,页内一有正经翻页需求
-/// 就压不住了。整个横向手势层交给页面自己,shell 不再参与。
+/// 程序跳转(生成完跳图库、缺 token 跳我的)。关掉的理由:页内本来就需要横向手势
+/// (图库大图翻页、缩放平移),tab 级横滑与它们长期抢竞技场 —— 以前靠「碰一下图
+/// 就锁 shell」的补丁压着,页内一有正经翻页需求就压不住了。整个横向手势层交给
+/// 页面自己,shell 不再参与。
+///
+/// 切页也不再横推:iOS 的标签栏切页是原地换内容,横推从创作滑到我的要途经三页。
+/// 现在直接跳到目标页,新页快速淡入(见 [_tabFade])。PageView 留着管各页的懒建
+/// 与保活。
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
 
@@ -52,9 +56,20 @@ class AppShell extends ConsumerStatefulWidget {
   ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends ConsumerState<AppShell> {
+class _AppShellState extends ConsumerState<AppShell>
+    with SingleTickerProviderStateMixin {
   late final PageController _pc = PageController(
     initialPage: ref.read(shellIndexProvider),
+  );
+
+  /// 切页后新页从透明淡入。从 1 起步:冷启动的首页不淡。
+  late final AnimationController _tabFade = AnimationController(
+    vsync: this,
+    duration: Motion.quick,
+    value: 1,
+  );
+  late final Animation<double> _tabOpacity = _tabFade.drive(
+    CurveTween(curve: Curves.easeOut),
   );
 
   static const _phonePages = [
@@ -241,6 +256,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   void dispose() {
     _promptTimer?.cancel();
     _life.dispose();
+    _tabFade.dispose();
     _pc.dispose();
     super.dispose();
   }
@@ -258,23 +274,19 @@ class _AppShellState extends ConsumerState<AppShell> {
     _reportTabletMode(tabletMode);
     final pages = tabletMode ? _tabletPages : _phonePages;
 
-    // 索引变化(导航点按 / 生成后跳图库)→ 滑到对应页。
+    // 索引变化(导航点按 / 生成后跳图库)→ 跳到对应页,新页淡入。
     ref.listen<int>(shellIndexProvider, (prev, next) {
       if (!_pc.hasClients) return;
-      // 比精确页码,不比 round 过的:切页动画途中改点别的格,若途经页 round 出来
-      // 恰好是新目标,会被当成「已经到了」,页面却继续滑向原目标、底栏对不上。
-      // 停稳时 page 就是整数(PagePosition 会把浮点误差吸附掉)。
       final current = _pc.page ?? _pc.initialPage.toDouble();
       if (current != next.toDouble()) {
         // 切页先收焦点。PageView 是保活的,离开时焦点还留在原页的输入框上
         // (灵感页搜索框最容易中招),之后**在任何一页**切页都会把软键盘重新
-        // 顶出来一下。放在动画开始前,不是切完再收 —— 否则过渡里照样闪一下。
+        // 顶出来一下。放在切页之前,不是切完再收 —— 否则新页淡入时照样闪一下。
         FocusManager.instance.primaryFocus?.unfocus();
-        _pc.animateToPage(
-          next,
-          duration: Motion.medium,
-          curve: Motion.emphasized,
-        );
+        // 直接跳:途经页不建、不 tick,_TabTickerMode 也是一步翻到位。
+        // 淡入途中又点别的格,从透明重新起步,不会两页叠着。
+        _pc.jumpToPage(next);
+        _tabFade.forward(from: 0);
       }
     });
 
@@ -342,22 +354,25 @@ class _AppShellState extends ConsumerState<AppShell> {
       ref.read(gallerySavedNoticeProvider.notifier).clear();
     });
 
-    final pageView = PageView(
-      controller: _pc,
-      // 只让程序 animateToPage 驱动;用户横滑一律不吃
-      physics: const NeverScrollableScrollPhysics(),
-      // **不接 onPageChanged**:页面只会跟着索引走,而 animateToPage 途经的
-      // 每一页都会上报一次。写回索引的话,创作 → 灵感会在半路把索引拨成 AI 页
-      // —— 没做过引导的弹出引导;底栏藏了 AI 的,被上面那段拽回创作页。
-      children: [
-        for (var i = 0; i < pages.length; i++)
-          _TabTickerMode(
-            controller: _pc,
-            index: i,
-            current: index,
-            child: pages[i],
-          ),
-      ],
+    final pageView = FadeTransition(
+      opacity: _tabOpacity,
+      child: PageView(
+        controller: _pc,
+        // 只让程序跳页驱动;用户横滑一律不吃
+        physics: const NeverScrollableScrollPhysics(),
+        // **不接 onPageChanged**:页面只跟着索引走,索引只有一个来源。以前横推时
+        // 途经的每一页都会上报一次,写回索引会把创作 → 灵感在半路拨成 AI 页 ——
+        // 现在虽然是直接跳,也别再让页码反过来改索引。
+        children: [
+          for (var i = 0; i < pages.length; i++)
+            _TabTickerMode(
+              controller: _pc,
+              index: i,
+              current: index,
+              child: pages[i],
+            ),
+        ],
+      ),
     );
 
     if (tabletMode) {
@@ -626,11 +641,11 @@ class _TabletWorkspaceState extends ConsumerState<_TabletWorkspace> {
   }
 }
 
-/// 只让露在屏幕上的那页(切页动画途中是正滑过的那一两页)跑动画。
+/// 只让露在屏幕上的那页跑动画(切页是直接跳,同一时刻只有一页露着)。
 ///
 /// 页都保活,离屏页上的转圈、进度流光、骨架呼吸照样每帧 tick —— 停在别的 tab
 /// 时引擎也一直在出帧。按 PageController 的实时页码判这一页露没露出来,露出来
-/// 才开 TickerMode;只在开关翻转时 setState,不跟着切页动画每帧重建。
+/// 才开 TickerMode;只在开关翻转时 setState。
 class _TabTickerMode extends StatefulWidget {
   const _TabTickerMode({
     required this.controller,

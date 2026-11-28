@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/ui/app_modals.dart';
 import '../../core/store/app_stores.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/fade_rise.dart';
 import '../../core/util/prompt_convert.dart' show replacePromptUnderscores;
 import '../../core/theme/editor_theme.dart';
 import '../generate/generate_state.dart';
@@ -1884,16 +1885,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
                     alignment: Alignment.bottomCenter,
                     children: [...previous, ?current],
                   ),
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0, 0.06),
-                        end: Offset.zero,
-                      ).animate(anim),
-                      child: child,
-                    ),
-                  ),
+                  transitionBuilder: FadeRise.transition(dy: .06),
                   child: dock,
                 ),
           ),
@@ -2046,17 +2038,9 @@ class _EditorPageState extends ConsumerState<EditorPage>
                                   reverseDuration: Motion.quick,
                                   switchInCurve: Motion.emphasized,
                                   switchOutCurve: Motion.standard,
-                                  transitionBuilder: (child, anim) =>
-                                      FadeTransition(
-                                        opacity: anim,
-                                        child: SlideTransition(
-                                          position: Tween<Offset>(
-                                            begin: const Offset(0, 0.2),
-                                            end: Offset.zero,
-                                          ).animate(anim),
-                                          child: child,
-                                        ),
-                                      ),
+                                  transitionBuilder: FadeRise.transition(
+                                    dy: .2,
+                                  ),
                                   child: showExpandPill
                                       ? CompletionExpandPill(
                                           key: const ValueKey('expand-pill'),

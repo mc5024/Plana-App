@@ -5,6 +5,7 @@ import '../../../core/net/anlas_provider.dart';
 import '../../../core/store/ui_prefs.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/ui/fade_rise.dart';
 import '../../../core/ui/param_input.dart';
 import '../../../core/ui/press_scale.dart';
 import '../../../core/util/haptics.dart';
@@ -890,18 +891,9 @@ class FloatingPillOverlay extends ConsumerWidget {
     );
     return AnimatedSwitcher(
       duration: Motion.fast,
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeIn,
-      transitionBuilder: (child, anim) => FadeTransition(
-        opacity: anim,
-        child: SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(0, .3),
-            end: Offset.zero,
-          ).animate(anim),
-          child: child,
-        ),
-      ),
+      switchInCurve: Motion.emphasized,
+      switchOutCurve: Motion.standard,
+      transitionBuilder: FadeRise.transition(),
       child: switch (which) {
         FloatingPill.steps => const _StepsSliderPill(),
         FloatingPill.batch => const _BatchPickerPill(),
