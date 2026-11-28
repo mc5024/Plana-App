@@ -348,7 +348,15 @@ class _AppShellState extends ConsumerState<AppShell> {
       // **不接 onPageChanged**:页面只会跟着索引走,而 animateToPage 途经的
       // 每一页都会上报一次。写回索引的话,创作 → 灵感会在半路把索引拨成 AI 页
       // —— 没做过引导的弹出引导;底栏藏了 AI 的,被上面那段拽回创作页。
-      children: pages,
+      children: [
+        for (var i = 0; i < pages.length; i++)
+          _TabTickerMode(
+            controller: _pc,
+            index: i,
+            current: index,
+            child: pages[i],
+          ),
+      ],
     );
 
     if (tabletMode) {
@@ -609,6 +617,72 @@ class _TabletWorkspaceState extends ConsumerState<_TabletWorkspace> {
       },
     );
   }
+}
+
+/// 只让露在屏幕上的那页(切页动画途中是正滑过的那一两页)跑动画。
+///
+/// 页都保活,离屏页上的转圈、进度流光、骨架呼吸照样每帧 tick —— 停在别的 tab
+/// 时引擎也一直在出帧。按 PageController 的实时页码判这一页露没露出来,露出来
+/// 才开 TickerMode;只在开关翻转时 setState,不跟着切页动画每帧重建。
+class _TabTickerMode extends StatefulWidget {
+  const _TabTickerMode({
+    required this.controller,
+    required this.index,
+    required this.current,
+    required this.child,
+  });
+
+  final PageController controller;
+  final int index;
+
+  /// 底栏选中的那页。页码还量不出来(首帧布局完成前)时按它判。
+  final int current;
+  final Widget child;
+
+  @override
+  State<_TabTickerMode> createState() => _TabTickerModeState();
+}
+
+class _TabTickerModeState extends State<_TabTickerMode> {
+  late bool _on = _visible();
+
+  bool _visible() {
+    final c = widget.controller;
+    final page = c.hasClients && c.positions.length == 1 ? c.page : null;
+    if (page == null) return widget.index == widget.current;
+    return (page - widget.index).abs() < 1;
+  }
+
+  void _sync() {
+    final on = _visible();
+    if (on != _on) setState(() => _on = on);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_sync);
+  }
+
+  @override
+  void didUpdateWidget(_TabTickerMode old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.controller, widget.controller)) {
+      old.controller.removeListener(_sync);
+      widget.controller.addListener(_sync);
+    }
+    _on = _visible();
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_sync);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      TickerMode(enabled: _on, child: widget.child);
 }
 
 /// 底栏图标。浮卡样式用 Material Symbols 圆角图标:未选中描线、选中填充。
