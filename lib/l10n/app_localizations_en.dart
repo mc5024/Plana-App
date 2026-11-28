@@ -6088,4 +6088,93 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get naiStatusDetails => 'Details';
+
+  @override
+  String get newAlbumGroup => 'New group';
+
+  @override
+  String get renameAlbumGroup => 'Rename group';
+
+  @override
+  String get albumGroupName => 'Group name';
+
+  @override
+  String get albumGroupNameInvalid => 'Enter a group name (1–40 characters)';
+
+  @override
+  String get albumGroupNameExists => 'A group with this name already exists';
+
+  @override
+  String get albumGroupDeleted => 'Group was deleted';
+
+  @override
+  String get ungroupedAlbums => 'Ungrouped';
+
+  @override
+  String get albumGroup => 'Group';
+
+  @override
+  String get moveToGroup => 'Move to group';
+
+  @override
+  String get removeFromGroup => 'Remove from group';
+
+  @override
+  String ungroupQ(String name) {
+    return 'Ungroup \"$name\"?';
+  }
+
+  @override
+  String get ungroupBody =>
+      'Only removes the group. Albums and images inside are kept.';
+
+  @override
+  String get ungroupAction => 'Ungroup';
+
+  @override
+  String groupUngrouped(String name) {
+    return 'Ungrouped \"$name\"';
+  }
+
+  @override
+  String movedAlbumsToGroup(int n, String name) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'Moved $n albums to \"$name\"',
+      one: 'Moved 1 album to \"$name\"',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String removedAlbumsFromGroup(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'Removed $n albums from group',
+      one: 'Removed 1 album from group',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String albumsAlreadyInGroup(String name) {
+    return 'Already in \"$name\"';
+  }
+
+  @override
+  String get albumsAlreadyUngrouped => 'Already ungrouped';
+
+  @override
+  String get noAlbumsInGroup => 'No albums';
+
+  @override
+  String get newAlbumInGroup => 'New album in this group';
+
+  @override
+  String get moveUp => 'Move up';
+
+  @override
+  String get moveDown => 'Move down';
 }

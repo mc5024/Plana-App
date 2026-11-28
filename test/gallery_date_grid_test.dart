@@ -342,7 +342,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('下拉关闭全部相册后重新打开仍停在展开页和原滚动位置', (tester) async {
+  testWidgets('关闭全部相册后重新打开仍停在展开页和原滚动位置', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -396,7 +396,7 @@ void main() {
     await tester.pump();
     expect(photos.offset, closeTo(600, 1));
 
-    await tester.drag(find.text('全部相册'), const Offset(0, 700));
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('gallery-date-filter')), findsNothing);
     expect(find.text('历史'), findsOneWidget);
@@ -415,7 +415,7 @@ void main() {
 
     await tester.tap(find.byTooltip('回到相册'));
     await tester.pumpAndSettle();
-    await tester.drag(find.text('相册'), const Offset(0, 700));
+    await tester.tap(find.byIcon(Icons.arrow_back));
     await tester.pumpAndSettle();
     await tester.tap(find.text('历史'));
     await tester.pumpAndSettle();

@@ -9849,6 +9849,138 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'详情'**
   String get naiStatusDetails;
+
+  /// No description provided for @newAlbumGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'新建分组'**
+  String get newAlbumGroup;
+
+  /// No description provided for @renameAlbumGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'重命名分组'**
+  String get renameAlbumGroup;
+
+  /// No description provided for @albumGroupName.
+  ///
+  /// In zh, this message translates to:
+  /// **'分组名称'**
+  String get albumGroupName;
+
+  /// No description provided for @albumGroupNameInvalid.
+  ///
+  /// In zh, this message translates to:
+  /// **'请输入 1–40 个字符的分组名称'**
+  String get albumGroupNameInvalid;
+
+  /// No description provided for @albumGroupNameExists.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个分组名称已存在'**
+  String get albumGroupNameExists;
+
+  /// No description provided for @albumGroupDeleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'分组已被删除'**
+  String get albumGroupDeleted;
+
+  /// No description provided for @ungroupedAlbums.
+  ///
+  /// In zh, this message translates to:
+  /// **'未分组'**
+  String get ungroupedAlbums;
+
+  /// No description provided for @albumGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'分组'**
+  String get albumGroup;
+
+  /// No description provided for @moveToGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'移至分组'**
+  String get moveToGroup;
+
+  /// No description provided for @removeFromGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'移出分组'**
+  String get removeFromGroup;
+
+  /// No description provided for @ungroupQ.
+  ///
+  /// In zh, this message translates to:
+  /// **'解散「{name}」？'**
+  String ungroupQ(String name);
+
+  /// No description provided for @ungroupBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'只解散分组，里面的相册和图片都会保留。'**
+  String get ungroupBody;
+
+  /// No description provided for @ungroupAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'解散分组'**
+  String get ungroupAction;
+
+  /// No description provided for @groupUngrouped.
+  ///
+  /// In zh, this message translates to:
+  /// **'已解散「{name}」'**
+  String groupUngrouped(String name);
+
+  /// No description provided for @movedAlbumsToGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'已将 {n} 个相册移至「{name}」'**
+  String movedAlbumsToGroup(int n, String name);
+
+  /// No description provided for @removedAlbumsFromGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'已将 {n} 个相册移出分组'**
+  String removedAlbumsFromGroup(int n);
+
+  /// No description provided for @albumsAlreadyInGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'所选相册已在「{name}」'**
+  String albumsAlreadyInGroup(String name);
+
+  /// No description provided for @albumsAlreadyUngrouped.
+  ///
+  /// In zh, this message translates to:
+  /// **'所选相册尚未分组'**
+  String get albumsAlreadyUngrouped;
+
+  /// No description provided for @noAlbumsInGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂无相册'**
+  String get noAlbumsInGroup;
+
+  /// No description provided for @newAlbumInGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'在此分组新建相册'**
+  String get newAlbumInGroup;
+
+  /// No description provided for @moveUp.
+  ///
+  /// In zh, this message translates to:
+  /// **'上移'**
+  String get moveUp;
+
+  /// No description provided for @moveDown.
+  ///
+  /// In zh, this message translates to:
+  /// **'下移'**
+  String get moveDown;
 }
 
 class _AppLocalizationsDelegate

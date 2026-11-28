@@ -5595,4 +5595,80 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get naiStatusDetails => '详情';
+
+  @override
+  String get newAlbumGroup => '新建分组';
+
+  @override
+  String get renameAlbumGroup => '重命名分组';
+
+  @override
+  String get albumGroupName => '分组名称';
+
+  @override
+  String get albumGroupNameInvalid => '请输入 1–40 个字符的分组名称';
+
+  @override
+  String get albumGroupNameExists => '这个分组名称已存在';
+
+  @override
+  String get albumGroupDeleted => '分组已被删除';
+
+  @override
+  String get ungroupedAlbums => '未分组';
+
+  @override
+  String get albumGroup => '分组';
+
+  @override
+  String get moveToGroup => '移至分组';
+
+  @override
+  String get removeFromGroup => '移出分组';
+
+  @override
+  String ungroupQ(String name) {
+    return '解散「$name」？';
+  }
+
+  @override
+  String get ungroupBody => '只解散分组，里面的相册和图片都会保留。';
+
+  @override
+  String get ungroupAction => '解散分组';
+
+  @override
+  String groupUngrouped(String name) {
+    return '已解散「$name」';
+  }
+
+  @override
+  String movedAlbumsToGroup(int n, String name) {
+    return '已将 $n 个相册移至「$name」';
+  }
+
+  @override
+  String removedAlbumsFromGroup(int n) {
+    return '已将 $n 个相册移出分组';
+  }
+
+  @override
+  String albumsAlreadyInGroup(String name) {
+    return '所选相册已在「$name」';
+  }
+
+  @override
+  String get albumsAlreadyUngrouped => '所选相册尚未分组';
+
+  @override
+  String get noAlbumsInGroup => '暂无相册';
+
+  @override
+  String get newAlbumInGroup => '在此分组新建相册';
+
+  @override
+  String get moveUp => '上移';
+
+  @override
+  String get moveDown => '下移';
 }
