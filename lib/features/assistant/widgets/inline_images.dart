@@ -439,7 +439,7 @@ class _GridShotState extends ConsumerState<_GridShot> {
       onTapCancel: () => _press(false),
       onTap: () {
         ref.read(galleryProvider.notifier).select(r.id);
-        ref.read(shellIndexProvider.notifier).select(kTabGallery);
+        ref.read(shellIndexProvider.notifier).revealGallery();
       },
       onLongPressStart: (_) {
         _press(true);
@@ -528,7 +528,7 @@ class _Shot extends ConsumerWidget {
     return GestureDetector(
       onTap: () {
         ref.read(galleryProvider.notifier).select(result.id);
-        ref.read(shellIndexProvider.notifier).select(kTabGallery);
+        ref.read(shellIndexProvider.notifier).revealGallery();
       },
       child: bytes != null
           ? _Bitmap(bytes: bytes, size: size)

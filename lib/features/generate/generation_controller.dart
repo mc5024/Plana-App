@@ -1,8 +1,10 @@
 import '../../core/util/log.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
+
 import '../gallery/albums/album_models.dart';
 import '../gallery/albums/album_state.dart';
 
@@ -506,7 +508,7 @@ class GenerationNotifier extends Notifier<GenPool> {
       clearError: true,
     );
     if (firstOfBatch && !_inFlow) {
-      ref.read(shellIndexProvider.notifier).select(kTabGallery);
+      ref.read(shellIndexProvider.notifier).revealGallery();
     }
     final bg = BackgroundTask.begin('upscale');
     // 本地超分一张大图能跑好一阵(Real-ESRGAN 4× 在手机上几十秒):iOS 26 起切到
@@ -785,7 +787,7 @@ class GenerationNotifier extends Notifier<GenPool> {
         !_inFlow &&
         !stay &&
         !ref.read(tabletWorkspaceProvider)) {
-      ref.read(shellIndexProvider.notifier).select(kTabGallery);
+      ref.read(shellIndexProvider.notifier).revealGallery();
     }
 
     // 直连挑号时逐把问这一单免不免费;null = 落在哪把上都要扣点(见 [_freeOn])。
@@ -942,11 +944,7 @@ class GenerationNotifier extends Notifier<GenPool> {
         // 3. 角色参考:contain 处理底图(无编码调用,载荷层按模型 gate)
         final charRefs = await _processCharRefs(s);
         // 4. 拼载荷 + 流式生成
-        final preset = _applyPreset(
-          s,
-          await run.presets,
-          fixedTags: fixedTags,
-        );
+        final preset = _applyPreset(s, await run.presets, fixedTags: fixedTags);
         built = buildNaiPayload(
           preset.state,
           presetId: preset.presetId,
@@ -1385,11 +1383,7 @@ class GenerationNotifier extends Notifier<GenPool> {
         final charRefs = await _processCharRefs(s, serverFit: caps.charRefFit);
         final prepared = await _prepareVibes(s);
         final styleRefs = await _processKreaStyleRefs(s);
-        final preset = _applyPreset(
-          s,
-          await run.presets,
-          fixedTags: fixedTags,
-        );
+        final preset = _applyPreset(s, await run.presets, fixedTags: fixedTags);
         final params = buildBotParams(
           preset.state,
           seed: seed,

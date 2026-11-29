@@ -70,7 +70,7 @@ class _Img2ImgCardState extends ConsumerState<Img2ImgCard> {
   /// 为 null)—— 所以它的产物没有「按住对比」可看,那要有源图在库里才谈得上。
   void _inpaintExternal(Uint8List bytes) {
     ref.read(inpaintSessionProvider.notifier).open(imageBytes: bytes);
-    ref.read(shellIndexProvider.notifier).select(kTabGallery);
+    ref.read(shellIndexProvider.notifier).revealGallery();
   }
 
   /// 回编辑器接着涂。编辑器嵌在图库页里,所以要先切过去。
@@ -85,7 +85,7 @@ class _Img2ImgCardState extends ConsumerState<Img2ImgCard> {
           imageBytes: job.paste?.original ?? job.image,
           sourceId: job.sourceId,
         );
-    ref.read(shellIndexProvider.notifier).select(kTabGallery);
+    ref.read(shellIndexProvider.notifier).revealGallery();
   }
 
   @override

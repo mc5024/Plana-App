@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../core/ui/share_sheet.dart';
 
 import '../../core/store/app_stores.dart';
@@ -10,8 +11,7 @@ import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/fade_rise.dart';
 import '../generate/generation_controller.dart';
-import '../generate/widgets/common.dart' show hintSnack, sharedAxisRoute;
-import '../local_gallery/local_gallery_page.dart';
+import '../generate/widgets/common.dart' show hintSnack;
 import '../inpaint/inpaint_overlay.dart';
 import '../shell/shell_state.dart';
 import 'albums/album_state.dart';
@@ -34,10 +34,14 @@ import '../../l10n/l10n.dart';
 /// 图跟手走、松手吸附 —— 以前那套「raw pointer 认快滑 + 自己放一段推移动画」的
 /// 假翻页已删。shell 的 tab 横滑同时关掉了,横向手势这一层现在归画布独占。
 class GalleryPage extends ConsumerStatefulWidget {
-  const GalleryPage({super.key, this.tabletMode = false});
+  const GalleryPage({super.key, this.tabletMode = false, this.onShowWall});
 
   /// 横屏平板工作台:历史记录放到右侧可收起栏,把竖向空间完整留给画布。
   final bool tabletMode;
+
+  /// 横屏平板的图库页(见 TabletGalleryTab):大图之上还有一层整页瀑布流,
+  /// 给了它画布左上角就多一颗「回瀑布流」。工作台里那份画布不给。
+  final VoidCallback? onShowWall;
 
   @override
   ConsumerState<GalleryPage> createState() => _GalleryPageState();
@@ -341,25 +345,6 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
               height: selected?.height ?? 0,
             ),
           ),
-        // 本地图库是生成历史与外部导入作品的整理入口；放在画布顶部而不是
-        // 底部操作轨，避免和保存/重绘等对当前图片的动作混在一起。
-        if (!showGen)
-          Positioned(
-            top: 8,
-            right: 10,
-            child: Material(
-              color: context.scheme.surface.withValues(alpha: .9),
-              shape: const CircleBorder(),
-              elevation: 1.5,
-              child: IconButton(
-                tooltip: '本地图库',
-                icon: const Icon(Icons.folder_copy_outlined),
-                onPressed: () => Navigator.of(
-                  context,
-                ).push(sharedAxisRoute(const LocalGalleryPage())),
-              ),
-            ),
-          ),
         // 生成视角:预览层盖住分页画布。预览没有邻居语义,不参与翻页;
         // 它自带 opaque 命中行为,底下的 PageView 拿不到指针,不会误翻。
         // 撤层那一帧,page 0 画的是同一份终帧字节(入库与预览同引用,
@@ -379,6 +364,19 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
               child: selected != null
                   ? ResultChrome(result: selected)
                   : const SizedBox.shrink(),
+            ),
+          ),
+        // 回整页瀑布流(只有横屏平板的图库页有这一层)。放在画布左上角:
+        // 右侧是历史栏、下方是操作轨,左上角不压任何对当前图的操作。
+        if (widget.onShowWall case final onShowWall?)
+          Positioned(
+            top: 10,
+            left: 12,
+            child: _CanvasRoundButton(
+              key: const ValueKey('gallery-show-wall'),
+              tooltip: '瀑布流',
+              icon: Icons.dashboard_outlined,
+              onPressed: onShowWall,
             ),
           ),
         // 进度胶囊:渐显+上滑进 / 渐隐+下滑出
@@ -887,6 +885,7 @@ class _TabletHistoryRail extends StatelessWidget {
                   onPressed: onToggle,
                   icon: const Icon(Icons.chevron_left),
                 ),
+                const _AllWorksButton(),
                 const SizedBox(height: 8),
                 RotatedBox(
                   quarterTurns: 1,
@@ -917,6 +916,7 @@ class _TabletHistoryRail extends StatelessWidget {
                           ),
                         ),
                       ),
+                      const _AllWorksButton(),
                       IconButton(
                         tooltip: '收起历史记录',
                         onPressed: onToggle,
@@ -947,6 +947,47 @@ class _TabletHistoryRail extends StatelessWidget {
             ),
     );
   }
+}
+
+/// 画布上的圆形浮钮:半透明底 + 轻投影,压在图上也看得清。
+class _CanvasRoundButton extends StatelessWidget {
+  const _CanvasRoundButton({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: context.scheme.surface.withValues(alpha: .9),
+    shape: const CircleBorder(),
+    elevation: 1.5,
+    shadowColor: Colors.black.withValues(alpha: .35),
+    child: IconButton(
+      tooltip: tooltip,
+      icon: Icon(icon, size: 21),
+      onPressed: onPressed,
+    ),
+  );
+}
+
+/// 历史栏上打开「相册」面板(胶片条那颗「›」打开的同一个:相册、搜索、筛选、
+/// 多选都在那里,iPad 上默认瀑布流)。横屏平板没有胶片条,入口放在这里。
+class _AllWorksButton extends StatelessWidget {
+  const _AllWorksButton();
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    key: const ValueKey('tablet-history-all-works'),
+    tooltip: context.l10n.albums,
+    onPressed: () => showGalleryGrid(context),
+    icon: const Icon(Icons.grid_view_rounded, size: 21),
+  );
 }
 
 class _TabletHistoryItem extends StatelessWidget {

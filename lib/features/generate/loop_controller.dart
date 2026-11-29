@@ -69,7 +69,7 @@ class LoopNotifier extends Notifier<LoopStatus> {
     state = LoopStatus(active: true, total: total);
     // 手机只在开跑时切一次图库;平板首页已经常驻画布,留在三栏工作台。
     if (!ref.read(tabletWorkspaceProvider)) {
-      ref.read(shellIndexProvider.notifier).select(kTabGallery);
+      ref.read(shellIndexProvider.notifier).revealGallery();
     }
 
     final gen = ref.read(generationProvider.notifier);
