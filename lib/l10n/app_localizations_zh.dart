@@ -6095,4 +6095,302 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get clearAllAlbumsCloudNote => '已连接云端图库：云端的原图不会删，清空后图库会从云端重新拉回缩略图。';
+
+  @override
+  String stAvgShort(String v) {
+    return '均 $v';
+  }
+
+  @override
+  String stWeekdayShort(String d) {
+    String _temp0 = intl.Intl.selectLogic(d, {
+      '1': '一',
+      '2': '二',
+      '3': '三',
+      '4': '四',
+      '5': '五',
+      '6': '六',
+      '7': '日',
+      'other': '',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String stWeekdayLong(String d) {
+    String _temp0 = intl.Intl.selectLogic(d, {
+      '1': '周一',
+      '2': '周二',
+      '3': '周三',
+      '4': '周四',
+      '5': '周五',
+      '6': '周六',
+      '7': '周日',
+      'other': '',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String stMonthShort(String m) {
+    return '$m月';
+  }
+
+  @override
+  String stCalendarPicked(String date, String weekday, String n) {
+    return '$date $weekday · $n 张';
+  }
+
+  @override
+  String get stLess => '少';
+
+  @override
+  String get stMore => '多';
+
+  @override
+  String stScopeGens(String scope) {
+    return '$scope生图';
+  }
+
+  @override
+  String get stTrendDaily => '每日趋势';
+
+  @override
+  String get stTrendHourly => '分时趋势';
+
+  @override
+  String get stByImages => '张数';
+
+  @override
+  String get stByPoints => '点数';
+
+  @override
+  String stTip(String when, String images, String pts) {
+    return '$when · $images 张 · $pts 点';
+  }
+
+  @override
+  String stYesterdayN(String n) {
+    return '昨天 $n 张';
+  }
+
+  @override
+  String get stVsLastWeek => '较上周同期';
+
+  @override
+  String get stVsLastMonth => '较上月同期';
+
+  @override
+  String get stPrevNone => '上期无记录';
+
+  @override
+  String get stPointsSpent => '点数消耗';
+
+  @override
+  String get stUnitPts => '点';
+
+  @override
+  String stPtsN(String n) {
+    return '$n 点';
+  }
+
+  @override
+  String get stByActiveDays => '按有出图的天算';
+
+  @override
+  String get stByActiveSlots => '按有出图的时段算';
+
+  @override
+  String get stFreeImages => '免费张数';
+
+  @override
+  String stShareOf(String p) {
+    return '占 $p%';
+  }
+
+  @override
+  String get stAvgPrice => '每张均价';
+
+  @override
+  String get stPaidOnly => '只算付费的张';
+
+  @override
+  String stSampleNote(String n) {
+    return '只统计了其中 $n 张的明细';
+  }
+
+  @override
+  String get stModels => '模型分布';
+
+  @override
+  String get stNoModelInfo => '这些记录没带模型信息';
+
+  @override
+  String get stAllFree => '全是免费档';
+
+  @override
+  String get stOther => '其他';
+
+  @override
+  String get stNoGensRange => '这段时间还没有出图,分布分析会在有记录后出现';
+
+  @override
+  String get stCanvas => '画幅与参数';
+
+  @override
+  String get stPortrait => '竖图';
+
+  @override
+  String get stLandscape => '横图';
+
+  @override
+  String get stSquare => '方图';
+
+  @override
+  String get stTopSizes => '常用分辨率';
+
+  @override
+  String stAvgSteps(String n) {
+    return '平均 $n 步';
+  }
+
+  @override
+  String stImg2imgShare(String p) {
+    return '图生图 / 重绘 $p%';
+  }
+
+  @override
+  String stCharRefShare(String p) {
+    return '角色参考 $p%';
+  }
+
+  @override
+  String get stHours => '出图时段';
+
+  @override
+  String stPeakHour(String h) {
+    return '最常在 $h 点';
+  }
+
+  @override
+  String stHourTip(String from, String to, String n) {
+    return '$from–$to · $n 张';
+  }
+
+  @override
+  String get stSpend => '点数去向';
+
+  @override
+  String get stSpendGen => '生成';
+
+  @override
+  String get stCalendar => '活跃日历';
+
+  @override
+  String stStreak(int n) {
+    return '连续 $n 天';
+  }
+
+  @override
+  String stCalendarSummary(int weeks, int active, int longest) {
+    return '近 $weeks 周活跃 $active 天 · 最长连续 $longest 天';
+  }
+
+  @override
+  String get stAllTime => '累计';
+
+  @override
+  String get stTotalImages => '累计生图';
+
+  @override
+  String get stTotalPts => '累计点数';
+
+  @override
+  String get stGalleryEntry => '图库分析';
+
+  @override
+  String get stGalleryEntrySub => '模型 · 尺寸 · 创作日历 · 常用词';
+
+  @override
+  String get stGalleryTitle => '图库分析';
+
+  @override
+  String get stRefresh => '刷新';
+
+  @override
+  String get stLoadFailed => '统计加载失败';
+
+  @override
+  String get stWorks => '作品';
+
+  @override
+  String get stStorage => '占用';
+
+  @override
+  String get stWithParams => '带参数';
+
+  @override
+  String get stSavedToPhotos => '已存相册';
+
+  @override
+  String get stFavorites => '收藏';
+
+  @override
+  String get stImported => '外部导入';
+
+  @override
+  String get stGenerated => '生成';
+
+  @override
+  String get stSamplers => '采样器';
+
+  @override
+  String get stTopTags => '常用词';
+
+  @override
+  String get stTopTagsNote => '按正向提示词统计,权重和括号已去掉';
+
+  @override
+  String get stCreationCalendar => '创作日历';
+
+  @override
+  String get stProcessing => '后期处理';
+
+  @override
+  String get stUpscaled => '超分';
+
+  @override
+  String get stInpainted => '重绘';
+
+  @override
+  String get stCensored => '打码';
+
+  @override
+  String get stWithChars => '多角色';
+
+  @override
+  String get stWithVibes => '用了 Vibe';
+
+  @override
+  String stAvgCfg(String v) {
+    return '平均 CFG $v';
+  }
+
+  @override
+  String get stNoGallery => '图库里还没有作品';
+
+  @override
+  String stWorksN(String n) {
+    return '$n 件';
+  }
+
+  @override
+  String stPrevPts(String n) {
+    return '上期同期 $n';
+  }
+
+  @override
+  String stPrevPtsToday(String n) {
+    return '昨天 $n';
+  }
 }

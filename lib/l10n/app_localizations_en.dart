@@ -6643,4 +6643,319 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get clearAllAlbumsCloudNote =>
       'Cloud gallery is connected: originals in the cloud stay, and the gallery will reload their thumbnails from the cloud after clearing.';
+
+  @override
+  String stAvgShort(String v) {
+    return 'avg $v';
+  }
+
+  @override
+  String stWeekdayShort(String d) {
+    String _temp0 = intl.Intl.selectLogic(d, {
+      '1': 'M',
+      '2': 'T',
+      '3': 'W',
+      '4': 'T',
+      '5': 'F',
+      '6': 'S',
+      '7': 'S',
+      'other': '',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String stWeekdayLong(String d) {
+    String _temp0 = intl.Intl.selectLogic(d, {
+      '1': 'Mon',
+      '2': 'Tue',
+      '3': 'Wed',
+      '4': 'Thu',
+      '5': 'Fri',
+      '6': 'Sat',
+      '7': 'Sun',
+      'other': '',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String stMonthShort(String m) {
+    String _temp0 = intl.Intl.selectLogic(m, {
+      '1': 'Jan',
+      '2': 'Feb',
+      '3': 'Mar',
+      '4': 'Apr',
+      '5': 'May',
+      '6': 'Jun',
+      '7': 'Jul',
+      '8': 'Aug',
+      '9': 'Sep',
+      '10': 'Oct',
+      '11': 'Nov',
+      '12': 'Dec',
+      'other': '$m',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String stCalendarPicked(String date, String weekday, String n) {
+    return '$weekday $date · $n images';
+  }
+
+  @override
+  String get stLess => 'Less';
+
+  @override
+  String get stMore => 'More';
+
+  @override
+  String stScopeGens(String scope) {
+    return 'Images · $scope';
+  }
+
+  @override
+  String get stTrendDaily => 'Daily trend';
+
+  @override
+  String get stTrendHourly => 'Hourly trend';
+
+  @override
+  String get stByImages => 'Images';
+
+  @override
+  String get stByPoints => 'Anlas';
+
+  @override
+  String stTip(String when, String images, String pts) {
+    return '$when · $images img · $pts Anlas';
+  }
+
+  @override
+  String stYesterdayN(String n) {
+    return 'Yesterday $n';
+  }
+
+  @override
+  String get stVsLastWeek => 'vs last week';
+
+  @override
+  String get stVsLastMonth => 'vs last month';
+
+  @override
+  String get stPrevNone => 'none before';
+
+  @override
+  String get stPointsSpent => 'Anlas Spent';
+
+  @override
+  String get stUnitPts => 'Anlas';
+
+  @override
+  String stPtsN(String n) {
+    return '$n Anlas';
+  }
+
+  @override
+  String get stByActiveDays => 'Over active days';
+
+  @override
+  String get stByActiveSlots => 'Over active slots';
+
+  @override
+  String get stFreeImages => 'Free Images';
+
+  @override
+  String stShareOf(String p) {
+    return '$p% of total';
+  }
+
+  @override
+  String get stAvgPrice => 'Avg per Image';
+
+  @override
+  String get stPaidOnly => 'Paid images only';
+
+  @override
+  String stSampleNote(String n) {
+    return 'Based on $n itemized images';
+  }
+
+  @override
+  String get stModels => 'Models';
+
+  @override
+  String get stNoModelInfo => 'No model info in these records';
+
+  @override
+  String get stAllFree => 'All free';
+
+  @override
+  String get stOther => 'Other';
+
+  @override
+  String get stNoGensRange =>
+      'No images in this period yet. Breakdowns appear once you generate.';
+
+  @override
+  String get stCanvas => 'Canvas & Params';
+
+  @override
+  String get stPortrait => 'Portrait';
+
+  @override
+  String get stLandscape => 'Landscape';
+
+  @override
+  String get stSquare => 'Square';
+
+  @override
+  String get stTopSizes => 'Top sizes';
+
+  @override
+  String stAvgSteps(String n) {
+    return 'Avg $n steps';
+  }
+
+  @override
+  String stImg2imgShare(String p) {
+    return 'Img2img / inpaint $p%';
+  }
+
+  @override
+  String stCharRefShare(String p) {
+    return 'Char ref $p%';
+  }
+
+  @override
+  String get stHours => 'Time of Day';
+
+  @override
+  String stPeakHour(String h) {
+    return 'Peak at $h:00';
+  }
+
+  @override
+  String stHourTip(String from, String to, String n) {
+    return '$from–$to · $n images';
+  }
+
+  @override
+  String get stSpend => 'Where Anlas Went';
+
+  @override
+  String get stSpendGen => 'Generation';
+
+  @override
+  String get stCalendar => 'Activity';
+
+  @override
+  String stStreak(int n) {
+    return '$n-day streak';
+  }
+
+  @override
+  String stCalendarSummary(int weeks, int active, int longest) {
+    return '$active active days in $weeks weeks · best streak $longest';
+  }
+
+  @override
+  String get stAllTime => 'All Time';
+
+  @override
+  String get stTotalImages => 'Images';
+
+  @override
+  String get stTotalPts => 'Anlas';
+
+  @override
+  String get stGalleryEntry => 'Gallery Insights';
+
+  @override
+  String get stGalleryEntrySub => 'Models · sizes · calendar · top tags';
+
+  @override
+  String get stGalleryTitle => 'Gallery Insights';
+
+  @override
+  String get stRefresh => 'Refresh';
+
+  @override
+  String get stLoadFailed => 'Couldn\'t load stats';
+
+  @override
+  String get stWorks => 'Works';
+
+  @override
+  String get stStorage => 'Storage';
+
+  @override
+  String get stWithParams => 'With params';
+
+  @override
+  String get stSavedToPhotos => 'Saved to Photos';
+
+  @override
+  String get stFavorites => 'Favorites';
+
+  @override
+  String get stImported => 'Imported';
+
+  @override
+  String get stGenerated => 'Generated';
+
+  @override
+  String get stSamplers => 'Samplers';
+
+  @override
+  String get stTopTags => 'Top tags';
+
+  @override
+  String get stTopTagsNote =>
+      'From positive prompts, weights and brackets removed';
+
+  @override
+  String get stCreationCalendar => 'Creation calendar';
+
+  @override
+  String get stProcessing => 'Post-processing';
+
+  @override
+  String get stUpscaled => 'Upscaled';
+
+  @override
+  String get stInpainted => 'Inpainted';
+
+  @override
+  String get stCensored => 'Censored';
+
+  @override
+  String get stWithChars => 'Characters';
+
+  @override
+  String get stWithVibes => 'With Vibe';
+
+  @override
+  String stAvgCfg(String v) {
+    return 'Avg CFG $v';
+  }
+
+  @override
+  String get stNoGallery => 'No works in the gallery yet';
+
+  @override
+  String stWorksN(String n) {
+    return '$n';
+  }
+
+  @override
+  String stPrevPts(String n) {
+    return 'Prev. period $n';
+  }
+
+  @override
+  String stPrevPtsToday(String n) {
+    return 'Yesterday $n';
+  }
 }

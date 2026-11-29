@@ -4,6 +4,7 @@ import '../../core/auth/bot_session_store.dart';
 import '../../core/net/backend_client.dart';
 import '../../core/net/nai_client.dart' show NaiUsage;
 import '../../l10n/l10n.dart';
+import 'stats_breakdown.dart';
 
 export '../../core/net/anlas_provider.dart' show walletSummaryProvider;
 
@@ -107,6 +108,44 @@ final dayCallsProvider = FutureProvider.autoDispose
         ),
       ),
     );
+
+/// 当前范围的逐笔生成(Bot),给统计页的模型 / 画幅 / 时段分布用。
+/// 服务端单次最多 [kBotCallsCap] 条;拿满了就标 truncated,卡片上注明。
+final rangeCallsProvider = FutureProvider.autoDispose
+    .family<UsageSample?, String>(
+      (ref, range) => _withSession(ref, (c, sid) async {
+        final w = rangeWindow(range, DateTime.now());
+        final calls = await c.callRecords(
+          sessionId: sid,
+          from: w.start,
+          to: w.end,
+        );
+        return UsageSample(
+          UsageBreakdown.of(calls.map(UsageRecord.fromCall)),
+          truncated: calls.length >= kBotCallsCap,
+        );
+      }),
+    );
+
+/// 上一期同期(见 [prevWindow])的张数与点数(Bot)。服务端没有「上期」口径的
+/// 汇总端点,只能拿逐笔现数;拿满上限就数不准,返回 null,页面不画变化。
+final prevPeriodProvider = FutureProvider.autoDispose
+    .family<({int images, int pts})?, String>((ref, range) async {
+      final r = await _withSession(ref, (c, sid) async {
+        final w = prevWindow(range, DateTime.now());
+        final calls = await c.callRecords(
+          sessionId: sid,
+          from: w.start,
+          to: w.end,
+        );
+        if (calls.length >= kBotCallsCap) return null;
+        return (
+          images: calls.length,
+          pts: calls.fold(0, (s, x) => s + x.anlas),
+        );
+      });
+      return r;
+    });
 
 /// 共享号池的 NAI 官方额度(全平台水位)。**公开端点,不要会话** —— 所以不走
 /// [_withSession];全平台统计页在没授权时本来就整页不可见,不必再挡一道。

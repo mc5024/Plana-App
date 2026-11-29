@@ -6096,4 +6096,302 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get clearAllAlbumsCloudNote => '已连接云端图库：云端的原图不会删，清空后图库会从云端重新拉回缩略图。';
+
+  @override
+  String stAvgShort(String v) {
+    return '平均 $v';
+  }
+
+  @override
+  String stWeekdayShort(String d) {
+    String _temp0 = intl.Intl.selectLogic(d, {
+      '1': '月',
+      '2': '火',
+      '3': '水',
+      '4': '木',
+      '5': '金',
+      '6': '土',
+      '7': '日',
+      'other': '',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String stWeekdayLong(String d) {
+    String _temp0 = intl.Intl.selectLogic(d, {
+      '1': '月',
+      '2': '火',
+      '3': '水',
+      '4': '木',
+      '5': '金',
+      '6': '土',
+      '7': '日',
+      'other': '',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String stMonthShort(String m) {
+    return '$m月';
+  }
+
+  @override
+  String stCalendarPicked(String date, String weekday, String n) {
+    return '$date（$weekday）· $n 枚';
+  }
+
+  @override
+  String get stLess => '少';
+
+  @override
+  String get stMore => '多';
+
+  @override
+  String stScopeGens(String scope) {
+    return '$scopeの生成';
+  }
+
+  @override
+  String get stTrendDaily => '日別の推移';
+
+  @override
+  String get stTrendHourly => '時間別の推移';
+
+  @override
+  String get stByImages => '枚数';
+
+  @override
+  String get stByPoints => 'Anlas';
+
+  @override
+  String stTip(String when, String images, String pts) {
+    return '$when · $images 枚 · $pts Anlas';
+  }
+
+  @override
+  String stYesterdayN(String n) {
+    return '昨日 $n 枚';
+  }
+
+  @override
+  String get stVsLastWeek => '先週同期比';
+
+  @override
+  String get stVsLastMonth => '先月同期比';
+
+  @override
+  String get stPrevNone => '前期なし';
+
+  @override
+  String get stPointsSpent => 'Anlas 消費';
+
+  @override
+  String get stUnitPts => 'Anlas';
+
+  @override
+  String stPtsN(String n) {
+    return '$n Anlas';
+  }
+
+  @override
+  String get stByActiveDays => '稼働日ベース';
+
+  @override
+  String get stByActiveSlots => '稼働時間帯ベース';
+
+  @override
+  String get stFreeImages => '無料枚数';
+
+  @override
+  String stShareOf(String p) {
+    return '全体の $p%';
+  }
+
+  @override
+  String get stAvgPrice => '1枚あたり';
+
+  @override
+  String get stPaidOnly => '有料分のみ';
+
+  @override
+  String stSampleNote(String n) {
+    return '明細のある $n 枚で集計';
+  }
+
+  @override
+  String get stModels => 'モデル内訳';
+
+  @override
+  String get stNoModelInfo => 'モデル情報がありません';
+
+  @override
+  String get stAllFree => 'すべて無料';
+
+  @override
+  String get stOther => 'その他';
+
+  @override
+  String get stNoGensRange => 'この期間の生成はまだありません。生成すると内訳が表示されます。';
+
+  @override
+  String get stCanvas => 'サイズとパラメータ';
+
+  @override
+  String get stPortrait => '縦長';
+
+  @override
+  String get stLandscape => '横長';
+
+  @override
+  String get stSquare => '正方形';
+
+  @override
+  String get stTopSizes => 'よく使うサイズ';
+
+  @override
+  String stAvgSteps(String n) {
+    return '平均 $n ステップ';
+  }
+
+  @override
+  String stImg2imgShare(String p) {
+    return 'img2img / インペイント $p%';
+  }
+
+  @override
+  String stCharRefShare(String p) {
+    return 'キャラ参照 $p%';
+  }
+
+  @override
+  String get stHours => '時間帯';
+
+  @override
+  String stPeakHour(String h) {
+    return 'ピーク $h 時';
+  }
+
+  @override
+  String stHourTip(String from, String to, String n) {
+    return '$from–$to · $n 枚';
+  }
+
+  @override
+  String get stSpend => 'Anlas の内訳';
+
+  @override
+  String get stSpendGen => '生成';
+
+  @override
+  String get stCalendar => 'アクティビティ';
+
+  @override
+  String stStreak(int n) {
+    return '$n 日連続';
+  }
+
+  @override
+  String stCalendarSummary(int weeks, int active, int longest) {
+    return '直近 $weeks 週で $active 日 · 最長 $longest 日連続';
+  }
+
+  @override
+  String get stAllTime => '累計';
+
+  @override
+  String get stTotalImages => '生成枚数';
+
+  @override
+  String get stTotalPts => 'Anlas';
+
+  @override
+  String get stGalleryEntry => 'ギャラリー分析';
+
+  @override
+  String get stGalleryEntrySub => 'モデル・サイズ・カレンダー・よく使うタグ';
+
+  @override
+  String get stGalleryTitle => 'ギャラリー分析';
+
+  @override
+  String get stRefresh => '更新';
+
+  @override
+  String get stLoadFailed => '統計を読み込めませんでした';
+
+  @override
+  String get stWorks => '作品';
+
+  @override
+  String get stStorage => '使用容量';
+
+  @override
+  String get stWithParams => 'パラメータあり';
+
+  @override
+  String get stSavedToPhotos => '写真に保存済み';
+
+  @override
+  String get stFavorites => 'お気に入り';
+
+  @override
+  String get stImported => 'インポート';
+
+  @override
+  String get stGenerated => '生成';
+
+  @override
+  String get stSamplers => 'サンプラー';
+
+  @override
+  String get stTopTags => 'よく使うタグ';
+
+  @override
+  String get stTopTagsNote => 'ポジティブプロンプトから集計（重み・括弧は除外）';
+
+  @override
+  String get stCreationCalendar => '制作カレンダー';
+
+  @override
+  String get stProcessing => '後処理';
+
+  @override
+  String get stUpscaled => 'アップスケール';
+
+  @override
+  String get stInpainted => 'インペイント';
+
+  @override
+  String get stCensored => 'モザイク';
+
+  @override
+  String get stWithChars => 'キャラクター';
+
+  @override
+  String get stWithVibes => 'Vibe 使用';
+
+  @override
+  String stAvgCfg(String v) {
+    return '平均 CFG $v';
+  }
+
+  @override
+  String get stNoGallery => 'ギャラリーにまだ作品がありません';
+
+  @override
+  String stWorksN(String n) {
+    return '$n 件';
+  }
+
+  @override
+  String stPrevPts(String n) {
+    return '前期同期 $n';
+  }
+
+  @override
+  String stPrevPtsToday(String n) {
+    return '昨日 $n';
+  }
 }
