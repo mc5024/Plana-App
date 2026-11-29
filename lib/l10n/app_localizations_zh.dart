@@ -5703,10 +5703,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get toolReadWebpage => '读网页';
 
   @override
-  String get agentScopeTitle => 'AI 能改什么';
+  String get agentScopeTitle => 'AI 能看、能改什么';
 
   @override
-  String get agentScopeNote => '关掉的内容 AI 只看不改，导入和生成时照创作页原样';
+  String get agentScopeNote => 'AI 改不了的内容，导入和生成时都照创作页原样';
 
   @override
   String get agentScopePositive => '正面提示词';
@@ -5728,6 +5728,21 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get agentScopeBatchNote => 'AI 可以一次排好多张或多个变体，要花点数时先问你';
+
+  @override
+  String get agentAccessEdit => '可改';
+
+  @override
+  String get agentAccessView => '只看';
+
+  @override
+  String get agentAccessHidden => '隐藏';
+
+  @override
+  String get agentAccessViewNote => 'AI 看得见，但不能改';
+
+  @override
+  String get agentAccessHiddenNote => '不发给 AI，也不让它改';
 
   @override
   String get webSearchSource => '搜索源';

@@ -10027,13 +10027,13 @@ abstract class AppLocalizations {
   /// No description provided for @agentScopeTitle.
   ///
   /// In zh, this message translates to:
-  /// **'AI 能改什么'**
+  /// **'AI 能看、能改什么'**
   String get agentScopeTitle;
 
   /// No description provided for @agentScopeNote.
   ///
   /// In zh, this message translates to:
-  /// **'关掉的内容 AI 只看不改，导入和生成时照创作页原样'**
+  /// **'AI 改不了的内容，导入和生成时都照创作页原样'**
   String get agentScopeNote;
 
   /// No description provided for @agentScopePositive.
@@ -10077,6 +10077,36 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'AI 可以一次排好多张或多个变体，要花点数时先问你'**
   String get agentScopeBatchNote;
+
+  /// No description provided for @agentAccessEdit.
+  ///
+  /// In zh, this message translates to:
+  /// **'可改'**
+  String get agentAccessEdit;
+
+  /// No description provided for @agentAccessView.
+  ///
+  /// In zh, this message translates to:
+  /// **'只看'**
+  String get agentAccessView;
+
+  /// No description provided for @agentAccessHidden.
+  ///
+  /// In zh, this message translates to:
+  /// **'隐藏'**
+  String get agentAccessHidden;
+
+  /// No description provided for @agentAccessViewNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'AI 看得见，但不能改'**
+  String get agentAccessViewNote;
+
+  /// No description provided for @agentAccessHiddenNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'不发给 AI，也不让它改'**
+  String get agentAccessHiddenNote;
 
   /// No description provided for @webSearchSource.
   ///

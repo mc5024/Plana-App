@@ -219,6 +219,14 @@ const _publicLibraryWait = Duration(seconds: 5);
 /// 等后端图像模型列表最多多久,过了只看自定义接口。
 const _imageChannelsWait = Duration(seconds: 5);
 
+/// 发问那一刻的编辑范围:不让改的([ToolSettings.locked])、其中不给看的,和当时画布
+/// 的完整一份(锁着的提示词在提议上照它显示,只留在本机)。
+typedef _Scope = ({
+  Set<AgentField> locked,
+  Set<AgentField> hidden,
+  CanvasSnapshot keep,
+});
+
 class AssistantController extends Notifier<AssistantState> {
   StreamSubscription<AgentEvent>? _sub;
 
@@ -505,15 +513,19 @@ class AssistantController extends Notifier<AssistantState> {
     } catch (_) {
       toolSettings = const ToolSettings();
     }
-    // 画布是空的就当没勾 —— 记在消息上的也是这个结果。锁了提示词的某一样时
-    // 画布自动带上:AI 得看见它不能改的是什么,才能原样留着
+    // 画布是空的就当没勾 —— 记在消息上的也是这个结果。提示词有一样设成「只看」时
+    // 画布自动带上:AI 得看见它不能改的是什么,才能原样留着。设成「隐藏」的从画布里
+    // 整个拿掉,也不再拉着画布一起发;只剩隐藏的内容时等于没画布。
     final g = ref.read(generateProvider);
-    final lockedPrompt = const [
-      AgentField.positive,
-      AgentField.negative,
-      AgentField.characters,
-    ].any(toolSettings.lockedFields.contains);
-    final canvas = (withCanvas || lockedPrompt) && canvasHasContent(g);
+    final locked = toolSettings.locked;
+    final hidden = toolSettings.hiddenFields;
+    final viewOnly = kPromptFields.any(
+      (f) => locked.contains(f) && !hidden.contains(f),
+    );
+    final canvas =
+        (withCanvas || viewOnly) && canvasHasContent(g, hidden: hidden);
+    // 锁着的提示词照创作页:结果卡上就显示发问时这份(隐藏的那几样也在这里,只留在本机)
+    final scope = (locked: locked, hidden: hidden, keep: canvasSnapshotOf(g));
     // 回复回来时人可能已经切去别的画布,自动导入 / 出图只对发问时这张生效
     final sourceCanvasId = ref.read(canvasWorkspaceProvider).activeId;
     final picked = state.mode;
@@ -612,8 +624,8 @@ class AssistantController extends Notifier<AssistantState> {
       'no_draw': noDraw,
       'tools': [for (final t in enabledTools(toolSettings)) t.name],
       'oc_placeholders': toolSettings.ocPlaceholders,
-      if (toolSettings.lockedFields.isNotEmpty)
-        'locked': [for (final f in toolSettings.lockedFields) f.name],
+      if (locked.isNotEmpty) 'locked': [for (final f in locked) f.name],
+      if (hidden.isNotEmpty) 'hidden': [for (final f in hidden) f.name],
       'history_turns': settings.historyTurns,
       'retries': settings.retries,
       'retry_strip_image': settings.retryStripImage,
@@ -628,7 +640,7 @@ class AssistantController extends Notifier<AssistantState> {
       userText: trimmed,
       images: images,
       history: history,
-      canvas: canvas ? canvasSnapshotOf(g) : null,
+      canvas: canvas ? canvasSnapshotOf(g, hidden: hidden) : null,
       imageModel: imageModel,
       customRules: custom,
       modeKeys: modeKeys,
@@ -643,7 +655,8 @@ class AssistantController extends Notifier<AssistantState> {
       rerolls: settings.rerolls,
       refusalKeywords: settings.refusalKeywords,
       prefixPrompt: settings.prefixPrompt,
-      locked: toolSettings.lockedFields,
+      locked: locked,
+      hidden: hidden,
       canvasWidth: g.params.width,
       canvasHeight: g.params.height,
     );
@@ -698,7 +711,7 @@ class AssistantController extends Notifier<AssistantState> {
                   picked,
                   noDraw,
                   sourceCanvasId,
-                  toolSettings.lockedFields,
+                  scope,
                 );
             }
           },
@@ -773,19 +786,32 @@ class AssistantController extends Notifier<AssistantState> {
   }
 
   /// 一轮产出 → 提议:画师负面补进去,锁着的字段记下来,要花点数的标成等用户点头。
-  DrawProposal _proposalOf(AgentResult r, Set<AgentField> locked) {
+  ///
+  /// 锁着的提示词导入 / 生成时照创作页,提议上也显示发问时画布那份([_Scope.keep]):
+  /// 隐藏的一律用画布的(模型没见过,写了也是瞎写),只看的模型留空才补。
+  DrawProposal _proposalOf(AgentResult r, _Scope scope) {
+    final _Scope(:locked, :hidden, :keep) = scope;
     final artists = _libArtists();
     DrawProposal withNeg(DrawProposal p) =>
         p.copyWith(negative: withArtistNegatives(p, artists));
+    bool fromCanvas(AgentField f, bool aiEmpty) =>
+        hidden.contains(f) || (locked.contains(f) && aiEmpty);
+    String text(AgentField f, String ai, String canvas) =>
+        fromCanvas(f, ai.trim().isEmpty) ? canvas : ai;
+    final keepChars = [
+      for (final c in keep.characters) AgentCharacter.fromJson(c),
+    ];
+    List<AgentCharacter> chars(List<AgentCharacter> ai) =>
+        fromCanvas(AgentField.characters, ai.isEmpty) ? keepChars : ai;
     final size = locked.contains(AgentField.size)
         ? null
         : parseDrawSize(r.size);
     final batch = !locked.contains(AgentField.batch);
     var p = withNeg(
       DrawProposal(
-        positive: r.positive,
-        negative: r.negative,
-        characters: r.characters,
+        positive: text(AgentField.positive, r.positive, keep.positive),
+        negative: text(AgentField.negative, r.negative, keep.negative),
+        characters: chars(r.characters),
         width: size?.$1 ?? 0,
         height: size?.$2 ?? 0,
         count: batch ? r.count.clamp(1, kMaxAgentBatch) : 1,
@@ -794,13 +820,22 @@ class AssistantController extends Notifier<AssistantState> {
             for (final v in r.variants.take(kMaxAgentBatch))
               withNeg(
                 DrawProposal(
-                  positive: v.positive,
-                  negative: v.negative,
-                  characters: v.characters,
+                  positive: text(
+                    AgentField.positive,
+                    v.positive,
+                    keep.positive,
+                  ),
+                  negative: text(
+                    AgentField.negative,
+                    v.negative,
+                    keep.negative,
+                  ),
+                  characters: chars(v.characters),
                 ),
               ),
         ],
         locked: locked,
+        hidden: hidden,
       ),
     );
     // 总张数夹在上限内:变体多了就少抽几次
@@ -814,6 +849,7 @@ class AssistantController extends Notifier<AssistantState> {
         count: max(1, kMaxAgentBatch ~/ p.frames.length),
         variants: p.variants,
         locked: p.locked,
+        hidden: p.hidden,
       );
     }
     return _needsApproval(p) ? p.copyWith(approval: Approval.pending) : p;
@@ -856,11 +892,11 @@ class AssistantController extends Notifier<AssistantState> {
     AssistantMode mode,
     bool noDraw,
     String sourceCanvasId,
-    Set<AgentField> locked,
+    _Scope scope,
   ) {
     LiveProgress.instance.endAssistant(success: true, keep: !_appForeground);
     // 产出先当成一份「提议」挂在这条消息上,用户在结果卡上点「导入」才落地。
-    final draw = r.hasDraw ? _proposalOf(r, locked) : null;
+    final draw = r.hasDraw ? _proposalOf(r, scope) : null;
     // 只问了一句、没写正文的:正文空着,问题在提问卡上
     final text = r.replyText.trim().isNotEmpty
         ? r.replyText.trim()

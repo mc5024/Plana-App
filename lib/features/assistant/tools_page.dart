@@ -82,7 +82,7 @@ class _ToolCard extends ConsumerWidget {
   }
 }
 
-/// 「AI 能改什么」:一项一个开关,关掉的 AI 只看不改。
+/// 「AI 能看、能改什么」:提示词三样一项三档(可改 / 只看 / 隐藏),尺寸与连出一项一个开关。
 class _ScopeCard extends ConsumerWidget {
   const _ScopeCard({required this.settings});
 
@@ -92,10 +92,12 @@ class _ScopeCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final n = ref.read(toolSettingsProvider.notifier);
     final l = context.l10n;
+    final prompts = <(AgentField, String)>[
+      (AgentField.positive, l.agentScopePositive),
+      (AgentField.negative, l.agentScopeNegative),
+      (AgentField.characters, l.agentScopeCharacters),
+    ];
     final rows = <(AgentField, String, String?)>[
-      (AgentField.positive, l.agentScopePositive, null),
-      (AgentField.negative, l.agentScopeNegative, null),
-      (AgentField.characters, l.agentScopeCharacters, null),
       (AgentField.size, l.agentScopeSize, l.agentScopeSizeNote),
       (AgentField.batch, l.agentScopeBatch, l.agentScopeBatchNote),
     ];
@@ -132,6 +134,12 @@ class _ScopeCard extends ConsumerWidget {
         ),
       ),
       options: [
+        for (final (f, title) in prompts)
+          _AccessRow(
+            title: title,
+            value: settings.access(f),
+            onChanged: (a) => n.setAccess(f, a),
+          ),
         for (final (f, title, note) in rows)
           _SubRow(
             title: title,
@@ -141,6 +149,184 @@ class _ScopeCard extends ConsumerWidget {
             onChanged: (v) => n.setField(f, v),
           ),
       ],
+    );
+  }
+}
+
+/// 提示词一项:左边名字(选了只看 / 隐藏时下面补一句这一档意味着什么),右边三档。
+class _AccessRow extends StatelessWidget {
+  const _AccessRow({
+    required this.title,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String title;
+  final FieldAccess value;
+  final ValueChanged<FieldAccess> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final scheme = context.scheme;
+    final note = switch (value) {
+      FieldAccess.edit => null,
+      FieldAccess.view => l.agentAccessViewNote,
+      FieldAccess.hidden => l.agentAccessHiddenNote,
+    };
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: _optionMinHeight),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 8, 10, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    style: context.texts.bodyMedium!.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  // 换档:旧的那句先淡走,新的浮上来,行高跟着弹簧收放
+                  AnimatedSize(
+                    duration: Motion.reduced(context)
+                        ? Duration.zero
+                        : Motion.medium,
+                    curve: Motion.emphasized,
+                    alignment: Alignment.topLeft,
+                    child: AnimatedSwitcher(
+                      duration: Motion.medium,
+                      reverseDuration: Motion.quick,
+                      switchInCurve: const Interval(
+                        .3,
+                        1,
+                        curve: Motion.emphasized,
+                      ),
+                      transitionBuilder: FadeRise.transition(dy: .3),
+                      layoutBuilder: (current, previous) => Stack(
+                        alignment: Alignment.topLeft,
+                        children: [...previous, ?current],
+                      ),
+                      child: note == null
+                          ? const SizedBox(key: ValueKey('none'), width: 0)
+                          : Padding(
+                              key: ValueKey(value),
+                              padding: const EdgeInsets.only(top: 1),
+                              child: Text(
+                                note,
+                                style: context.texts.labelSmall!.copyWith(
+                                  color: scheme.outline,
+                                ),
+                              ),
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            _AccessSegments(value: value, onChanged: onChanged),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 三档分段:凹槽底、实心主色的滑块,换档时滑块以弹簧滑过去,文字颜色跟着渐变。
+/// 「减弱动态效果」开着时滑块不滑,直接落到新的一格(颜色照旧渐变)。
+class _AccessSegments extends StatelessWidget {
+  const _AccessSegments({required this.value, required this.onChanged});
+
+  final FieldAccess value;
+  final ValueChanged<FieldAccess> onChanged;
+
+  static const _h = 32.0;
+  static const _segW = 48.0;
+  static const _inset = 2.0;
+
+  void _pick(FieldAccess a) {
+    if (a == value) return;
+    Haptics.selection();
+    onChanged(a);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final scheme = context.scheme;
+    final labels = {
+      FieldAccess.edit: l.agentAccessEdit,
+      FieldAccess.view: l.agentAccessView,
+      FieldAccess.hidden: l.agentAccessHidden,
+    };
+    final i = FieldAccess.values.indexOf(value);
+    return Semantics(
+      container: true,
+      child: Container(
+        height: _h,
+        width: _segW * FieldAccess.values.length + _inset * 2,
+        padding: const EdgeInsets.all(_inset),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(_h / 2),
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            AnimatedAlign(
+              duration: Motion.reduced(context) ? Duration.zero : Motion.medium,
+              curve: Motion.snappy,
+              alignment: Alignment(
+                -1 + 2 * i / (FieldAccess.values.length - 1),
+                0,
+              ),
+              child: Container(
+                width: _segW,
+                height: _h - _inset * 2,
+                decoration: BoxDecoration(
+                  color: scheme.primary,
+                  borderRadius: BorderRadius.circular((_h - _inset * 2) / 2),
+                ),
+              ),
+            ),
+            Row(
+              children: [
+                for (final a in FieldAccess.values)
+                  Expanded(
+                    child: Semantics(
+                      button: true,
+                      selected: a == value,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => _pick(a),
+                        child: Center(
+                          child: AnimatedDefaultTextStyle(
+                            duration: Motion.fast,
+                            curve: Motion.standard,
+                            style: context.texts.labelMedium!.copyWith(
+                              color: a == value
+                                  ? scheme.onPrimary
+                                  : scheme.onSurfaceVariant,
+                              fontWeight: a == value
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                            ),
+                            child: Text(labels[a]!, maxLines: 1),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

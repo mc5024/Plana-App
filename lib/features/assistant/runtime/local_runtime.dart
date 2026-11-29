@@ -356,7 +356,11 @@ class _Turn {
         hop['ask'] = asked.toJson();
         ParsedReply parsed;
         try {
-          parsed = parseReply(raw, texts);
+          parsed = parseReply(
+            raw,
+            texts,
+            positiveOptional: req.locked.contains(AgentField.positive),
+          );
         } on OutputFailure {
           parsed = ParsedReply(streamView(raw).body, null);
         }
@@ -401,7 +405,11 @@ class _Turn {
 
       final ParsedReply parsed;
       try {
-        parsed = parseReply(raw, texts);
+        parsed = parseReply(
+          raw,
+          texts,
+          positiveOptional: req.locked.contains(AgentField.positive),
+        );
       } on OutputFailure catch (e) {
         if (fixes >= _maxFixes) {
           throw AgentFailure(
@@ -547,15 +555,25 @@ class _Turn {
 
 /// 编辑范围与当前尺寸的说明,补在系统提示末尾。真正的拦截在写回那头(见
 /// `proposalSendState`),这里只是让模型别白写。
+///
+/// 隐藏的提示词单独一句(别猜、留空),锁定那句只列看得见的 —— 「照画面原样抄回来」
+/// 对看不见的那几样做不到。
 List<String> scopeNotes(AgentTurnRequest req, PromptTexts texts) {
   final locked = [
     for (final f in AgentField.values)
-      if (req.locked.contains(f)) texts.get('scope_${f.name}'),
+      if (req.locked.contains(f) && !req.hidden.contains(f))
+        texts.get('scope_${f.name}'),
+  ];
+  final hidden = [
+    for (final f in kPromptFields)
+      if (req.hidden.contains(f)) texts.get('scope_${f.name}'),
   ];
   final w = req.canvasWidth, h = req.canvasHeight;
   return [
     if (locked.isNotEmpty)
       texts.get('scope_locked', {'fields': locked.join('、')}),
+    if (hidden.isNotEmpty)
+      texts.get('scope_hidden', {'fields': hidden.join('、')}),
     if (w > 0 && h > 0 && !req.locked.contains(AgentField.size))
       texts.get('current_size', {
         'width': '$w',
@@ -601,6 +619,8 @@ AgentResult _resultOf(
   return AgentResult(
     // 只有出图块没有正文时空着,界面按有没有出图补一句
     replyText: reply,
+    // 正面锁着 / 隐藏时模型可以留空,有没有出图块不能再只看 positive
+    drew: draw != null,
     reasoning: reasoning,
     positive: d['positive']?.toString() ?? '',
     negative: d['negative']?.toString() ?? '',

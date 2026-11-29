@@ -119,10 +119,14 @@ String withArtistNegatives(DrawProposal r, Iterable<TagEntry> artists) {
 
 /// 创作页有没有可带给 AI 的东西。全空时「引用创作页」那颗按钮置灰。
 /// 角色要连正向词一起看:名字都没填的空角色带过去等于噪音。
-bool canvasHasContent(GenerateState g) =>
-    canvasPositive(g).trim().isNotEmpty ||
-    canvasNegative(g).trim().isNotEmpty ||
-    g.characters.any((c) => c.enabled && c.positive.trim().isNotEmpty);
+/// 设成隐藏的([hidden])不算:只剩隐藏的内容时,带过去也是一张白纸。
+bool canvasHasContent(GenerateState g, {Set<AgentField> hidden = const {}}) =>
+    (!hidden.contains(AgentField.positive) &&
+        canvasPositive(g).trim().isNotEmpty) ||
+    (!hidden.contains(AgentField.negative) &&
+        canvasNegative(g).trim().isNotEmpty) ||
+    (!hidden.contains(AgentField.characters) &&
+        g.characters.any((c) => c.enabled && c.positive.trim().isNotEmpty));
 
 /// 引用创作页时发给 AI 的正负向:主体和启用的分区拼好的整串,与出图时一致。
 String canvasPositive(GenerateState g) =>
@@ -131,21 +135,30 @@ String canvasNegative(GenerateState g) =>
     joinSections(g.sections, g.negativePrompt, positive: false);
 
 /// 引用创作页时带给 AI 的画面。角色站位从网格 id / 自由坐标换算成归一化 `"x,y"`。
-CanvasSnapshot canvasSnapshotOf(GenerateState g) => CanvasSnapshot(
-  positive: canvasPositive(g),
-  negative: canvasNegative(g),
+/// [hidden] 里的几样内容不装进来(空串 / 空列表),快照上记着它们被拿掉了。
+CanvasSnapshot canvasSnapshotOf(
+  GenerateState g, {
+  Set<AgentField> hidden = const {},
+}) => CanvasSnapshot(
+  positive: hidden.contains(AgentField.positive) ? '' : canvasPositive(g),
+  negative: hidden.contains(AgentField.negative) ? '' : canvasNegative(g),
+  hidden: {
+    for (final f in hidden)
+      if (f.isPrompt) f,
+  },
   characters: [
-    for (final c in g.characters)
-      if (c.enabled)
-        {
-          'name': c.name,
-          'positive': c.positive,
-          'negative': c.negative,
-          'position': switch (resolveCharacterCenter(c.position)) {
-            final p? => formatFreeformPosition(p.x, p.y),
-            null => '',
+    if (!hidden.contains(AgentField.characters))
+      for (final c in g.characters)
+        if (c.enabled)
+          {
+            'name': c.name,
+            'positive': c.positive,
+            'negative': c.negative,
+            'position': switch (resolveCharacterCenter(c.position)) {
+              final p? => formatFreeformPosition(p.x, p.y),
+              null => '',
+            },
           },
-        },
   ],
 );
 

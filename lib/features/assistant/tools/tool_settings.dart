@@ -7,7 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/store/app_stores.dart';
 import '../../../core/store/prefs_store.dart';
-import '../domain/agent_scope.dart' show AgentField;
+import '../domain/agent_scope.dart' show AgentField, FieldAccess;
 
 const _key = 'assistant_tools';
 
@@ -22,6 +22,7 @@ class ToolSettings {
     this.disabledTools = const {},
     this.enabledOptions = const {},
     this.lockedFields = const {},
+    this.hiddenFields = const {},
   });
 
   /// 关掉的工具名。记关着的,以后新加的工具默认开着。
@@ -30,10 +31,24 @@ class ToolSettings {
   /// 开着的附带选项,`工具名/选项 id`。
   final Set<String> enabledOptions;
 
-  /// 「AI 能改什么」里关掉的那几样。记关着的,默认全能改。
+  /// 「AI 能看、能改什么」里不让改的那几样。记关着的,默认全能改。
   final Set<AgentField> lockedFields;
 
-  bool fieldOn(AgentField f) => !lockedFields.contains(f);
+  /// 设成「隐藏」的提示词(只有 [AgentField.isPrompt] 的几样):不发给 AI。
+  /// 隐藏的一定也算锁住 —— 存的时候两边都记,读的时候也按 [locked] 合起来算。
+  final Set<AgentField> hiddenFields;
+
+  /// 真正不让 AI 改的:锁住的加上隐藏的。导入 / 生成照创作页的就是这几样。
+  Set<AgentField> get locked => {...lockedFields, ...hiddenFields};
+
+  bool fieldOn(AgentField f) => !locked.contains(f);
+
+  /// 提示词一项现在是哪一档。尺寸、连出没有「隐藏」,只会是可改 / 只看。
+  FieldAccess access(AgentField f) => hiddenFields.contains(f)
+      ? FieldAccess.hidden
+      : lockedFields.contains(f)
+      ? FieldAccess.view
+      : FieldAccess.edit;
 
   bool toolOn(String tool) => !disabledTools.contains(tool);
 
@@ -47,10 +62,12 @@ class ToolSettings {
     Set<String>? disabledTools,
     Set<String>? enabledOptions,
     Set<AgentField>? lockedFields,
+    Set<AgentField>? hiddenFields,
   }) => ToolSettings(
     disabledTools: disabledTools ?? this.disabledTools,
     enabledOptions: enabledOptions ?? this.enabledOptions,
     lockedFields: lockedFields ?? this.lockedFields,
+    hiddenFields: hiddenFields ?? this.hiddenFields,
   );
 
   Map<String, dynamic> toJson() => {
@@ -58,6 +75,8 @@ class ToolSettings {
     'enabledOptions': enabledOptions.toList()..sort(),
     if (lockedFields.isNotEmpty)
       'lockedFields': [for (final f in lockedFields) f.name]..sort(),
+    if (hiddenFields.isNotEmpty)
+      'hiddenFields': [for (final f in hiddenFields) f.name]..sort(),
   };
 
   factory ToolSettings.fromJson(Map<String, dynamic> j) => ToolSettings(
@@ -66,6 +85,10 @@ class ToolSettings {
     lockedFields: {
       for (final n in _set(j['lockedFields']))
         ?AgentField.values.asNameMap()[n],
+    },
+    hiddenFields: {
+      for (final n in _set(j['hiddenFields']))
+        if (AgentField.values.asNameMap()[n] case final f? when f.isPrompt) f,
     },
   );
 
@@ -154,8 +177,22 @@ class ToolSettingsNotifier extends AsyncNotifier<ToolSettings> {
       lockedFields: on
           ? ({...s.lockedFields}..remove(f))
           : {...s.lockedFields, f},
+      hiddenFields: on ? ({...s.hiddenFields}..remove(f)) : null,
     ),
   );
+
+  /// 提示词一项换档。隐藏的同时记进锁住的那份:旧版读到也照创作页、不让 AI 改。
+  Future<void> setAccess(AgentField f, FieldAccess a) => _patch((s) {
+    final hide = a == FieldAccess.hidden && f.isPrompt;
+    return s.copyWith(
+      lockedFields: a == FieldAccess.edit
+          ? ({...s.lockedFields}..remove(f))
+          : {...s.lockedFields, f},
+      hiddenFields: hide
+          ? {...s.hiddenFields, f}
+          : ({...s.hiddenFields}..remove(f)),
+    );
+  });
 
   Future<void> setOption(String tool, String option, bool on) => _patch(
     (s) => s.copyWith(

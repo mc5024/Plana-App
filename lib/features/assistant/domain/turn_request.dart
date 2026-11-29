@@ -10,11 +10,15 @@ import '../tools/tool_settings.dart' show ToolSettings;
 import 'agent_scope.dart' show AgentField;
 
 /// 引用创作页时带给 AI 的画面。字段与发出去的形状一致:角色站位已换算成 `"x,y"`。
+///
+/// 用户设成「隐藏」的那几样([hidden])内容是空的 —— 不是画布上真没有,是压根没装进来,
+/// 请求对象、调试记录里都不会出现。
 class CanvasSnapshot {
   const CanvasSnapshot({
     required this.positive,
     required this.negative,
     required this.characters,
+    this.hidden = const {},
   });
 
   final String positive;
@@ -22,6 +26,9 @@ class CanvasSnapshot {
 
   /// `{name, positive, negative, position}`,只含启用的角色。
   final List<Map<String, dynamic>> characters;
+
+  /// 没装进来的提示词(工具页设成「隐藏」的)。
+  final Set<AgentField> hidden;
 }
 
 class AgentTurnRequest {
@@ -45,6 +52,7 @@ class AgentTurnRequest {
     this.refusalKeywords = kRefusalKeywords,
     this.prefixPrompt = '',
     this.locked = const {},
+    this.hidden = const {},
     this.canvasWidth = 0,
     this.canvasHeight = 0,
     this.maxToolRounds = kDefaultToolRounds,
@@ -100,8 +108,11 @@ class AgentTurnRequest {
   /// 用户的前置提示词,排在系统提示最前面;空 = 不加。
   final String prefixPrompt;
 
-  /// 用户锁住、AI 不能改的字段(工具页「AI 能改什么」)。
+  /// AI 不能改的字段(工具页「AI 能看、能改什么」里只看的和隐藏的都算)。
   final Set<AgentField> locked;
+
+  /// 其中不给 AI 看的提示词:画布里拿掉了,系统提示里另有一句说明。
+  final Set<AgentField> hidden;
 
   /// 创作页当前的尺寸,告诉模型「不写 size 就是这个」;0 = 不告诉。
   final int canvasWidth;

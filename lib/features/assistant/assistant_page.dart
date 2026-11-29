@@ -43,6 +43,7 @@ import 'domain/image_gen.dart' show kMaxImageCount;
 import 'image_gen/image_models.dart'
     show ImageModelChoice, assistantImageModelProvider;
 import 'presets/preset_rule.dart' show RulesFamily, rulesFamilyOf;
+import 'tools/tool_settings.dart' show toolSettingsProvider;
 import 'widgets/attach_pick.dart';
 import 'widgets/history_sheet.dart';
 import 'widgets/image_option_sheet.dart';
@@ -331,7 +332,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
             ),
           ),
           for (final s in _suggests(context.l10n))
-            if (!s.canvas || canvasHasContent(ref.watch(generateProvider)))
+            if (!s.canvas || _canvasHasContent())
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Lifted(
@@ -930,13 +931,18 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
     );
   }
 
+  /// 创作页有没有能带给 AI 的内容。设成「隐藏」的提示词不算:只剩它们时引用也是白纸。
+  bool _canvasHasContent() => canvasHasContent(
+    ref.watch(generateProvider),
+    hidden: ref.watch(toolSettingsProvider).value?.hiddenFields ?? const {},
+  );
+
   Widget _inputBar(ColorScheme scheme, AssistantState st) {
     final running = st.running;
     final pending = ref.watch(draftImagesProvider);
     final hasDraft = _input.text.trim().isNotEmpty || pending.isNotEmpty;
     final canSend = hasDraft || (!running && st.queue.isNotEmpty);
-    final g = ref.watch(generateProvider);
-    final hasCanvas = canvasHasContent(g);
+    final hasCanvas = _canvasHasContent();
     // 画布清空了(比如去创作页按了重置)就把勾一起撤掉,不留一个带不出东西的勾。
     if (!hasCanvas && _withCanvas) {
       WidgetsBinding.instance.addPostFrameCallback((_) {

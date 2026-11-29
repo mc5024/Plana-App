@@ -15,7 +15,7 @@ import '../../generate/res_rules.dart'
         kMinDim,
         kMaxDim;
 
-/// AI 能改的一样东西。工具页「AI 能改什么」一项一个开关,默认全开。
+/// AI 能改的一样东西。工具页「AI 能看、能改什么」一项一个,默认全开。
 enum AgentField {
   /// 正向提示词(主体 + 分区)。
   positive,
@@ -30,7 +30,29 @@ enum AgentField {
   size,
 
   /// 连续出图(一次给出多张 / 多个变体)。
-  batch,
+  batch;
+
+  /// 提示词本身(正面 / 负面 / 角色):除了能不能改,还能选给不给 AI 看。
+  bool get isPrompt => kPromptFields.contains(this);
+}
+
+/// 提示词那三样。工具页里一项三档([FieldAccess]),其余几样只有开关。
+const kPromptFields = [
+  AgentField.positive,
+  AgentField.negative,
+  AgentField.characters,
+];
+
+/// 提示词一项对 AI 开放到哪一步。
+enum FieldAccess {
+  /// 看得见、能改(默认)。
+  edit,
+
+  /// 看得见、不能改:导入 / 生成时照创作页,画布自动带给 AI 好让它照抄。
+  view,
+
+  /// 不发给 AI,也不让它改:画布里这一项整个拿掉,导入 / 生成时照创作页。
+  hidden,
 }
 
 /// 一次最多连出几张。NAI 一张张排队出,太多了手机挂着也难熬。

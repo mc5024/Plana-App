@@ -341,6 +341,7 @@ class DrawProposal {
     this.count = 1,
     this.variants = const [],
     this.locked = const {},
+    this.hidden = const {},
     this.approval = Approval.none,
   });
 
@@ -361,6 +362,10 @@ class DrawProposal {
 
   /// 出这份提议时用户锁着的字段:导入 / 生成时这几样照创作页,不动。
   final Set<AgentField> locked;
+
+  /// 其中没给 AI 看的提示词(也都在 [locked] 里)。提议上这几样是发问时画布的原样,
+  /// 只为结果卡上显示;回带历史时([toDrawJson])抹掉,不然下一轮就漏给模型了。
+  final Set<AgentField> hidden;
 
   /// 要花点数的那部分(超出免费档的尺寸、要扣点的连出)用户点没点头。
   /// 等着 / 不允许时尺寸按免费档、连出不自动开始。
@@ -392,6 +397,7 @@ class DrawProposal {
               width: width,
               height: height,
               locked: locked,
+              hidden: hidden,
               approval: approval,
             ),
         ];
@@ -417,23 +423,37 @@ class DrawProposal {
     count: count,
     variants: variants ?? this.variants,
     locked: locked,
+    hidden: hidden,
     approval: approval ?? this.approval,
   );
 
   /// 模型写的那几样,回带历史时照这个形状(不带锁和授权这些本机记账)。
-  Map<String, dynamic> toDrawJson() => {
-    'positive': positive,
-    'negative': negative,
-    'characters': [for (final c in characters) c.toJson()],
-    if (hasSize) 'size': '${width}x$height',
-    if (count > 1) 'count': count,
-    if (variants.isNotEmpty)
-      'variants': [for (final v in variants) v.toDrawJson()],
-  };
+  /// 隐藏的提示词写成空的:模型当初就是这么写的,内容是本机补上去给人看的。
+  Map<String, dynamic> toDrawJson() => _drawJson(redact: true);
 
+  Map<String, dynamic> _drawJson({required bool redact, Set<AgentField>? of}) {
+    final h = redact ? (of ?? hidden) : const <AgentField>{};
+    return {
+      'positive': h.contains(AgentField.positive) ? '' : positive,
+      'negative': h.contains(AgentField.negative) ? '' : negative,
+      'characters': [
+        if (!h.contains(AgentField.characters))
+          for (final c in characters) c.toJson(),
+      ],
+      if (hasSize) 'size': '${width}x$height',
+      if (count > 1) 'count': count,
+      if (variants.isNotEmpty)
+        'variants': [
+          for (final v in variants) v._drawJson(redact: redact, of: h),
+        ],
+    };
+  }
+
+  /// 存盘用:隐藏的内容照存(结果卡要显示),另记一份哪些是隐藏的。
   Map<String, dynamic> toJson() => {
-    ...toDrawJson(),
+    ..._drawJson(redact: false),
     if (locked.isNotEmpty) 'locked': [for (final f in locked) f.name],
+    if (hidden.isNotEmpty) 'hidden': [for (final f in hidden) f.name],
     if (approval != Approval.none) 'approval': approval.name,
   };
 
@@ -458,6 +478,10 @@ class DrawProposal {
       ],
       locked: {
         for (final e in (j['locked'] as List? ?? const []))
+          ?AgentField.values.asNameMap()['$e'],
+      },
+      hidden: {
+        for (final e in (j['hidden'] as List? ?? const []))
           ?AgentField.values.asNameMap()['$e'],
       },
       approval: Approval.of(j['approval']),
