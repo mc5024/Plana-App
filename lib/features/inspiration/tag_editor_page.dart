@@ -21,7 +21,8 @@ import '../gallery/gallery_state.dart';
 import '../editor/editor_models.dart' show appendUnit;
 import '../gallery/widgets/gallery_grid_sheet.dart' show showGalleryPicker;
 import '../generate/generate_state.dart';
-import '../generate/prompt_presets.dart' show PromptPreset, promptPresetsProvider;
+import '../generate/prompt_presets.dart'
+    show PromptPreset, promptPresetsProvider;
 import '../generate/style_recipes.dart';
 import '../import/image_metadata.dart' show extractImageMetadata;
 import '../generate/widgets/common.dart'
@@ -844,7 +845,9 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
             .read(appStoresProvider)
             .gallery
             .readInput(historyId);
-        if (snap != null) found = imagePromptFromSnapshot(snap, cat: widget.cat);
+        if (snap != null) {
+          found = imagePromptFromSnapshot(snap, cat: widget.cat);
+        }
       }
       if (found == null) {
         final meta = await extractImageMetadata(bytes);
@@ -1744,9 +1747,9 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
     trailing: _rowValue(
       _models.isEmpty
           ? kGenericModelLabel
-          : normalizeArtistModels(
-              _models.toList(),
-            ).map(artistModelShort).join(' · '),
+          : normalizeArtistModels(_models.toList())
+                .map(artistModelShort)
+                .join(' · '),
     ),
   );
 

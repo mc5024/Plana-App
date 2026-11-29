@@ -69,9 +69,7 @@ class _PromptChipsState extends ConsumerState<PromptChips>
 
   /// 解析结果缓存:这棵子树可能被外层动画频繁重建,不能每次重新分词。
   /// `trans` 是最终显示的译名([PromptChips.preferredTrans] 优先,否则 `Tok.trans`)。
-  late List<
-    ({String? label, List<({Tok tok, int index, String? trans})> toks})
-  >
+  late List<({String? label, List<({Tok tok, int index, String? trans})> toks})>
   _parsed;
 
   /// 译文加载态的脉动:整片芯片共用一个 ticker,且只在**真有词在等**时才转
@@ -303,20 +301,20 @@ class _ReadTagChip extends StatelessWidget {
               ),
             ),
             child: Text.rich(
-            TextSpan(
-              text: tok.name,
-              children: [
-                if ((up || down) && !off)
-                  TextSpan(
-                    text: ' ×${fmtMult(mult)}',
-                    style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
-                      color: scheme.onSurfaceVariant,
+              TextSpan(
+                text: tok.name,
+                children: [
+                  if ((up || down) && !off)
+                    TextSpan(
+                      text: ' ×${fmtMult(mult)}',
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSurfaceVariant,
+                      ),
                     ),
-                  ),
-              ],
-            ),
+                ],
+              ),
             ),
           ),
           // 恒占一行,空着/加载中/有字三态严格等高
@@ -335,7 +333,9 @@ class _ReadTagChip extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 10,
                         height: 1.3,
-                        color: struck ? scheme.outline : scheme.onSurfaceVariant,
+                        color: struck
+                            ? scheme.outline
+                            : scheme.onSurfaceVariant,
                       ),
                     )
                   : pending

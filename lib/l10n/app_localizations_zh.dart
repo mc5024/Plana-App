@@ -5987,4 +5987,53 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get upscaleModelCorrupt => '下载的模型校验不通过,请重试';
+
+  @override
+  String get imagePromptFound => '图里读到提示词';
+
+  @override
+  String get imagePromptWhole => '整段';
+
+  @override
+  String get imagePromptFromHistory => '图库记录';
+
+  @override
+  String get imagePromptTapHint => '点词可以去掉不要的';
+
+  @override
+  String imagePromptPresetStripped(String name) {
+    return '已去掉质量词「$name」';
+  }
+
+  @override
+  String get imagePromptConverted => '已转成 NAI 权重写法';
+
+  @override
+  String imagePromptWithNegative(int n) {
+    return '连负面一起 · $n 个词';
+  }
+
+  @override
+  String imagePromptFillN(int n) {
+    return '填入 $n 个词';
+  }
+
+  @override
+  String get imagePromptAppend => '追加';
+
+  @override
+  String imagePromptShowAll(int n) {
+    return '展开全部 $n 个';
+  }
+
+  @override
+  String imagePromptFilled(int n) {
+    return '已从图里填入 $n 个词';
+  }
+
+  @override
+  String get imagePromptNone => '这张图没带提示词';
+
+  @override
+  String get imagePromptReadImage => '读图';
 }

@@ -10,6 +10,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/fade_rise.dart';
 import '../../../core/util/haptics.dart';
@@ -149,11 +150,7 @@ class _ImagePromptCardState extends State<ImagePromptCard>
   void _apply({required bool append}) {
     final pos = _positive;
     if (pos.isEmpty) return;
-    widget.onApply(
-      pos,
-      _withNegative ? _current.negative : '',
-      append: append,
-    );
+    widget.onApply(pos, _withNegative ? _current.negative : '', append: append);
   }
 
   Widget _rise(int i, Widget child) => FadeRise(
@@ -457,10 +454,7 @@ class _ImagePromptCardState extends State<ImagePromptCard>
                 duration: Motion.fast,
                 transitionBuilder: (child, a) =>
                     FadeTransition(opacity: a, child: child),
-                child: Text(
-                  context.l10n.imagePromptFillN(n),
-                  key: ValueKey(n),
-                ),
+                child: Text(context.l10n.imagePromptFillN(n), key: ValueKey(n)),
               ),
             ),
         ],

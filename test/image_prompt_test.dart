@@ -64,11 +64,14 @@ void main() {
       expect(p.origin, ImagePromptOrigin.novelai);
       expect(p.preset?.id, 'v5-standard');
       expect(p.converted, isFalse);
-      expect([for (final x in p.picks) x.kind], [
-        PromptPickKind.main,
-        PromptPickKind.character,
-        PromptPickKind.character,
-      ]);
+      expect(
+        [for (final x in p.picks) x.kind],
+        [
+          PromptPickKind.main,
+          PromptPickKind.character,
+          PromptPickKind.character,
+        ],
+      );
       expect(p.picks[0].positive, '2girls, park');
       expect(p.picks[0].negative, 'bad hands');
       // 空的那个角色跳过,序号仍按图里的位置数
@@ -116,23 +119,23 @@ void main() {
       );
 
       final artist = imagePromptFromMetadata(m, cat: TagCategory.artist)!;
-      expect([for (final x in artist.picks) x.kind], [
-        PromptPickKind.main,
-        PromptPickKind.section,
-        PromptPickKind.section,
-        PromptPickKind.section,
-        PromptPickKind.character,
-      ]);
+      expect(
+        [for (final x in artist.picks) x.kind],
+        [
+          PromptPickKind.main,
+          PromptPickKind.section,
+          PromptPickKind.section,
+          PromptPickKind.section,
+          PromptPickKind.character,
+        ],
+      );
       final style = artist.picks[artist.preferred];
       expect(style.kind, PromptPickKind.section);
       expect(style.artist, isTrue);
       expect(style.name, '画风');
       expect(style.positive, 'artist:wlop, ciloranko');
 
-      final character = imagePromptFromMetadata(
-        m,
-        cat: TagCategory.character,
-      )!;
+      final character = imagePromptFromMetadata(m, cat: TagCategory.character)!;
       expect(
         character.picks[character.preferred].positive,
         'amiya (arknights)',

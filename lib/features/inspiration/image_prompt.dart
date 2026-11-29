@@ -198,7 +198,10 @@ ImagePrompt? imagePromptFromMetadata(
 
 /// 图库记录的参数快照 → 候选。快照里存的就是编辑器原文(预设、NSFW 词都是
 /// 发请求时才拼的),不用剥;角色还带着卡名。没有一段能用的词返回 null。
-ImagePrompt? imagePromptFromSnapshot(GenerateState s, {required TagCategory cat}) {
+ImagePrompt? imagePromptFromSnapshot(
+  GenerateState s, {
+  required TagCategory cat,
+}) {
   final positive = s.prompt.trim();
   final picks = <PromptPick>[
     if (positive.isNotEmpty)
