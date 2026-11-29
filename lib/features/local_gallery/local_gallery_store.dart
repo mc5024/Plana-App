@@ -614,9 +614,8 @@ class LocalGalleryStore {
     }
     final byHash = <String, ResultImage>{};
     for (final result in source.initialResults) {
-      final bytes = await source.readImage(result.id);
-      if (bytes == null || bytes.isEmpty) continue;
-      byHash[sha256.convert(bytes).toString()] = result;
+      final hash = await _historyHashOf(source, result.id);
+      if (hash != null) byHash[hash] = result;
     }
     if (byHash.isEmpty) return 0;
 
@@ -695,15 +694,23 @@ class LocalGalleryStore {
     final source = historyStore;
     if (source == null || hash.isEmpty) return null;
     for (final result in source.initialResults) {
-      var known = _historyHashes[result.id];
-      if (known == null) {
-        final bytes = await source.readImage(result.id);
-        if (bytes == null) continue;
-        known = _historyHashes[result.id] = sha256.convert(bytes).toString();
-      }
+      final known = await _historyHashOf(source, result.id);
       if (known == hash) return result;
     }
     return null;
+  }
+
+  /// 生成历史一张图的内容哈希。只读本机原图;原图只在云端的用云端记下的哈希,
+  /// 不为了比对把原图拉回来。
+  Future<String?> _historyHashOf(GalleryStore source, String id) async {
+    final known = _historyHashes[id];
+    if (known != null) return known;
+    final bytes = await source.readImage(id, remote: false);
+    final hash = bytes == null || bytes.isEmpty
+        ? source.remote?.sha256Of(id)
+        : sha256.convert(bytes).toString();
+    if (hash != null) _historyHashes[id] = hash;
+    return hash;
   }
 
   LocalGalleryCollection createCollection(String name) {

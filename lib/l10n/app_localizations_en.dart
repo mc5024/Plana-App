@@ -6636,4 +6636,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get imagePromptReadImage => 'From image';
+
+  @override
+  String get catCloudCache => 'Cloud original cache';
+
+  @override
+  String get clearAllAlbumsCloudNote =>
+      'Cloud gallery is connected: originals in the cloud stay, and the gallery will reload their thumbnails from the cloud after clearing.';
 }

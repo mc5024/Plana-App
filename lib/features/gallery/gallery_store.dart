@@ -25,6 +25,42 @@ typedef GallerySearchMeta = ({
   List<String> folds,
 });
 
+/// 图库原图的远端来源。云端图库(见 lib/features/cloud_gallery)连上后挂进
+/// [GalleryStore.remote]:本机原图不在(只留云端 / 清空后从云端拉回的记录)时按 id
+/// 去云端取;彻底删除、上限裁剪、清空图库也经它告诉云端那边记账。没挂时一切照旧。
+abstract class GalleryRemote {
+  /// 这张在云端有原图。
+  bool has(String id);
+
+  /// 云端原图的 sha256。本机没原图时,本地图库按内容比对靠它,不必把原图拉回来算。
+  String? sha256Of(String id);
+
+  /// 云端原图的字节数。
+  int? sizeOf(String id);
+
+  /// 拉原图(自带缓存);拉不到返回 null。
+  Future<Uint8List?> fetch(String id);
+
+  /// 拉缩略图并落进本机 thumbs/;拉不到返回 null。
+  Future<Uint8List?> fetchThumb(String id);
+
+  /// 这些被彻底删除了(回收站清掉 / 过期)。
+  void purged(List<String> ids) {}
+
+  /// 这些因图库上限被裁掉了:只是本机不再显示,云端留着。
+  void forgotten(List<String> ids) {}
+
+  /// 本机图库被整个清空了。
+  void cleared() {}
+}
+
+/// 从云端恢复的一条记录要落盘的东西(原图留在云端)。
+typedef GalleryRestoreFiles = ({
+  Uint8List? thumb,
+  bool thumbJpeg,
+  String? input,
+});
+
 /// 图库持久化(`<support>/gallery/`):每张结果 `images/<id>.png` 原图(生成设置选了保持
 /// WebP 的是 `<id>.webp`)+
 /// `thumbs/<id>.jpg` 缩略图(带透明的是 .png)+ `inputs/<id>.json` 参数快照(参考图外置
@@ -36,6 +72,9 @@ class GalleryStore {
 
   final BlobStore _blobs;
   final Directory _root;
+
+  /// 云端图库挂进来的远端来源;null = 没连云端。
+  GalleryRemote? remote;
 
   Directory get _imagesDir => Directory('${_root.path}/images');
   Directory get _thumbsDir => Directory('${_root.path}/thumbs');
@@ -521,18 +560,29 @@ class GalleryStore {
     } catch (_) {}
     final pending = _pendingImages[id];
     if (pending != null) return pending.length;
-    return null;
+    final r = remote;
+    return r != null && r.has(id) ? r.sizeOf(id) : null;
   }
 
-  Future<Uint8List?> readImage(String id) async {
+  /// 原图。本机没有、但云端有时去云端拉([remote] 为 false 只看本机 —— 要扫全库
+  /// 的地方用,免得为了算个哈希把整个云端拉一遍)。
+  Future<Uint8List?> readImage(String id, {bool remote = true}) async {
     try {
       final f = await _existingImage(id);
       if (f != null) return await f.readAsBytes();
     } catch (_) {}
     // A just-produced result may not have reached disk yet. Its bytes are
     // already owned by this store, so returning them is still single-source.
-    return _pendingImages[id];
+    final pending = _pendingImages[id];
+    if (pending != null) return pending;
+    final r = this.remote;
+    if (!remote || r == null || !r.has(id)) return null;
+    return r.fetch(id);
   }
+
+  /// 本机有这张的原图(不算云端)。
+  Future<bool> hasLocalOriginal(String id) async =>
+      _pendingImages.containsKey(id) || await _existingImage(id) != null;
 
   /// 缩略图;缺失(旧数据/生成失败)退回原图。旧版小缩略图从原图重做。
   Future<Uint8List?> readThumb(String id) async {
@@ -546,8 +596,90 @@ class GalleryStore {
         return await _refitThumb(id) ?? bytes;
       }
     } catch (_) {}
+    // 原图只在云端:拉云端那份缩略图,别为一格网格把原图整张拉下来
+    final r = remote;
+    if (r != null && r.has(id) && !await hasLocalOriginal(id)) {
+      return r.fetchThumb(id);
+    }
     return readImage(id);
   }
+
+  /// 盘上的缩略图原样读出(带格式);没有返回 null。
+  Future<({Uint8List bytes, bool jpeg})?> readThumbFile(String id) async {
+    try {
+      final jpg = _thumbJpg(id);
+      if (await jpg.exists()) {
+        return (bytes: await jpg.readAsBytes(), jpeg: true);
+      }
+      final png = _thumbPng(id);
+      if (await png.exists()) {
+        return (bytes: await png.readAsBytes(), jpeg: false);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// 补写缩略图(云端拉回 / 上传前补做)。排在写入队列里。
+  Future<void> writeThumb(String id, Uint8List bytes, {required bool jpeg}) =>
+      _enqueue(() => _writeThumb(id, (bytes: bytes, jpeg: jpeg)));
+
+  /// 参数快照原文(上传云端用);没有返回 null。
+  Future<String?> readInputText(String id) async {
+    try {
+      final f = _inputFile(id);
+      if (await f.exists()) return await f.readAsString();
+    } catch (_) {}
+    return null;
+  }
+
+  /// 从云端恢复的记录:缩略图与参数快照落盘,原图留在云端。
+  Future<void> writeRestored(String id, GalleryRestoreFiles files) =>
+      _enqueue(() async {
+        final thumb = files.thumb;
+        if (thumb != null) {
+          await _writeThumb(id, (bytes: thumb, jpeg: files.thumbJpeg));
+        }
+        final input = files.input;
+        if (input != null) await writeStringAtomic(_inputFile(id), input);
+      });
+
+  /// 把本机原图挪到 [dest](只留云端:原图进有上限的缓存,不另复制一份)。
+  /// 排在写入队列里,不会挪走还没写完的图。返回挪了没有。
+  Future<bool> moveOriginalTo(String id, File dest) async {
+    var moved = false;
+    await _enqueue(() async {
+      if (_pendingImages.containsKey(id)) return;
+      final f = await _existingImage(id);
+      if (f == null) return;
+      await dest.parent.create(recursive: true);
+      try {
+        await f.rename(dest.path);
+      } catch (_) {
+        // 跨卷挪不动就复制再删;复制失败时原图原样留着
+        try {
+          await f.copy(dest.path);
+        } catch (e) {
+          try {
+            if (await dest.exists()) await dest.delete();
+          } catch (_) {}
+          rethrow;
+        }
+        await f.delete();
+      }
+      moved = true;
+    });
+    return moved;
+  }
+
+  /// 云端拉回的原图写回本机(本机也留)。本机已经有了就不动。
+  Future<void> restoreOriginal(String id, Uint8List bytes) =>
+      _enqueue(() async {
+        if (await _existingImage(id) != null) return;
+        await writeBytesAtomic(
+          isWebp(bytes) ? _imageWebp(id) : _imageFile(id),
+          bytes,
+        );
+      });
 
   /// 旧版缩略图:短边 256(方形居中裁或等比),原图比它大就该重做。
   Future<bool> _isOutdated(String id, Uint8List png) async {

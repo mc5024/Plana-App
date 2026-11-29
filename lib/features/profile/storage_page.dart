@@ -9,6 +9,7 @@ import '../../core/store/cache_sweep.dart';
 import '../../core/store/storage_settings.dart';
 import '../../core/store/storage_stats.dart';
 import '../../core/theme/app_theme.dart';
+import '../cloud_gallery/cloud_gallery_state.dart';
 import '../char_library/char_library.dart';
 import '../local_gallery/local_gallery_state.dart';
 import '../precise_ref/precise_ref_library.dart';
@@ -58,6 +59,8 @@ const _cleanable = <_CatSpec>[
   _CatSpec(_kCacheKeys, Icons.cached),
   _CatSpec(['vibeEnc'], Icons.bolt_outlined),
   _CatSpec(['models'], Icons.hd_outlined),
+  // 只留云端时最近看过的原图:删了点开再从云端下载(R2 下载流量免费,但要等)
+  _CatSpec(['cloudCache'], Icons.cloud_download_outlined),
   _CatSpec(['tagPrev'], Icons.lightbulb_outline),
   _CatSpec(_kGalleryKeys, Icons.photo_library_outlined),
   _CatSpec(['vibeLib'], Icons.palette_outlined),
@@ -188,12 +191,16 @@ class _StoragePageState extends ConsumerState<StoragePage> {
         ], () => ref.read(tagLibraryProvider.notifier).clearLocalPreviews());
       case 'gallery':
         final n = _report?['gallery']?.count;
+        final body = n == null
+            ? context.l10n.clearAllAlbumsBody
+            : context.l10n.clearAllAlbumsBodyN(n);
+        final cloud = ref.read(cloudGalleryProvider).connected;
         final ok = await confirmDialog(
           context,
           title: context.l10n.clearAllAlbums,
-          message: n == null
-              ? context.l10n.clearAllAlbumsBody
-              : context.l10n.clearAllAlbumsBodyN(n),
+          message: cloud
+              ? '$body\n\n${context.l10n.clearAllAlbumsCloudNote}'
+              : body,
           confirmLabel: context.l10n.clear,
         );
         if (!ok) return;
@@ -204,6 +211,10 @@ class _StoragePageState extends ConsumerState<StoragePage> {
           await stores.albums.idle;
           await _gcBlobs();
         });
+      case 'cloudCache':
+        await _run([
+          key,
+        ], () => ref.read(cloudGalleryProvider.notifier).clearCache());
       case 'vibeEnc':
         final ok = await confirmDialog(
           context,
@@ -579,6 +590,7 @@ String _catLabel(AppLocalizations l, _CatSpec spec) => switch (spec.id) {
   'temp' => l.catCache,
   'vibeEnc' => l.catVibeEnc,
   'models' => l.catModels,
+  'cloudCache' => l.catCloudCache,
   'tagPrev' => l.catTagPrev,
   'gallery' => l.catGallery,
   'vibeLib' => l.vibeLibrary,

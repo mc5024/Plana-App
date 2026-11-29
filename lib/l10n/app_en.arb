@@ -1816,5 +1816,7 @@
   "imagePromptFilled": "Filled in {n} tags from the image",
   "@imagePromptFilled": {"placeholders": {"n": {"type": "int"}}},
   "imagePromptNone": "This image has no prompt in it",
-  "imagePromptReadImage": "From image"
+  "imagePromptReadImage": "From image",
+  "catCloudCache": "Cloud original cache",
+  "clearAllAlbumsCloudNote": "Cloud gallery is connected: originals in the cloud stay, and the gallery will reload their thumbnails from the cloud after clearing."
 }

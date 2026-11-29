@@ -10,6 +10,7 @@ import '../../core/store/app_stores.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/fade_rise.dart';
+import '../cloud_gallery/cloud_gallery_state.dart';
 import '../generate/generation_controller.dart';
 import '../generate/widgets/common.dart' show hintSnack;
 import '../inpaint/inpaint_overlay.dart';
@@ -269,6 +270,11 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
     var selBytes = selected?.bytes;
     if (selBytes == null && selected != null) {
       selBytes = ref.watch(galleryImageProvider(selected.id)).value;
+      // 原图只在云端:下载那几秒先垫缩略图(等比的,不是方形裁切),
+      // 别让上一张图一直顶在画布上
+      if (selBytes == null && ref.watch(cloudRemoteOnlyProvider(selected.id))) {
+        selBytes = ref.watch(galleryThumbProvider(selected.id)).value;
+      }
     }
     // 老图重启后 bytes 不在内存,要异步读原图;这段空窗以前掉回斜纹网格,
     // 就是「老图切换闪一下」的来源。**不能垫缩略图** —— 缩略图是 cover 方形
@@ -612,18 +618,111 @@ class _ResultPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final bytes =
+    final full =
         result.bytes ?? ref.watch(galleryImageProvider(result.id)).value;
+    // 原图只在云端、还没下下来:先画缩略图,顶上挂一枚「从云端加载」
+    final cloud = full == null && ref.watch(cloudRemoteOnlyProvider(result.id));
+    final bytes =
+        full ??
+        (cloud ? ref.watch(galleryThumbProvider(result.id)).value : null);
     // 按住对比只作用在**当前这张**上:PageView 会把左右邻页也建出来,
     // 不判一下的话邻页也跟着换图(看不见,但白解码)。
     final selected =
         ref.watch(galleryViewProvider).selectedId == result.id ||
         ref.watch(galleryResultPreviewProvider)?.imageId == result.id;
-    return _ZoomableImage(
-      bytes: bytes,
-      width: result.width,
-      height: result.height,
-      compare: selected ? ref.watch(compareBytesProvider) : null,
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        _ZoomableImage(
+          bytes: bytes,
+          width: result.width,
+          height: result.height,
+          compare: selected && full != null
+              ? ref.watch(compareBytesProvider)
+              : null,
+        ),
+        Align(
+          alignment: Alignment.topCenter,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: AnimatedSwitcher(
+              duration: Motion.medium,
+              switchInCurve: Motion.emphasized,
+              switchOutCurve: Motion.standard,
+              transitionBuilder: FadeRise.transition(dy: -.4),
+              child: cloud
+                  ? _CloudOriginalPill(key: ValueKey(result.id), id: result.id)
+                  : const SizedBox.shrink(key: ValueKey('local')),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 原图只在云端时盖在大图上的小胶囊:下载中 / 拉不下来(点一下重试)/ 没连云端。
+class _CloudOriginalPill extends ConsumerWidget {
+  const _CloudOriginalPill({super.key, required this.id});
+
+  final String id;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = context.scheme;
+    final connected = ref.watch(
+      cloudGalleryProvider.select((s) => s.connected),
+    );
+    final image = ref.watch(galleryImageProvider(id));
+    final loading = connected && image.isLoading;
+    final String text;
+    final IconData icon;
+    VoidCallback? onTap;
+    if (!connected) {
+      text = '原图在云端，连上云端图库才能打开';
+      icon = Icons.cloud_off_outlined;
+    } else if (loading) {
+      text = '正在从云端加载原图';
+      icon = Icons.cloud_download_outlined;
+    } else {
+      text = '原图暂时拉不下来，点一下重试';
+      icon = Icons.refresh;
+      onTap = () => ref.invalidate(galleryImageProvider(id));
+    }
+    return Material(
+      color: scheme.surfaceContainerHigh.withValues(alpha: .92),
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
+      elevation: 2,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 7, 14, 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (loading)
+                SizedBox.square(
+                  dimension: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: scheme.primary,
+                  ),
+                )
+              else
+                Icon(icon, size: 16, color: scheme.onSurfaceVariant),
+              const SizedBox(width: 8),
+              Text(
+                text,
+                style: context.texts.labelMedium!.copyWith(
+                  color: scheme.onSurface,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

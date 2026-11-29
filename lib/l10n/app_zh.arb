@@ -2178,5 +2178,7 @@
   "imagePromptFilled": "已从图里填入 {n} 个词",
   "@imagePromptFilled": {"placeholders": {"n": {"type": "int"}}},
   "imagePromptNone": "这张图没带提示词",
-  "imagePromptReadImage": "读图"
+  "imagePromptReadImage": "读图",
+  "catCloudCache": "云端原图缓存",
+  "clearAllAlbumsCloudNote": "已连接云端图库：云端的原图不会删，清空后图库会从云端重新拉回缩略图。"
 }

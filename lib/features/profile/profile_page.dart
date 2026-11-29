@@ -11,6 +11,8 @@ import '../local_gallery/local_gallery_page.dart';
 import '../precise_ref/precise_ref_library_page.dart';
 import '../fixed_tags/fixed_tags_page.dart';
 import '../char_library/char_library_page.dart';
+import '../cloud_gallery/cloud_gallery_page.dart';
+import '../cloud_gallery/cloud_gallery_state.dart';
 import '../cloud_sync/cloud_sync_page.dart';
 import '../cloud_sync/cloud_sync_progress.dart';
 import '../cloud_sync/cloud_sync_state.dart';
@@ -178,6 +180,8 @@ class ProfilePage extends ConsumerWidget {
                   onTap: () => push(const AppearancePage()),
                 ),
                 const SizedBox(height: 10),
+                _CloudGalleryEntry(onTap: () => push(const CloudGalleryPage())),
+                const SizedBox(height: 10),
                 if (isIOSPlatform) ...[
                   _CloudSyncEntry(onTap: () => push(const CloudSyncPage())),
                   const SizedBox(height: 10),
@@ -215,6 +219,31 @@ class _CloudSyncEntry extends ConsumerWidget {
       subtitle: cloudSyncProgressText(s) ?? '作品备份到 iCloud Drive · 多设备互通',
       busy: s.running,
       progress: cloudSyncProgressValue(s),
+      onTap: onTap,
+    );
+  }
+}
+
+/// 云端图库入口:同步进行时副标题换成进度,底下多一根细进度条。
+class _CloudGalleryEntry extends ConsumerWidget {
+  const _CloudGalleryEntry({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(cloudGalleryProvider);
+    return _EntryCard(
+      icon: Icons.cloud_outlined,
+      filledIcon: Icons.cloud,
+      title: '云端图库',
+      subtitle:
+          cloudGalleryProgressText(s) ??
+          (s.connected
+              ? '已连接 ${s.config!.displayName}'
+              : '原图存进自己的 R2 · 清空本机也能看'),
+      busy: s.running,
+      progress: cloudGalleryProgressValue(s),
       onTap: onTap,
     );
   }

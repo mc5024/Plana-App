@@ -38,6 +38,9 @@ class AppStores {
 
   final Directory _root;
 
+  /// 应用数据根目录(平台支持目录;测试里是临时目录)。
+  Directory get root => _root;
+
   final BlobStore blobs;
   final WorkspaceStore workspace;
   final GalleryStore gallery;

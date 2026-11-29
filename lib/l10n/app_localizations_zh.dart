@@ -6089,4 +6089,10 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get imagePromptReadImage => '读图';
+
+  @override
+  String get catCloudCache => '云端原图缓存';
+
+  @override
+  String get clearAllAlbumsCloudNote => '已连接云端图库：云端的原图不会删，清空后图库会从云端重新拉回缩略图。';
 }

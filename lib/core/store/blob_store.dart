@@ -68,6 +68,15 @@ class BlobStore {
     return h;
   }
 
+  /// 仓里有没有这个哈希(只看文件在不在,不读内容)。
+  Future<bool> has(String hash) async {
+    try {
+      return await _fileOf(hash).exists();
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<Uint8List?> get(String hash) async {
     try {
       final f = _fileOf(hash);

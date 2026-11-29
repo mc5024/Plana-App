@@ -10677,6 +10677,18 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'读图'**
   String get imagePromptReadImage;
+
+  /// No description provided for @catCloudCache.
+  ///
+  /// In zh, this message translates to:
+  /// **'云端原图缓存'**
+  String get catCloudCache;
+
+  /// No description provided for @clearAllAlbumsCloudNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'已连接云端图库：云端的原图不会删，清空后图库会从云端重新拉回缩略图。'**
+  String get clearAllAlbumsCloudNote;
 }
 
 class _AppLocalizationsDelegate
