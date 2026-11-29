@@ -7,12 +7,14 @@ import 'package:http/http.dart' as http;
 
 import '../../../core/net/backend_config.dart';
 import '../../../core/net/backend_http.dart';
+import '../../../core/store/app_stores.dart';
 import '../../inspiration/tag_library.dart';
 import '../../inspiration/tag_models.dart';
 import '../editor_settings.dart';
 import 'artist_oc_library.dart';
 import 'danbooru_search.dart';
 import 'local_tag_db.dart';
+import 'semantic_cache_store.dart';
 import 'tag_index.dart' show TagHit;
 import 'suggestions.dart';
 import '../../../l10n/l10n.dart';
@@ -74,6 +76,7 @@ class TagCompletion {
     this.localOcs,
     this.semanticSearch = true,
     this.danbooruSearch,
+    this.semanticCache,
     http.Client? client,
   }) : _client = client ?? backendHttpClient();
 
@@ -99,6 +102,9 @@ class TagCompletion {
   /// 直接问 DanbooruSearch 官方实例时用的配置(Key 可空);null = 不直接问,
   /// 只走后端那个代理。见 [DanbooruSearchApi]。
   final DanbooruSearchConfig? danbooruSearch;
+
+  /// 在线语义搜索问回来的结果在本机存的那份;null = 只在内存里记。
+  final SemanticCacheStore? semanticCache;
 
   final http.Client _client;
 
@@ -132,6 +138,22 @@ class TagCompletion {
 
   static bool _cjk(String s) => s.runes.any((r) => r >= 0x4E00 && r <= 0x9FFF);
 
+  static int _hanCount(String s) =>
+      s.runes.where((r) => r >= 0x4E00 && r <= 0x9FFF).length;
+
+  /// 这个中文词值不值得花在线额度:至少两个汉字(单字什么都沾),且本地词库里
+  /// 没有译名正好叫这个的 tag(「猫耳」本地就是 cat ears,不用再问)。
+  bool _worthAsking(
+    String q,
+    ({List<TagHit> lead, List<TagHit> rest}) local,
+  ) {
+    if (!semanticSearch || _hanCount(q) < 2) return false;
+    final fold = q.toLowerCase();
+    return !local.lead.any(
+      (h) => firstTransSegment(h.zh, tag: h.tag)?.toLowerCase() == fold,
+    );
+  }
+
   // 下划线↔空格:app 内标签用空格,Danbooru 用下划线。
   static String _spaces(String s) => s.replaceAll('_', ' ');
   static String _unders(String s) => s.trim().replaceAll(' ', '_');
@@ -141,7 +163,10 @@ class TagCompletion {
 
   /// 同 [query],但分批给:中文先给本地词库的(几毫秒),在线语义搜索回来后
   /// 再给合并后的。英文、命中缓存、查不了的只给一次。至少给一次。
-  Stream<SuggestResult> watch(String raw) async* {
+  ///
+  /// [online] = false:这次不上网(编辑器停手还不够久、或输入法还没选字),
+  /// 只给本地的;本机存过这个词的在线结果照样并进来,反正不花额度。
+  Stream<SuggestResult> watch(String raw, {bool online = true}) async* {
     final q = raw.trim();
     final cjk = _cjk(q);
     if (cjk ? q.isEmpty : q.length < 2) {
@@ -161,15 +186,19 @@ class TagCompletion {
     try {
       if (cjk) {
         final local = await localDb.searchZh(q, limit: _zhLimit);
-        final mine = _zhLocal(local);
-        if (mine.isNotEmpty) {
-          yield await _withEntities(q, _withTranslateRow(q, mine));
+        var remote = semanticSearch ? semanticCache?.get(key) : null;
+        if (remote == null && _worthAsking(q, local)) {
+          if (online) {
+            final mine = _zhLocal(local);
+            if (mine.isNotEmpty) {
+              yield await _withEntities(q, _withTranslateRow(q, mine));
+            }
+            remote = await _onlineZh(q);
+            if (remote != null) semanticCache?.put(key, remote);
+          }
+          // 没上网、或在线那路没问成,都不进缓存:下次再打同一个词还会去问
+          cache = remote != null;
         }
-        final remote = semanticSearch
-            ? await _onlineZh(q)
-            : const <Suggestion>[];
-        // 在线那路没问成就不进缓存:下次再打同一个词还会去问
-        cache = remote != null;
         res = await _withEntities(
           q,
           _withTranslateRow(q, _mergeZh(local, remote ?? const [])),
@@ -845,11 +874,16 @@ final tagCompletionProvider = Provider<TagCompletion>((ref) {
   final ds =
       ref.watch(danbooruSearchConfigProvider).value ??
       const DanbooruSearchConfig();
+  SemanticCacheStore? saved;
+  try {
+    saved = ref.watch(appStoresProvider).semanticCache;
+  } catch (_) {} // 没注入存储的测试:只在内存里记
   final tc = TagCompletion(
     baseUrl: base,
     localDb: ref.watch(localTagDbProvider),
     semanticSearch: semantic,
     danbooruSearch: semantic ? ds : null,
+    semanticCache: saved,
     artistOcLib: ref.watch(artistOcLibraryProvider),
     localArtists: libFuture.then(
       (lib) => lib.of(TagCategory.artist),

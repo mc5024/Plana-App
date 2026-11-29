@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../features/assistant/application/session_repository.dart';
+import '../../features/editor/data/semantic_cache_store.dart';
 import '../../features/editor/data/trans_cache_store.dart';
 import '../../features/gallery/gallery_store.dart';
 import '../../features/gallery/albums/album_store.dart';
@@ -33,6 +34,7 @@ class AppStores {
     this.albums,
     this.history,
     this.transCache,
+    this.semanticCache,
     this._root,
   );
 
@@ -57,6 +59,9 @@ class AppStores {
   /// 后端翻回来的译名,见 [TransCacheStore]。
   final TransCacheStore transCache;
 
+  /// 中文在线语义搜索问回来的结果,见 [SemanticCacheStore]。
+  final SemanticCacheStore semanticCache;
+
   /// 测试用空档:临时目录、不读盘;写入尽力而为。
   factory AppStores.ephemeral() {
     final root = Directory.systemTemp.createTempSync('plana_stores');
@@ -75,6 +80,7 @@ class AppStores {
       AlbumStore(root),
       CanvasHistoryStore(workspace, root),
       TransCacheStore(root),
+      SemanticCacheStore(root),
       root,
     );
   }
@@ -110,6 +116,7 @@ class AppStores {
     final ledger = KeyLedgerStore(root);
     final assistant = SessionRepository(blobs, root);
     final transCache = TransCacheStore(root);
+    final semanticCache = SemanticCacheStore(root);
     try {
       await blobs.ensureReady();
     } catch (_) {}
@@ -130,6 +137,7 @@ class AppStores {
       ledger.load(),
       assistant.load(),
       transCache.load(),
+      semanticCache.load(),
     ]);
     return AppStores._(
       blobs,
@@ -142,6 +150,7 @@ class AppStores {
       albums,
       CanvasHistoryStore(workspace, root),
       transCache,
+      semanticCache,
       root,
     );
   }
@@ -154,6 +163,7 @@ class AppStores {
     ledger.flush();
     assistant.flush();
     transCache.flush();
+    semanticCache.flush();
   }
 
   /// 启动后台维护(避开首帧,延迟几秒):清选图器缓存垃圾 + 远端图缓存裁剪

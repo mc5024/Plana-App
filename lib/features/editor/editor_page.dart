@@ -102,6 +102,9 @@ class _EditorPageState extends ConsumerState<EditorPage>
   bool _muting = false;
   String _prevText = '';
   TextSelection _prevSel = const TextSelection.collapsed(offset: -1);
+
+  /// 上一次通知时输入法的 composing 区(拼音还没选字的那段)。
+  TextRange _prevComposing = TextRange.empty;
   String? _syncedText;
   String _query = '';
   SuggestResult _result = const SuggestResult();
@@ -374,6 +377,8 @@ class _EditorPageState extends ConsumerState<EditorPage>
     if (_muting) return;
     final prevSel = _prevSel;
     _prevSel = _controller.selection;
+    final prevComposing = _prevComposing;
+    _prevComposing = _controller.value.composing;
     final text = _controller.text;
     // 改字或挪光标 = 手回到了正文上:滚动时收起的顶栏与面板放回来。
     // 只比落点不比整个选区 —— 输入法会发只改 affinity 的选区更新,那不是手动的。
@@ -416,12 +421,19 @@ class _EditorPageState extends ConsumerState<EditorPage>
       _routeTyping(); // 打字一律走补全
       _feedTranslation(text, caret: _typingCaret);
     } else {
-      // 光标挪了:打字时扣下的那枚若已不在光标下,这一喂就补上。
-      // 只比落点 —— 输入法只改 composing 的那种通知不算挪。
-      if (_prevSel.baseOffset != prevSel.baseOffset ||
-          _prevSel.extentOffset != prevSel.extentOffset) {
-        _feedTranslation(text, caret: _typingCaret);
+      // 字没变、落点也没变:只是输入法收了 composing 或改了 affinity,不是挪光标。
+      // 中文输入法选字上屏是两下 —— 先把拼音换成汉字(仍是 composing,上面已排上
+      // 补全),再单独发一下清 composing。把后一下当挪光标会清掉刚排上的补全,
+      // 结果打完一个词什么都不联想,得退一格才出来。
+      if (_prevSel.baseOffset == prevSel.baseOffset &&
+          _prevSel.extentOffset == prevSel.extentOffset) {
+        // 选完字了:没上网的那次查询(还在选字时不上网)这会儿可以重排一次。
+        // 一般跟着上屏那下挨着到,两下合成一次查询。
+        if (prevComposing.isValid && !_prevComposing.isValid) _scheduleQuery();
+        return;
       }
+      // 光标挪了:打字时扣下的那枚若已不在光标下,这一喂就补上。
+      _feedTranslation(text, caret: _typingCaret);
       // 保留原生局部选区。iOS 输入法在退格/撤销自动修正时会短暂产生
       // 局部选区；自动扩成整枚标签会让下一次退格误删整词。
       if (_snapCaretOutOfFold()) return;
@@ -692,19 +704,46 @@ class _EditorPageState extends ConsumerState<EditorPage>
         _query = word;
         _loading = true;
       });
-      // 中文分两批到:本地词库的先出,在线语义搜索回来后换成合并后的
-      await for (var res in ref.read(tagCompletionProvider).watch(word)) {
-        // 实体建议关闭:只留标签行(引擎缓存不区分设置,出口过滤)
-        if (!_settings.entitySuggest) res = SuggestResult(tags: res.tags);
-        // 被后续输入/移光标取代,或光标已移出该词 → 丢弃这次结果
-        if (!mounted || gen != _queryGen || _queryWord() != word) return;
-        setState(() {
-          _loading = false;
-          _result = res;
-        });
-        _feedSuggestTranslation(res);
+      final engine = ref.read(tagCompletionProvider);
+      // 中文分两步:停手 0.25 秒先出本地词库的;停够设置里那么久、输入法也选完字了,
+      // 才问在线语义搜索 —— 对方的免费额度全网共享,不能每停一下都问
+      final cjk = _hasCjk(word);
+      if (!await _showResults(engine.watch(word, online: !cjk), gen, word) ||
+          !cjk) {
+        return;
       }
+      final rest = (_settings.onlineTagDelay * 1000).round() - 250;
+      _debounce = Timer(Duration(milliseconds: math.max(0, rest)), () {
+        if (!mounted || gen != _queryGen || _queryWord() != word) return;
+        if (_composing) return; // 拼音还没选字:选完会再排一次(见 _onCtrl)
+        unawaited(_showResults(engine.watch(word), gen, word));
+      });
     });
+  }
+
+  /// 输入法正在组字(拼音还没选字)。
+  bool get _composing =>
+      (_chipMode ? _input.value : _controller.value).composing.isValid;
+
+  /// 把一次查询分批到的结果放上补全条(中文先本地、后并进在线的)。
+  /// 被后续输入 / 移光标取代就丢掉并回 false。
+  Future<bool> _showResults(
+    Stream<SuggestResult> results,
+    int gen,
+    String word,
+  ) async {
+    await for (var res in results) {
+      // 实体建议关闭:只留标签行(引擎缓存不区分设置,出口过滤)
+      if (!_settings.entitySuggest) res = SuggestResult(tags: res.tags);
+      // 被后续输入/移光标取代,或光标已移出该词 → 丢弃这次结果
+      if (!mounted || gen != _queryGen || _queryWord() != word) return false;
+      setState(() {
+        _loading = false;
+        _result = res;
+      });
+      _feedSuggestTranslation(res);
+    }
+    return true;
   }
 
   /// 补全查询词的来源:芯片模式是尾部输入框的原文,文本模式是光标左侧那截。
