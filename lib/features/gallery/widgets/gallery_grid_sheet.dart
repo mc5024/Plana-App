@@ -15,6 +15,7 @@ import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
+
 import '../../../core/ui/share_sheet.dart';
 
 import '../../../core/store/app_stores.dart';
@@ -3071,9 +3072,8 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                         8 +
                                         (_selecting
                                             ? 0
-                                            : MediaQuery.paddingOf(
-                                                context,
-                                              ).bottom),
+                                            : MediaQuery.paddingOf(context)
+                                                  .bottom),
                                   ),
                                   child: CustomScrollView(
                                     key: PageStorageKey<String>(
