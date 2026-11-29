@@ -2090,5 +2090,6 @@
   "webSearchAboutPerplexity": "Perplexity 的实时网页索引",
   "webSearchAboutBocha": "国内直连，中文内容全",
   "webSearchAboutZhipu": "国内直连，中文内容全",
-  "webSearchAboutSearxng": "自己部署的元搜索，聚合多家结果"
+  "webSearchAboutSearxng": "自己部署的元搜索，聚合多家结果",
+  "imageGridHint": "点开看大图，长按引用到输入框"
 }

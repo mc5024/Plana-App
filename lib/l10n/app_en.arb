@@ -1739,5 +1739,6 @@
   "webSearchAboutPerplexity": "Perplexity's real-time web index",
   "webSearchAboutBocha": "Reachable in mainland China, strong Chinese coverage",
   "webSearchAboutZhipu": "Reachable in mainland China, strong Chinese coverage",
-  "webSearchAboutSearxng": "Your own metasearch instance, aggregates many engines"
+  "webSearchAboutSearxng": "Your own metasearch instance, aggregates many engines",
+  "imageGridHint": "Tap to view, long-press to quote"
 }

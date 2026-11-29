@@ -186,6 +186,8 @@ class BatchProgress {
   const BatchProgress({
     required this.total,
     this.done = 0,
+    this.attached = 0,
+    this.inline = false,
     this.stopping = false,
     this.failed = false,
   });
@@ -193,17 +195,29 @@ class BatchProgress {
   final int total;
   final int done;
 
+  /// 这一批已经挂上对话的张数:消息 [AssistantMsg.imageIds] 末尾这几张是这一批的。
+  final int attached;
+
+  /// 出的图显示在对话里(助手设置「图片显示在对话里」):对话里平铺这一批的格子。
+  final bool inline;
+
   /// 用户按了停:手上那张出完就收。
   final bool stopping;
   final bool failed;
 
-  BatchProgress copyWith({int? done, bool? stopping, bool? failed}) =>
-      BatchProgress(
-        total: total,
-        done: done ?? this.done,
-        stopping: stopping ?? this.stopping,
-        failed: failed ?? this.failed,
-      );
+  BatchProgress copyWith({
+    int? done,
+    int? attached,
+    bool? stopping,
+    bool? failed,
+  }) => BatchProgress(
+    total: total,
+    done: done ?? this.done,
+    attached: attached ?? this.attached,
+    inline: inline,
+    stopping: stopping ?? this.stopping,
+    failed: failed ?? this.failed,
+  );
 }
 
 final assistantProvider = NotifierProvider<AssistantController, AssistantState>(
@@ -1197,7 +1211,8 @@ class AssistantController extends Notifier<AssistantState> {
     final frames = d.frames;
     final total = d.isBatch ? d.total : 1;
     final each = d.isBatch ? d.count : 1;
-    var progress = BatchProgress(total: total);
+    final inline = assistantSettingsOf(ref).inlineImage;
+    var progress = BatchProgress(total: total, inline: inline);
     void put(BatchProgress? p) {
       final next = {...state.batches};
       if (p == null) {
@@ -1209,7 +1224,6 @@ class AssistantController extends Notifier<AssistantState> {
     }
 
     put(progress);
-    final inline = assistantSettingsOf(ref).inlineImage;
     // 这一批真挂上对话的张数(没认出图库条目的那张不算)
     var attached = 0;
     try {
@@ -1234,17 +1248,21 @@ class AssistantController extends Notifier<AssistantState> {
             break outer;
           }
           final imageId = r.id;
-          progress = progress.copyWith(done: progress.done + 1);
+          // 这一批出好的都平铺在对话里,不只最新那一张。先挂图再报进度:
+          // 格子里那张图和进度一起换,不先空一下
+          if (imageId != null) {
+            _attachImage(msgId, imageId, batch: ++attached);
+          }
+          progress = progress.copyWith(
+            done: progress.done + 1,
+            attached: attached,
+          );
           if (state.batches.containsKey(msgId)) {
             put(
               progress.copyWith(
                 stopping: state.batches[msgId]?.stopping ?? false,
               ),
             );
-          }
-          // 这一批出好的都能在对话里翻着看,不只最新那一张
-          if (imageId != null) {
-            _attachImage(msgId, imageId, batch: ++attached);
           }
         }
       }
