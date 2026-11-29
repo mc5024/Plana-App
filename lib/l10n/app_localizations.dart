@@ -10305,6 +10305,60 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'点开看大图，长按引用到输入框'**
   String get imageGridHint;
+
+  /// No description provided for @generatedNFrames.
+  ///
+  /// In zh, this message translates to:
+  /// **'生成了 {n} 个画面'**
+  String generatedNFrames(int n);
+
+  /// No description provided for @aiGaveNFrames.
+  ///
+  /// In zh, this message translates to:
+  /// **'AI 给了 {n} 个画面'**
+  String aiGaveNFrames(int n);
+
+  /// No description provided for @tagsEach.
+  ///
+  /// In zh, this message translates to:
+  /// **'各 {n} tag'**
+  String tagsEach(int n);
+
+  /// No description provided for @tagsRange.
+  ///
+  /// In zh, this message translates to:
+  /// **'{min}–{max} tag'**
+  String tagsRange(int min, int max);
+
+  /// No description provided for @frameN.
+  ///
+  /// In zh, this message translates to:
+  /// **'画面 {n}'**
+  String frameN(int n);
+
+  /// No description provided for @frameEachCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个画面连出 {n} 张'**
+  String frameEachCount(int n);
+
+  /// No description provided for @vsLastTurn.
+  ///
+  /// In zh, this message translates to:
+  /// **'对比上一轮'**
+  String get vsLastTurn;
+
+  /// No description provided for @vsFrameOne.
+  ///
+  /// In zh, this message translates to:
+  /// **'对比画面 1'**
+  String get vsFrameOne;
+
+  /// No description provided for @sameAsFrameOne.
+  ///
+  /// In zh, this message translates to:
+  /// **'和画面 1 的提示词一样'**
+  String get sameAsFrameOne;
 }
 
 class _AppLocalizationsDelegate

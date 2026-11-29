@@ -5857,4 +5857,43 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get imageGridHint => '点开看大图，长按引用到输入框';
+
+  @override
+  String generatedNFrames(int n) {
+    return '生成了 $n 个画面';
+  }
+
+  @override
+  String aiGaveNFrames(int n) {
+    return 'AI 给了 $n 个画面';
+  }
+
+  @override
+  String tagsEach(int n) {
+    return '各 $n tag';
+  }
+
+  @override
+  String tagsRange(int min, int max) {
+    return '$min–$max tag';
+  }
+
+  @override
+  String frameN(int n) {
+    return '画面 $n';
+  }
+
+  @override
+  String frameEachCount(int n) {
+    return '这个画面连出 $n 张';
+  }
+
+  @override
+  String get vsLastTurn => '对比上一轮';
+
+  @override
+  String get vsFrameOne => '对比画面 1';
+
+  @override
+  String get sameAsFrameOne => '和画面 1 的提示词一样';
 }

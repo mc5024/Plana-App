@@ -2091,5 +2091,20 @@
   "webSearchAboutBocha": "国内直连，中文内容全",
   "webSearchAboutZhipu": "国内直连，中文内容全",
   "webSearchAboutSearxng": "自己部署的元搜索，聚合多家结果",
-  "imageGridHint": "点开看大图，长按引用到输入框"
+  "imageGridHint": "点开看大图，长按引用到输入框",
+  "generatedNFrames": "生成了 {n} 个画面",
+  "@generatedNFrames": {"placeholders": {"n": {"type": "int"}}},
+  "aiGaveNFrames": "AI 给了 {n} 个画面",
+  "@aiGaveNFrames": {"placeholders": {"n": {"type": "int"}}},
+  "tagsEach": "各 {n} tag",
+  "@tagsEach": {"placeholders": {"n": {"type": "int"}}},
+  "tagsRange": "{min}–{max} tag",
+  "@tagsRange": {"placeholders": {"min": {"type": "int"}, "max": {"type": "int"}}},
+  "frameN": "画面 {n}",
+  "@frameN": {"placeholders": {"n": {"type": "int"}}},
+  "frameEachCount": "这个画面连出 {n} 张",
+  "@frameEachCount": {"placeholders": {"n": {"type": "int"}}},
+  "vsLastTurn": "对比上一轮",
+  "vsFrameOne": "对比画面 1",
+  "sameAsFrameOne": "和画面 1 的提示词一样"
 }
