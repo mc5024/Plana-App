@@ -186,6 +186,12 @@ Iterable<String> drawTexts(Map<String, dynamic> draw) sync* {
       }
     }
   }
+  // 连续出图的变体:各自也是一份画面
+  if (draw['variants'] case final List vs) {
+    for (final v in vs) {
+      if (v is Map<String, dynamic>) yield* drawTexts(v);
+    }
+  }
 }
 
 /// 画面里每段文字都过一遍 [fix]。
@@ -206,6 +212,11 @@ Map<String, dynamic> _mapDrawTexts(
                 if (c['negative'] != null) 'negative': fix(c['negative']),
               }
             : c,
+    ],
+  if (draw['variants'] is List)
+    'variants': [
+      for (final v in draw['variants'] as List)
+        v is Map<String, dynamic> ? _mapDrawTexts(v, fix) : v,
     ],
 };
 

@@ -5,6 +5,7 @@ import '../domain/turn_request.dart';
 import '../llm/http_provider.dart' show llmProviderFor;
 import '../llm/plana_channel_provider.dart';
 import '../tools/tool_context.dart' show OnlineTags, TagLookup;
+import '../tools/web_search.dart' show WebAccess;
 import 'local_runtime.dart';
 
 /// 跑一轮 AI 对话。事件序列见 [AgentEvent]:中间若干工具 / 增量事件,最后一个必是
@@ -27,6 +28,7 @@ AgentRuntime agentRuntimeFor({
   required String imageModel,
   TagLookup? offline,
   OnlineTags? online,
+  WebAccess? web,
 }) => LocalAgentRuntime(
   provider: endpoint != null
       ? llmProviderFor(endpoint)
@@ -39,4 +41,5 @@ AgentRuntime agentRuntimeFor({
   route: endpoint != null ? AgentTrace.routeCustom : AgentTrace.routeBackend,
   offline: offline,
   online: online,
+  web: web,
 );

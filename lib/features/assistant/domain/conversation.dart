@@ -14,6 +14,7 @@ import '../../../l10n/l10n.dart';
 import '../assistant_mode.dart';
 import '../prompt_diff.dart';
 import 'agent_result.dart';
+import 'agent_scope.dart';
 import 'image_gen.dart';
 
 enum MsgRole { user, ai, error }
@@ -65,6 +66,9 @@ String toolLabel(String name) => switch (name) {
   'search_oc' => l10nNow.toolOcLib,
   'search_artist' || 'random_artist' => l10nNow.toolStyleLib,
   'lookup_tag' => l10nNow.toolTagWiki,
+  'web_search' => l10nNow.toolWebSearch,
+  'read_webpage' => l10nNow.toolReadWebpage,
+  'ask_user' => l10nNow.toolAskUser,
   kDegradedTool => l10nNow.toolSafeMode,
   _ => name,
 };
@@ -75,7 +79,7 @@ String toolLabel(String name) => switch (name) {
 /// `count`),但**都只有一个字段是人想看的**,所以按优先级挑第一个非空的就够,
 /// 不必按工具名分支 —— 后端加一个新工具时也能顺带认出来。
 String toolSubject(Map<String, dynamic> args) {
-  for (final k in const ['query', 'keyword', 'origin']) {
+  for (final k in const ['query', 'keyword', 'origin', 'url']) {
     final v = args[k]?.toString().trim() ?? '';
     if (v.isNotEmpty) return v;
   }
@@ -208,8 +212,20 @@ class PromptSnapshot {
 /// 从头推一遍,连角色、画风都要**重新查一次工具** —— 用户看到的就是「怎么又查了一遍」。
 String replayText(AssistantMsg m) {
   final d = m.draw;
-  if (d == null) return m.text;
-  return '${m.text}\n```nai_draw\n${jsonEncode(d.toJson())}\n```';
+  if (d == null) return withAskText(m, m.text);
+  return '${m.text}\n```nai_draw\n${jsonEncode(d.toDrawJson())}\n```';
+}
+
+/// 回带历史时把那一轮反问补在正文后面:不然模型看见用户答了一句「横图」,
+/// 却不知道自己问过什么。
+String withAskText(AssistantMsg m, String text) {
+  final a = m.ask;
+  if (a == null) return text;
+  final opts = a.options.isEmpty ? '' : '（选项：${a.options.join('｜')}）';
+  return [
+    if (text.trim().isNotEmpty) text.trim(),
+    '[我问用户] ${a.question}$opts',
+  ].join('\n\n');
 }
 
 /// `{kind: {名字: 内容}}` 的宽松解码。形状不对一律当空 —— 账本读坏了
@@ -320,28 +336,133 @@ class DrawProposal {
     this.positive = '',
     this.negative = '',
     this.characters = const [],
+    this.width = 0,
+    this.height = 0,
+    this.count = 1,
+    this.variants = const [],
+    this.locked = const {},
+    this.approval = Approval.none,
   });
 
   final String positive;
   final String negative;
   final List<AgentCharacter> characters;
 
+  /// AI 定的尺寸;0 = 没定,照创作页。超出免费档的要 [sizeApproval] 放行才用。
+  final int width;
+  final int height;
+
+  /// 每个画面连出几张(换种子),1–[kMaxAgentBatch]。
+  final int count;
+
+  /// 连续出图的几个变体,各自是一份完整的画面(没写的字段已经从本体补齐)。
+  /// 空 = 只有本体这一个画面。
+  final List<DrawProposal> variants;
+
+  /// 出这份提议时用户锁着的字段:导入 / 生成时这几样照创作页,不动。
+  final Set<AgentField> locked;
+
+  /// 要花点数的那部分(超出免费档的尺寸、要扣点的连出)用户点没点头。
+  /// 等着 / 不允许时尺寸按免费档、连出不自动开始。
+  final Approval approval;
+
   int get charCount => characters.length;
 
-  Map<String, dynamic> toJson() => {
+  bool get hasSize => width > 0 && height > 0;
+
+  /// AI 要的尺寸超出免费档。
+  bool get paidSize => hasSize && !isFreeSize(width, height);
+
+  /// 真正拿去出图的尺寸:免费的照用;收费的允许了才用,否则(等着 / 不允许)同比例缩回免费档。
+  (int, int)? get effectiveSize {
+    if (!hasSize || locked.contains(AgentField.size)) return null;
+    if (!paidSize || approval == Approval.approved) return (width, height);
+    return freeSizeOf(width, height);
+  }
+
+  /// 要连出的画面:有变体就是变体(尺寸、锁、授权跟着本体),没有就是本体自己。
+  List<DrawProposal> get frames => variants.isEmpty
+      ? [this]
+      : [
+          for (final v in variants)
+            DrawProposal(
+              positive: v.positive,
+              negative: v.negative,
+              characters: v.characters,
+              width: width,
+              height: height,
+              locked: locked,
+              approval: approval,
+            ),
+        ];
+
+  /// 连出一共几张;1 = 不是连出。
+  int get total =>
+      locked.contains(AgentField.batch) ? 1 : frames.length * count;
+
+  bool get isBatch => total > 1;
+
+  bool isLocked(AgentField f) => locked.contains(f);
+
+  DrawProposal copyWith({
+    String? negative,
+    List<DrawProposal>? variants,
+    Approval? approval,
+  }) => DrawProposal(
+    positive: positive,
+    negative: negative ?? this.negative,
+    characters: characters,
+    width: width,
+    height: height,
+    count: count,
+    variants: variants ?? this.variants,
+    locked: locked,
+    approval: approval ?? this.approval,
+  );
+
+  /// 模型写的那几样,回带历史时照这个形状(不带锁和授权这些本机记账)。
+  Map<String, dynamic> toDrawJson() => {
     'positive': positive,
     'negative': negative,
     'characters': [for (final c in characters) c.toJson()],
+    if (hasSize) 'size': '${width}x$height',
+    if (count > 1) 'count': count,
+    if (variants.isNotEmpty)
+      'variants': [for (final v in variants) v.toDrawJson()],
   };
 
-  factory DrawProposal.fromJson(Map<String, dynamic> j) => DrawProposal(
-    positive: j['positive']?.toString() ?? '',
-    negative: j['negative']?.toString() ?? '',
-    characters: [
-      for (final e in (j['characters'] as List? ?? const []))
-        if (e is Map<String, dynamic>) AgentCharacter.fromJson(e),
-    ],
-  );
+  Map<String, dynamic> toJson() => {
+    ...toDrawJson(),
+    if (locked.isNotEmpty) 'locked': [for (final f in locked) f.name],
+    if (approval != Approval.none) 'approval': approval.name,
+  };
+
+  factory DrawProposal.fromJson(Map<String, dynamic> j) {
+    final size = parseDrawSize(j['size']);
+    return DrawProposal(
+      positive: j['positive']?.toString() ?? '',
+      negative: j['negative']?.toString() ?? '',
+      characters: [
+        for (final e in (j['characters'] as List? ?? const []))
+          if (e is Map<String, dynamic>) AgentCharacter.fromJson(e),
+      ],
+      width: size?.$1 ?? 0,
+      height: size?.$2 ?? 0,
+      count: switch (j['count']) {
+        final num n => n.toInt().clamp(1, kMaxAgentBatch),
+        _ => 1,
+      },
+      variants: [
+        for (final e in (j['variants'] as List? ?? const []))
+          if (e is Map<String, dynamic>) DrawProposal.fromJson(e),
+      ],
+      locked: {
+        for (final e in (j['locked'] as List? ?? const []))
+          ?AgentField.values.asNameMap()['$e'],
+      },
+      approval: Approval.of(j['approval']),
+    );
+  }
 }
 
 /// 一次**已经落到创作页**的写回:改了什么 + 回滚要用的两份快照。
@@ -355,10 +476,17 @@ class AssistantChange {
     required this.after,
     this.undone = false,
     this.canvasId,
+    this.sizeBefore,
+    this.sizeAfter,
   });
 
   final PromptSnapshot before;
   final PromptSnapshot after;
+
+  /// AI 改了尺寸时,改之前 / 之后的宽高;没改是 null。撤销时尺寸还是 [sizeAfter] 才退回去
+  /// —— 用户自己又调过尺寸就不动他的。
+  final (int, int)? sizeBefore;
+  final (int, int)? sizeAfter;
 
   /// 导入到的那张画布;撤销回滚到它身上。null = 多画布之前的老记录(按当前画布)。
   final String? canvasId;
@@ -394,6 +522,8 @@ class AssistantChange {
     after: after,
     undone: undone ?? this.undone,
     canvasId: canvasId,
+    sizeBefore: sizeBefore,
+    sizeAfter: sizeAfter,
   );
 
   Map<String, dynamic> toJson() => {
@@ -401,6 +531,8 @@ class AssistantChange {
     'after': after.toJson(),
     if (undone) 'undone': true,
     if (canvasId != null) 'canvasId': canvasId,
+    if (sizeBefore case (final w, final h)) 'sizeBefore': [w, h],
+    if (sizeAfter case (final w, final h)) 'sizeAfter': [w, h],
   };
 
   factory AssistantChange.fromJson(Map<String, dynamic> j) => AssistantChange(
@@ -416,8 +548,15 @@ class AssistantChange {
     ),
     undone: j['undone'] == true,
     canvasId: j['canvasId'] is String ? j['canvasId'] as String : null,
+    sizeBefore: _sizeOf(j['sizeBefore']),
+    sizeAfter: _sizeOf(j['sizeAfter']),
   );
 }
+
+(int, int)? _sizeOf(Object? v) =>
+    v is List && v.length == 2 && v[0] is int && v[1] is int
+    ? (v[0] as int, v[1] as int)
+    : null;
 
 /// 对话里的一条消息。
 class AssistantMsg {
@@ -439,10 +578,15 @@ class AssistantMsg {
     this.change,
     this.imageGen,
     this.imageModel,
+    this.ask,
   });
 
   final String id;
   final MsgRole role;
+
+  /// AI 这一轮反过来问用户的话。仅 [MsgRole.ai]。用户点的选项(或自己打的字)
+  /// 就是下一条提问。
+  final AgentAsk? ask;
 
   /// 正文。user = 用户输入;ai = `AgentResult.replyText`;error = 原始错误内容。
   final String text;
@@ -528,6 +672,7 @@ class AssistantMsg {
     AssistantChange? change,
     List<String>? imageIds,
     int? imageBatch,
+    DrawProposal? draw,
   }) => AssistantMsg(
     id: id,
     role: role,
@@ -542,10 +687,11 @@ class AssistantMsg {
     imageBatch: imageBatch ?? this.imageBatch,
     resources: resources,
     tools: tools ?? this.tools,
-    draw: draw,
+    draw: draw ?? this.draw,
     change: change ?? this.change,
     imageGen: imageGen,
     imageModel: imageModel,
+    ask: ask,
   );
 
   Map<String, dynamic> toJson() => {
@@ -566,6 +712,7 @@ class AssistantMsg {
     if (change != null) 'change': change!.toJson(),
     if (imageGen != null) 'imageGen': imageGen!.toJson(),
     'imageModel': ?imageModel,
+    if (ask != null) 'ask': ask!.toJson(),
   };
 
   factory AssistantMsg.fromJson(Map<String, dynamic> j) => AssistantMsg(
@@ -600,6 +747,7 @@ class AssistantMsg {
         : null,
     imageGen: ImageGenSpec.fromJson(j['imageGen']),
     imageModel: j['imageModel'] as String?,
+    ask: AgentAsk.fromJson(j['ask']),
   );
 }
 

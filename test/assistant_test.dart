@@ -15,6 +15,7 @@ import 'package:plana_app/features/assistant/domain/agent_event.dart';
 import 'package:plana_app/core/store/app_stores.dart';
 import 'package:plana_app/features/assistant/agent_model.dart';
 import 'package:plana_app/features/assistant/agent_trace.dart';
+
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -2028,20 +2029,64 @@ void main() {
     });
 
     test('工具轮数用完还在调:不执行,回灌让它直接收尾', () async {
+      const rounds = AgentTurnRequest.kDefaultToolRounds;
       final model = <String>[];
       final mock = MockClient((req) async {
         model.add(req.body);
         return modelSays(
-          model.length <= 4
+          model.length <= rounds + 1
               ? '```tool_call\n{"name": "lookup_tag", "arguments": {"query": "q${model.length}"}}\n```'
               : '好',
         );
       });
       final events = await run(mock);
-      expect(model, hasLength(5));
-      expect(model[4], contains('工具调用次数已经用完'));
-      expect(events.whereType<AgentToolCall>(), hasLength(3));
+      expect(model, hasLength(rounds + 2));
+      expect(model[rounds + 1], contains('工具调用次数已经用完'));
+      expect(events.whereType<AgentToolCall>(), hasLength(rounds));
       expect(events.whereType<AgentDone>().single.result.replyText, '好');
+    });
+
+    test('反问用户:不执行别的调用、不回灌,这一轮带着问题收尾', () async {
+      final model = <String>[];
+      final mock = MockClient((req) async {
+        model.add(req.body);
+        return modelSays(
+          '想先确认一下~\n'
+          '```tool_call\n{"name": "lookup_tag", "arguments": {"query": "halo"}}\n```\n'
+          '```tool_call\n{"name": "ask_user", "arguments": '
+          '{"question": "要竖图还是横图?", "options": ["竖图", "横图", "竖图"]}}\n```',
+        );
+      });
+      final events = await run(mock);
+      expect(model, hasLength(1), reason: '问完就停,不回灌');
+      expect(model.single, contains('ask_user'), reason: '工具说明进了系统提示');
+      expect(events.whereType<AgentToolCall>(), isEmpty);
+      final done = events.whereType<AgentDone>().single.result;
+      expect(done.ask?.question, '要竖图还是横图?');
+      expect(done.ask?.options, ['竖图', '横图'], reason: '重复的选项去掉');
+      expect(done.replyText, '想先确认一下~');
+      expect(done.positive, isEmpty, reason: '问的那一轮不出图');
+    });
+
+    test('ask_user 关掉了:当成没有的工具回灌', () async {
+      final model = <String>[];
+      final mock = MockClient((req) async {
+        model.add(req.body);
+        return modelSays(
+          model.length == 1
+              ? '```tool_call\n{"name": "ask_user", "arguments": {"question": "竖还是横?"}}\n```'
+              : '那就竖图',
+        );
+      });
+      final events = await run(
+        mock,
+        tools: const ToolSettings(disabledTools: {'ask_user'}),
+      );
+      expect(model, hasLength(2));
+      expect(model.last, contains('没有这个工具'));
+      final done = events.whereType<AgentDone>().single.result;
+      expect(done.ask, isNull);
+      expect(done.replyText, '那就竖图');
     });
 
     test('出图块没写完:回灌让模型重写', () async {
@@ -2813,9 +2858,9 @@ void main() {
       (role: 'assistant', content: '好的', images: const []),
       (role: 'user', content: text, images: images),
     ];
-    Map<String, dynamic> body(AgentApiFormat f, List<LlmMessage> m) => _llm(
-      f,
-    ).requestBody(LlmRequest(system: 'sys', messages: m), stream: false);
+    Map<String, dynamic> body(AgentApiFormat f, List<LlmMessage> m) =>
+        _llm(f)
+            .requestBody(LlmRequest(system: 'sys', messages: m), stream: false);
 
     test('OpenAI:content 换成分段,图在前,data URL', () {
       final m =
@@ -2974,7 +3019,15 @@ void main() {
       }
       expect(
         [for (final t in enabledTools(s)) t.name],
-        ['search_artist', 'search_oc', 'search_character', 'lookup_tag'],
+        [
+          'search_artist',
+          'search_oc',
+          'search_character',
+          'lookup_tag',
+          'web_search',
+          'read_webpage',
+          'ask_user',
+        ],
       );
     });
 
@@ -2982,7 +3035,14 @@ void main() {
       const s = ToolSettings(disabledTools: {'search_oc'});
       expect(
         [for (final t in enabledTools(s)) t.name],
-        ['search_artist', 'search_character', 'lookup_tag'],
+        [
+          'search_artist',
+          'search_character',
+          'lookup_tag',
+          'web_search',
+          'read_webpage',
+          'ask_user',
+        ],
       );
     });
 
@@ -3604,9 +3664,8 @@ void main() {
       expect(back.introDone, isTrue);
       // 引导改过版,走过旧版的也得再看一次
       expect(
-        const AssistantSettings(
-          introVersion: kAssistantIntroVersion - 1,
-        ).introDone,
+        const AssistantSettings(introVersion: kAssistantIntroVersion - 1)
+            .introDone,
         isFalse,
       );
     });
@@ -3696,9 +3755,8 @@ void main() {
         AssistantSettings.historyTurnsMin,
       );
       expect(
-        AssistantSettings.fromJson(const {
-          'historyTurns': double.infinity,
-        }).historyTurns,
+        AssistantSettings.fromJson(const {'historyTurns': double.infinity})
+            .historyTurns,
         AssistantSettings.historyTurnsDefault,
       );
     });
@@ -3746,9 +3804,8 @@ void main() {
         ['不画'],
       );
       expect(
-        AssistantSettings.fromJson(const {
-          'refusalKeywords': <String>[],
-        }).refusalKeywords,
+        AssistantSettings.fromJson(const {'refusalKeywords': <String>[]})
+            .refusalKeywords,
         isEmpty,
       );
     });

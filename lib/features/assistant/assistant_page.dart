@@ -52,6 +52,8 @@ import 'widgets/mode_sheet.dart';
 import 'widgets/model_sheet.dart';
 import 'widgets/proposal_actions.dart';
 import 'widgets/reply_body.dart';
+import 'widgets/agent_plan.dart';
+import 'widgets/ask_card.dart';
 import 'widgets/result_strip.dart';
 import 'widgets/settings_sheet.dart';
 import 'widgets/think_sheet.dart';
@@ -1403,7 +1405,16 @@ class _MsgTile extends ConsumerWidget {
                     ),
                   if (msg.reasoning.isNotEmpty)
                     _ThinkFold(text: msg.reasoning, fontSize: fontSize),
-                  ReplyBody(msg.text, fontSize: fontSize),
+                  // AI 只问了一句、没别的话时,正文就是那张提问卡
+                  if (msg.ask == null || msg.text.trim().isNotEmpty)
+                    ReplyBody(msg.text, fontSize: fontSize),
+                  if (msg.ask != null)
+                    Padding(
+                      padding: EdgeInsets.only(
+                        top: msg.text.trim().isEmpty ? 0 : 10,
+                      ),
+                      child: AskCard(msg: msg, fontSize: fontSize),
+                    ),
                   if (asText) ...[
                     const SizedBox(height: 10),
                     PromptTextBlocks(msg.draw!, fontSize: fontSize),
@@ -1416,6 +1427,8 @@ class _MsgTile extends ConsumerWidget {
                       )
                     else
                       ResultStrip(msg: msg, prev: prev),
+                    // 要花点数的先问一句;连续出图的进度也挂在这儿
+                    AgentPlan(msg: msg),
                     // 不再是最后一份时这一排收起来,不一下子抽掉。没按钮时也留着这层
                     // (零高),否则收起来没有动画可播。
                     AnimatedSize(

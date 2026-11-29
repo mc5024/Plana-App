@@ -96,9 +96,8 @@ String _normText(String text) {
 bool _phraseIn(String tag, String text) {
   if (tag.isEmpty) return false;
   if (tag.codeUnits.every((c) => c < 128)) {
-    return RegExp(
-      '(?<![a-z0-9])${RegExp.escape(tag)}(?![a-z0-9])',
-    ).hasMatch(text);
+    return RegExp('(?<![a-z0-9])${RegExp.escape(tag)}(?![a-z0-9])')
+        .hasMatch(text);
   }
   return text.contains(tag);
 }
@@ -108,14 +107,24 @@ bool _phraseIn(String tag, String text) {
 /// 整串原样在里面就算在用;否则按 tag 比,规范化后逐枚比、比不上的再看有没有作为词组
 /// 写进句子里,命中 ≥2 枚算在用(只有 1 枚的 ≥1)。故意偏松:误留只是多发一个块,
 /// 误删则下一轮又得重新认领。
+/// 画面里所有正向(含角色、连续出图的变体)。
+Iterable<String> _positives(Map<String, dynamic> spec) sync* {
+  yield '${spec['positive'] ?? ''}';
+  if (spec['characters'] case final List chars) {
+    for (final c in chars) {
+      if (c is Map) yield '${c['positive'] ?? ''}';
+    }
+  }
+  if (spec['variants'] case final List vs) {
+    for (final v in vs) {
+      if (v is Map<String, dynamic>) yield* _positives(v);
+    }
+  }
+}
+
 bool resourceStillInUse(String value, Map<String, dynamic> spec) {
   final v = value.trim();
-  final texts = [
-    '${spec['positive'] ?? ''}',
-    if (spec['characters'] case final List chars)
-      for (final c in chars)
-        if (c is Map) '${c['positive'] ?? ''}',
-  ];
+  final texts = _positives(spec).toList();
   if (v.isNotEmpty && texts.any((t) => t.contains(v))) return true;
   final want = _bareTags(v);
   if (want.isEmpty) return false;

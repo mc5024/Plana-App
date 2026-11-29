@@ -7,6 +7,7 @@ import '../assistant_settings.dart' show AssistantSettings, ThinkLevel;
 import '../presets/preset_rule.dart' show PresetRule;
 import '../runtime/refusal.dart' show kRefusalKeywords;
 import '../tools/tool_settings.dart' show ToolSettings;
+import 'agent_scope.dart' show AgentField;
 
 /// 引用创作页时带给 AI 的画面。字段与发出去的形状一致:角色站位已换算成 `"x,y"`。
 class CanvasSnapshot {
@@ -43,7 +44,14 @@ class AgentTurnRequest {
     this.rerolls = AssistantSettings.rerollsDefault,
     this.refusalKeywords = kRefusalKeywords,
     this.prefixPrompt = '',
+    this.locked = const {},
+    this.canvasWidth = 0,
+    this.canvasHeight = 0,
+    this.maxToolRounds = kDefaultToolRounds,
   });
+
+  /// 一轮默认最多几跳工具调用。搜网页、读网页、再查 tag 常常要三四跳。
+  static const kDefaultToolRounds = 6;
 
   final String userText;
 
@@ -91,4 +99,14 @@ class AgentTurnRequest {
 
   /// 用户的前置提示词,排在系统提示最前面;空 = 不加。
   final String prefixPrompt;
+
+  /// 用户锁住、AI 不能改的字段(工具页「AI 能改什么」)。
+  final Set<AgentField> locked;
+
+  /// 创作页当前的尺寸,告诉模型「不写 size 就是这个」;0 = 不告诉。
+  final int canvasWidth;
+  final int canvasHeight;
+
+  /// 一次尝试里最多几跳工具调用。
+  final int maxToolRounds;
 }

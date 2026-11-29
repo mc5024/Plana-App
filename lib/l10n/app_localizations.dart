@@ -10011,6 +10011,294 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'将删除库内 {n} 张参考图,不影响系统相册。'**
   String clearPreciseRefBodyN(int n);
+
+  /// No description provided for @toolWebSearch.
+  ///
+  /// In zh, this message translates to:
+  /// **'网络搜索'**
+  String get toolWebSearch;
+
+  /// No description provided for @toolReadWebpage.
+  ///
+  /// In zh, this message translates to:
+  /// **'读网页'**
+  String get toolReadWebpage;
+
+  /// No description provided for @agentScopeTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'AI 能改什么'**
+  String get agentScopeTitle;
+
+  /// No description provided for @agentScopeNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'关掉的内容 AI 只看不改，导入和生成时照创作页原样'**
+  String get agentScopeNote;
+
+  /// No description provided for @agentScopePositive.
+  ///
+  /// In zh, this message translates to:
+  /// **'正面提示词'**
+  String get agentScopePositive;
+
+  /// No description provided for @agentScopeNegative.
+  ///
+  /// In zh, this message translates to:
+  /// **'负面提示词'**
+  String get agentScopeNegative;
+
+  /// No description provided for @agentScopeCharacters.
+  ///
+  /// In zh, this message translates to:
+  /// **'角色分区'**
+  String get agentScopeCharacters;
+
+  /// No description provided for @agentScopeSize.
+  ///
+  /// In zh, this message translates to:
+  /// **'画面尺寸'**
+  String get agentScopeSize;
+
+  /// No description provided for @agentScopeSizeNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'免费档内 AI 自己定，更大的尺寸要你点允许'**
+  String get agentScopeSizeNote;
+
+  /// No description provided for @agentScopeBatch.
+  ///
+  /// In zh, this message translates to:
+  /// **'连续出图'**
+  String get agentScopeBatch;
+
+  /// No description provided for @agentScopeBatchNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'AI 可以一次排好多张或多个变体，要花点数时先问你'**
+  String get agentScopeBatchNote;
+
+  /// No description provided for @webSearchSource.
+  ///
+  /// In zh, this message translates to:
+  /// **'搜索源'**
+  String get webSearchSource;
+
+  /// No description provided for @webSearchFreeNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'免密钥，偶尔会被限流'**
+  String get webSearchFreeNote;
+
+  /// No description provided for @webSearchKey.
+  ///
+  /// In zh, this message translates to:
+  /// **'API Key'**
+  String get webSearchKey;
+
+  /// No description provided for @webSearchBase.
+  ///
+  /// In zh, this message translates to:
+  /// **'实例地址'**
+  String get webSearchBase;
+
+  /// No description provided for @webSearchNotReady.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没填好，先用 DuckDuckGo 顶着'**
+  String get webSearchNotReady;
+
+  /// No description provided for @approvalTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'要花点数，先问问你'**
+  String get approvalTitle;
+
+  /// No description provided for @approvalAllow.
+  ///
+  /// In zh, this message translates to:
+  /// **'允许'**
+  String get approvalAllow;
+
+  /// No description provided for @approvalFree.
+  ///
+  /// In zh, this message translates to:
+  /// **'只用免费的'**
+  String get approvalFree;
+
+  /// No description provided for @approvalDeclined.
+  ///
+  /// In zh, this message translates to:
+  /// **'已改用免费尺寸 {size}'**
+  String approvalDeclined(String size);
+
+  /// No description provided for @approvalDeclinedPlain.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有花点数'**
+  String get approvalDeclinedPlain;
+
+  /// No description provided for @approvalApproved.
+  ///
+  /// In zh, this message translates to:
+  /// **'已允许'**
+  String get approvalApproved;
+
+  /// No description provided for @approvalCost.
+  ///
+  /// In zh, this message translates to:
+  /// **'共约 {n} 点'**
+  String approvalCost(int n);
+
+  /// No description provided for @approvalSize.
+  ///
+  /// In zh, this message translates to:
+  /// **'尺寸 {size}，超出免费档'**
+  String approvalSize(String size);
+
+  /// No description provided for @approvalBatch.
+  ///
+  /// In zh, this message translates to:
+  /// **'连续出 {n} 张'**
+  String approvalBatch(int n);
+
+  /// No description provided for @agentBatchRun.
+  ///
+  /// In zh, this message translates to:
+  /// **'连续生成 {n} 张'**
+  String agentBatchRun(int n);
+
+  /// No description provided for @agentBatchProgress.
+  ///
+  /// In zh, this message translates to:
+  /// **'连续出图 {done}/{total}'**
+  String agentBatchProgress(int done, int total);
+
+  /// No description provided for @agentBatchStop.
+  ///
+  /// In zh, this message translates to:
+  /// **'停下'**
+  String get agentBatchStop;
+
+  /// No description provided for @agentBatchStopping.
+  ///
+  /// In zh, this message translates to:
+  /// **'出完这张就停'**
+  String get agentBatchStopping;
+
+  /// No description provided for @agentBatchFrames.
+  ///
+  /// In zh, this message translates to:
+  /// **'{frames} 个画面 × {count} 张'**
+  String agentBatchFrames(int frames, int count);
+
+  /// No description provided for @toolAskUser.
+  ///
+  /// In zh, this message translates to:
+  /// **'问你'**
+  String get toolAskUser;
+
+  /// No description provided for @askTypeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'也可以直接在下面打字回答'**
+  String get askTypeHint;
+
+  /// No description provided for @webSearchGroupFree.
+  ///
+  /// In zh, this message translates to:
+  /// **'免密钥'**
+  String get webSearchGroupFree;
+
+  /// No description provided for @webSearchGroupKey.
+  ///
+  /// In zh, this message translates to:
+  /// **'自带 API Key'**
+  String get webSearchGroupKey;
+
+  /// No description provided for @webSearchGroupSelf.
+  ///
+  /// In zh, this message translates to:
+  /// **'自建'**
+  String get webSearchGroupSelf;
+
+  /// No description provided for @webSearchGetKey.
+  ///
+  /// In zh, this message translates to:
+  /// **'去申请 Key'**
+  String get webSearchGetKey;
+
+  /// No description provided for @webSearchFallback.
+  ///
+  /// In zh, this message translates to:
+  /// **'这家没配好或出错时，自动改用 DuckDuckGo，再不行查维基百科'**
+  String get webSearchFallback;
+
+  /// No description provided for @webSearchAboutWikipedia.
+  ///
+  /// In zh, this message translates to:
+  /// **'免密钥，查角色、作品设定最稳；按搜索词的语言查中 / 日 / 英文版'**
+  String get webSearchAboutWikipedia;
+
+  /// No description provided for @webSearchAboutBrave.
+  ///
+  /// In zh, this message translates to:
+  /// **'独立索引，结果干净'**
+  String get webSearchAboutBrave;
+
+  /// No description provided for @webSearchAboutTavily.
+  ///
+  /// In zh, this message translates to:
+  /// **'专为 AI 做的搜索，摘要干净'**
+  String get webSearchAboutTavily;
+
+  /// No description provided for @webSearchAboutExa.
+  ///
+  /// In zh, this message translates to:
+  /// **'语义搜索，擅长「找类似的…」'**
+  String get webSearchAboutExa;
+
+  /// No description provided for @webSearchAboutSerper.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 的搜索结果'**
+  String get webSearchAboutSerper;
+
+  /// No description provided for @webSearchAboutSerpapi.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 的搜索结果'**
+  String get webSearchAboutSerpapi;
+
+  /// No description provided for @webSearchAboutJina.
+  ///
+  /// In zh, this message translates to:
+  /// **'多语言网页搜索，带摘要'**
+  String get webSearchAboutJina;
+
+  /// No description provided for @webSearchAboutPerplexity.
+  ///
+  /// In zh, this message translates to:
+  /// **'Perplexity 的实时网页索引'**
+  String get webSearchAboutPerplexity;
+
+  /// No description provided for @webSearchAboutBocha.
+  ///
+  /// In zh, this message translates to:
+  /// **'国内直连，中文内容全'**
+  String get webSearchAboutBocha;
+
+  /// No description provided for @webSearchAboutZhipu.
+  ///
+  /// In zh, this message translates to:
+  /// **'国内直连，中文内容全'**
+  String get webSearchAboutZhipu;
+
+  /// No description provided for @webSearchAboutSearxng.
+  ///
+  /// In zh, this message translates to:
+  /// **'自己部署的元搜索，聚合多家结果'**
+  String get webSearchAboutSearxng;
 }
 
 class _AppLocalizationsDelegate

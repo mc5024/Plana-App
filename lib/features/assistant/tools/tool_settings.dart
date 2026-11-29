@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/store/app_stores.dart';
 import '../../../core/store/prefs_store.dart';
+import '../domain/agent_scope.dart' show AgentField;
 
 const _key = 'assistant_tools';
 
@@ -20,6 +21,7 @@ class ToolSettings {
   const ToolSettings({
     this.disabledTools = const {},
     this.enabledOptions = const {},
+    this.lockedFields = const {},
   });
 
   /// 关掉的工具名。记关着的,以后新加的工具默认开着。
@@ -27,6 +29,11 @@ class ToolSettings {
 
   /// 开着的附带选项,`工具名/选项 id`。
   final Set<String> enabledOptions;
+
+  /// 「AI 能改什么」里关掉的那几样。记关着的,默认全能改。
+  final Set<AgentField> lockedFields;
+
+  bool fieldOn(AgentField f) => !lockedFields.contains(f);
 
   bool toolOn(String tool) => !disabledTools.contains(tool);
 
@@ -39,19 +46,27 @@ class ToolSettings {
   ToolSettings copyWith({
     Set<String>? disabledTools,
     Set<String>? enabledOptions,
+    Set<AgentField>? lockedFields,
   }) => ToolSettings(
     disabledTools: disabledTools ?? this.disabledTools,
     enabledOptions: enabledOptions ?? this.enabledOptions,
+    lockedFields: lockedFields ?? this.lockedFields,
   );
 
   Map<String, dynamic> toJson() => {
     'disabledTools': disabledTools.toList()..sort(),
     'enabledOptions': enabledOptions.toList()..sort(),
+    if (lockedFields.isNotEmpty)
+      'lockedFields': [for (final f in lockedFields) f.name]..sort(),
   };
 
   factory ToolSettings.fromJson(Map<String, dynamic> j) => ToolSettings(
     disabledTools: _set(j['disabledTools']),
     enabledOptions: _set(j['enabledOptions']),
+    lockedFields: {
+      for (final n in _set(j['lockedFields']))
+        ?AgentField.values.asNameMap()[n],
+    },
   );
 
   /// 旧版助手设置 → 工具设置:资料库范围选「不使用」的,关掉使用画风库、使用角色库;
@@ -132,6 +147,14 @@ class ToolSettingsNotifier extends AsyncNotifier<ToolSettings> {
 
   Future<void> setTool(String tool, bool on) => _patch(
     (s) => s.copyWith(disabledTools: _toggled(s.disabledTools, tool, !on)),
+  );
+
+  Future<void> setField(AgentField f, bool on) => _patch(
+    (s) => s.copyWith(
+      lockedFields: on
+          ? ({...s.lockedFields}..remove(f))
+          : {...s.lockedFields, f},
+    ),
   );
 
   Future<void> setOption(String tool, String option, bool on) => _patch(
