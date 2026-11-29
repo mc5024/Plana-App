@@ -10389,6 +10389,24 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'和画面 1 的提示词一样'**
   String get sameAsFrameOne;
+
+  /// No description provided for @skipThisVersion.
+  ///
+  /// In zh, this message translates to:
+  /// **'跳过这个版本'**
+  String get skipThisVersion;
+
+  /// No description provided for @versionSkipped.
+  ///
+  /// In zh, this message translates to:
+  /// **'已跳过这个版本，出了更新的再提醒你'**
+  String get versionSkipped;
+
+  /// No description provided for @versionSkippedNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个版本跳过了，启动时不会再弹'**
+  String get versionSkippedNote;
 }
 
 class _AppLocalizationsDelegate

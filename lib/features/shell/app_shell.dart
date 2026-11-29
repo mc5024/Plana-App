@@ -115,8 +115,7 @@ class _AppShellState extends ConsumerState<AppShell>
     ref.listenManual(authModeProvider, (_, _) => _syncBotSocket());
     ref.listenManual(botSessionProvider, (_, _) => _syncBotSocket());
     ref.listenManual(backendBaseProvider, (_, _) => _syncBotSocket());
-    final naiStatus = ref.read(naiStatusProvider.notifier)
-      ..setForeground(true);
+    final naiStatus = ref.read(naiStatusProvider.notifier)..setForeground(true);
     _life = AppLifecycleListener(
       onResume: () {
         BotSocket.instance.setForeground(true);
@@ -234,7 +233,7 @@ class _AppShellState extends ConsumerState<AppShell>
   }
 
   /// **只在真有新版时弹**,查不到/网络不通一律无声吞掉 —— 用户没主动要求检查,
-  /// 不该为此看到任何失败提示。
+  /// 不该为此看到任何失败提示。点过「跳过这个版本」的那一版也不弹。
   Future<void> _autoCheckUpdate(PrefsStore prefs) async {
     if (!mounted) return;
     try {
@@ -242,7 +241,10 @@ class _AppShellState extends ConsumerState<AppShell>
       if (!installed.isKnown) return; // 非 Android / 通道缺失
       final release = await fetchLatestRelease(installed.versionName);
       await markUpdateChecked(prefs);
-      if (release == null || !mounted) return;
+      // 用户点过「跳过这个版本」的不再自动弹;出了更新的版本照常弹
+      if (release == null || isReleaseSkipped(prefs, release) || !mounted) {
+        return;
+      }
       await showUpdateSheet(
         context,
         UpdateCheck(installed: installed, release: release),

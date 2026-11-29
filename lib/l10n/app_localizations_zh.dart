@@ -5910,4 +5910,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get sameAsFrameOne => '和画面 1 的提示词一样';
+
+  @override
+  String get skipThisVersion => '跳过这个版本';
+
+  @override
+  String get versionSkipped => '已跳过这个版本，出了更新的再提醒你';
+
+  @override
+  String get versionSkippedNote => '这个版本跳过了，启动时不会再弹';
 }
