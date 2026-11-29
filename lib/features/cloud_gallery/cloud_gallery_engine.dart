@@ -153,6 +153,7 @@ class CloudGalleryEngine extends GalleryRemote {
   Set<String> _skip = {};
   Set<String> _dismissed = {};
   Set<String> _blobsUp = {};
+  final _blobsInFlight = <String, Future<void>>{};
   Set<String> _deletes = {};
   int lastSyncAt = 0;
   bool _loaded = false;
@@ -248,6 +249,7 @@ class CloudGalleryEngine extends GalleryRemote {
       _fp = fingerprint;
       await _save();
     }
+    if (!identical(_client, client)) _client?.close();
     _client = client;
     _prefix = prefix;
     _remoteOnly.clear();
@@ -259,12 +261,14 @@ class CloudGalleryEngine extends GalleryRemote {
 
   /// 断开:不再从云端取图,账本留着(连回同一个桶接着用)。
   void detach() {
+    _client?.close();
     _client = null;
     onChanged?.call();
   }
 
   /// 断开并忘掉这个桶:账本作废,原图缓存清掉。
   Future<void> forget() async {
+    _client?.close();
     _client = null;
     _resetLedger();
     _fp = '';
@@ -496,7 +500,8 @@ class CloudGalleryEngine extends GalleryRemote {
     }
     if (vanished.isNotEmpty && epoch == _epoch) vanish(vanished);
 
-    // 2. 上传本机还没对上号的,从旧到新(重绘图的源图先传,meta 才记得上源图)
+    // 2. 上传本机还没对上号的,从旧到新,[kCloudUploadWorkers] 张一起传。
+    // 重绘图的 meta 要记源图的云端名:源图排在前面、先开传,还没传完就等它
     final pending = [
       for (final r in live())
         if (!_linked.containsKey(r.id) && !_skip.contains(r.id)) r,
@@ -505,8 +510,11 @@ class CloudGalleryEngine extends GalleryRemote {
     if (pending.isNotEmpty) {
       onProgress?.call(CloudGalleryPhase.uploading, 0, pending.length);
     }
-    await _pool(pending, 3, (r) async {
+    final inFlight = <String, Future<void>>{};
+    await _pool(pending, kCloudUploadWorkers, (r) async {
       if (epoch != _epoch) return;
+      final finished = Completer<void>();
+      inFlight[r.id] = finished.future;
       try {
         final bytes = await gallery.readImage(r.id, remote: false);
         if (bytes != null && bytes.isNotEmpty) {
@@ -514,7 +522,15 @@ class CloudGalleryEngine extends GalleryRemote {
           final existing = byHash[d.sha.substring(0, 16)];
           final l = existing != null
               ? await _adopt(client, existing, bytes, d.sha)
-              : await _upload(client, r, bytes, d);
+              : await _upload(
+                  client,
+                  r,
+                  bytes,
+                  d,
+                  source: r.inpaintFrom == null
+                      ? null
+                      : inFlight[r.inpaintFrom],
+                );
           if (epoch == _epoch) {
             _linked[r.id] = l;
             byHash[d.sha.substring(0, 16)] = l.base;
@@ -525,6 +541,8 @@ class CloudGalleryEngine extends GalleryRemote {
       } catch (e) {
         fail(e);
         logd('[cloud-gallery] 上传失败 ${r.id}: $e');
+      } finally {
+        finished.complete();
       }
       onProgress?.call(CloudGalleryPhase.uploading, ++done, pending.length);
       if (done % 10 == 0) await _save();
@@ -550,7 +568,7 @@ class CloudGalleryEngine extends GalleryRemote {
         final chunk = toPull.sublist(i, math.min(i + 24, toPull.length));
         final got =
             <({_Linked l, ResultImage image, GalleryRestoreFiles files})>[];
-        await _pool(chunk, 4, (base) async {
+        await _pool(chunk, kCloudUploadWorkers, (base) async {
           try {
             final entry = await _readEntry(client, base, idByName);
             if (entry != null) got.add(entry);
@@ -635,12 +653,15 @@ class CloudGalleryEngine extends GalleryRemote {
     return _Linked('$base.$ext', sha, bytes.length, '');
   }
 
+  /// 传一张:参考图、原图、缩略图一起传,都到了再写 meta(有 meta 才算传完)。
+  /// [source]:重绘图的源图这一轮也在传,写 meta 前等它传完。
   Future<_Linked> _upload(
     S3Client client,
     ResultImage r,
     Uint8List bytes,
-    ({String sha, String md5}) d,
-  ) async {
+    ({String sha, String md5}) d, {
+    Future<void>? source,
+  }) async {
     final ext = isWebp(bytes) ? 'webp' : 'png';
     final name = cloudFileName(r.createdAt, d.sha.substring(0, 16), ext);
     final base = cloudBaseOf(name);
@@ -661,30 +682,31 @@ class CloudGalleryEngine extends GalleryRemote {
         input = jsonDecode(inputText);
       } catch (_) {}
     }
-    for (final ref in _refsOf(input)) {
-      if (_blobsUp.contains(ref)) continue;
-      final blob = await blobs.get(ref);
-      if (blob == null) continue;
-      await client.put(_blobKey(ref), blob);
-      _blobsUp.add(ref);
-    }
-
-    final etag = await client.put(
-      _imageKey(name),
-      bytes,
-      contentType: ext == 'webp' ? 'image/webp' : 'image/png',
-    );
+    String? etag;
+    await Future.wait([
+      client
+          .put(
+            _imageKey(name),
+            bytes,
+            contentType: ext == 'webp' ? 'image/webp' : 'image/png',
+          )
+          .then((t) => etag = t),
+      client.put(
+        _thumbKey(base, thumbExt),
+        thumb.bytes,
+        contentType: thumb.jpeg ? 'image/jpeg' : 'image/png',
+      ),
+      for (final ref in _refsOf(input).toSet())
+        if (!_blobsUp.contains(ref)) _putBlobOnce(client, ref),
+    ]);
     // 单段上传的 ETag 就是内容 MD5:对不上说明传坏了,原图绝不能挪走
-    if (etag != null &&
-        RegExp(r'^[0-9a-f]{32}$').hasMatch(etag) &&
-        etag != d.md5) {
+    final tag = etag;
+    if (tag != null &&
+        RegExp(r'^[0-9a-f]{32}$').hasMatch(tag) &&
+        tag != d.md5) {
       throw const S3Exception('上传后校验不一致，这张下次重传');
     }
-    await client.put(
-      _thumbKey(base, thumbExt),
-      thumb.bytes,
-      contentType: thumb.jpeg ? 'image/jpeg' : 'image/png',
-    );
+    if (source != null) await source;
     final from = r.inpaintFrom == null ? null : _linked[r.inpaintFrom]?.name;
     final meta = {
       'v': 1,
@@ -708,6 +730,20 @@ class CloudGalleryEngine extends GalleryRemote {
     );
     return _Linked(name, d.sha, bytes.length, thumbExt);
   }
+
+  /// 传一张参考图。几张图引用同一张、同时在传时只传一次。
+  Future<void> _putBlobOnce(S3Client client, String ref) =>
+      _blobsInFlight[ref] ??= () async {
+        try {
+          final blob = await blobs.get(ref);
+          if (blob == null) return;
+          await client.put(_blobKey(ref), blob);
+          _blobsUp.add(ref);
+        } finally {
+          // 拿掉的就是正在跑的自己,等它的人各自 await 着
+          unawaited(_blobsInFlight.remove(ref));
+        }
+      }();
 
   /// 读云端一条:meta + 缩略图 + 参数快照引用的参考图(本机没有的)。
   Future<({_Linked l, ResultImage image, GalleryRestoreFiles files})?>
@@ -834,7 +870,7 @@ class CloudGalleryEngine extends GalleryRemote {
     if (todo.isNotEmpty) {
       onProgress?.call(CloudGalleryPhase.downloading, 0, todo.length);
     }
-    await _pool(todo, 3, (id) async {
+    await _pool(todo, 4, (id) async {
       final l = _linked[id];
       try {
         if (l != null) {
@@ -897,6 +933,10 @@ Iterable<String> _refsOf(Object? input) sync* {
 
 /// 原图在缓存里的上限。只留云端时最近看过 / 刚传完的原图在这里,超了删最旧的。
 const kCloudCacheCapBytes = 256 * 1024 * 1024;
+
+/// 同时传(拉)几张。每张传原图、缩略图(和参考图)几个文件,请求总数由
+/// [S3Client.maxInFlight] 兜住。
+const kCloudUploadWorkers = 6;
 
 /// 原图缓存目录名(在系统缓存目录下:不进 iCloud 备份,空间紧张时系统可以回收)。
 const kCloudCacheDir = 'cloud_gallery';

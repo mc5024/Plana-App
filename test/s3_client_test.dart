@@ -204,6 +204,93 @@ void main() {
     expect(calls, 2);
   });
 
+  S3Client fast(http.Client client, {int maxInFlight = kS3MaxInFlight}) =>
+      S3Client(
+        S3Config(
+          endpoint: Uri.parse('https://abc123.r2.cloudflarestorage.com'),
+          bucket: 'my-bucket',
+          accessKeyId: _akid,
+          secretAccessKey: _secret,
+        ),
+        client: client,
+        now: () => _at,
+        maxInFlight: maxInFlight,
+        backoff: (_) => Duration.zero,
+      );
+
+  test('5xx / 断网最多再试两次,还不行才报错', () async {
+    var calls = 0;
+    var c = fast(
+      MockClient((req) async {
+        calls++;
+        return calls < 3
+            ? http.Response('', 503)
+            : http.Response.bytes([7], 200);
+      }),
+    );
+    expect(await c.get('a'), [7]);
+    expect(calls, 3);
+
+    calls = 0;
+    c = fast(
+      MockClient((req) async {
+        calls++;
+        return http.Response('', 500);
+      }),
+    );
+    await expectLater(
+      c.get('a'),
+      throwsA(isA<S3Exception>().having((e) => e.statusCode, 'status', 500)),
+    );
+    expect(calls, 3);
+
+    calls = 0;
+    c = fast(
+      MockClient((req) async {
+        calls++;
+        throw http.ClientException('reset');
+      }),
+    );
+    await expectLater(
+      c.get('a'),
+      throwsA(
+        isA<S3Exception>()
+            .having((e) => e.transient, 'transient', isTrue)
+            .having((e) => e.message, 'message', contains('reset')),
+      ),
+    );
+    expect(calls, 3);
+  });
+
+  test('403 之类不重试', () async {
+    var calls = 0;
+    final c = fast(
+      MockClient((req) async {
+        calls++;
+        return http.Response('<Error><Code>AccessDenied</Code></Error>', 403);
+      }),
+    );
+    await expectLater(c.get('a'), throwsA(isA<S3Exception>()));
+    expect(calls, 1);
+  });
+
+  test('同时在路上的请求不超过上限,多的排队', () async {
+    var active = 0, peak = 0;
+    final c = fast(
+      MockClient((req) async {
+        active++;
+        if (active > peak) peak = active;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        active--;
+        return http.Response.bytes([1], 200);
+      }),
+      maxInFlight: 3,
+    );
+    final got = await Future.wait([for (var i = 0; i < 10; i++) c.get('k$i')]);
+    expect(got, everyElement([1]));
+    expect(peak, 3);
+  });
+
   test('列目录自动翻页', () async {
     final c = _r2(
       client: MockClient((req) async {

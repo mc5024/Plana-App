@@ -246,12 +246,15 @@ class CloudGalleryNotifier extends Notifier<CloudGalleryState> {
     if (state.running) return '正在同步，等这一轮结束再改';
     final s3 = config.toS3();
     if (s3 == null) return '还没填全：地址、桶名、Access Key ID、Secret 都要填';
+    final probe = S3Client(s3);
     try {
-      await CloudGalleryEngine.probe(S3Client(s3), config.cleanPrefix);
+      await CloudGalleryEngine.probe(probe, config.cleanPrefix);
     } on S3Exception catch (e) {
       return e.message;
     } catch (e) {
       return '连不上：$e';
+    } finally {
+      probe.close();
     }
     try {
       await _secure.write(key: _configKey, value: jsonEncode(config.toJson()));

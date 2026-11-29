@@ -4,17 +4,22 @@
 /// 请求用 AWS Signature V4 在本机签名 —— 密钥不经过任何中转服务器,
 /// 只发给用户自己填的那个存储服务。
 ///
-/// 请求走 `http.Client()`:iOS 上 main() 已经把它换成 URLSession 版
-/// (见 url_session.dart),跟随系统代理与证书设置。
+/// 一个 [S3Client] 从头到尾用同一个 HTTP 客户端:连接(和 TLS 握手)复用,
+/// 不再每个请求重新握一次手 —— 离存储服务远、走代理时,握手比传图本身还慢。
+/// iOS 上是 URLSession 版(见 url_session.dart),跟随系统代理与证书设置。
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io' show SocketException, HttpException;
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
+
+import 'url_session.dart';
 
 /// 一个存储桶的连接参数。
 class S3Config {
@@ -69,19 +74,54 @@ class S3Exception implements Exception {
   String toString() => message;
 }
 
+/// 一个桶同时在路上的请求上限(上传、下载、列目录合计)。
+const kS3MaxInFlight = 8;
+
 /// 空内容的 sha256(GET / DELETE / 列目录的载荷哈希)。
 const _emptySha256 =
     'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
 class S3Client {
-  S3Client(this.config, {http.Client? client, DateTime Function()? now})
-    // ignore: prefer_initializing_formals
-    : _client = client,
-      _now = now ?? DateTime.now;
+  S3Client(
+    this.config, {
+    http.Client? client,
+    DateTime Function()? now,
+    this.maxInFlight = kS3MaxInFlight,
+    Duration Function(int attempt)? backoff,
+  }) : _injected = client,
+       _now = now ?? DateTime.now,
+       _backoff = backoff ?? _defaultBackoff,
+       _gate = _Gate(maxInFlight);
 
   final S3Config config;
-  final http.Client? _client;
+
+  /// 同时在路上的请求最多几个;多出来的在这里排队,排队不算进超时。
+  final int maxInFlight;
+
+  final http.Client? _injected;
   final DateTime Function() _now;
+  final Duration Function(int attempt) _backoff;
+  final _Gate _gate;
+  http.Client? _own;
+
+  http.Client get _http =>
+      _injected ??
+      (_own ??= useUrlSession
+          ? newUrlSessionClient(maxConnectionsPerHost: maxInFlight)
+          : http.Client());
+
+  /// 关掉自己开的连接。传进来的 client 归调用方管,不关。
+  void close() {
+    _own?.close();
+    _own = null;
+  }
+
+  /// 第 [attempt] 次重试前等多久:0.5 s、1.5 s,外加一点随机,别让并发的
+  /// 几个请求同一时刻一起撞上去。
+  static Duration _defaultBackoff(int attempt) => Duration(
+    milliseconds: 500 * math.pow(3, attempt - 1).toInt() + _jitter.nextInt(250),
+  );
+  static final _jitter = math.Random();
 
   /// 上传。同一个 key 再传一次就是覆盖。返回服务端给的 ETag(去掉引号)。
   Future<String?> put(
@@ -230,38 +270,52 @@ class S3Client {
     final hash = body == null || body.isEmpty
         ? _emptySha256
         : sha256.convert(body).toString();
-    // 断网、超时、限流、5xx 重试一次;四个动作都是幂等的,重放无害
+    // 断网、超时、限流、5xx 最多再试两次,中间按 [_backoff] 等;五个动作都是
+    // 幂等的,重放无害
     for (var attempt = 0; ; attempt++) {
-      final client = _client ?? http.Client();
+      final last = attempt >= _retries;
+      Duration? wait;
+      Object? failure;
+      await _gate.acquire();
+      // 超时就真的掐掉这个请求,别让它在后台接着占带宽
+      final abort = Completer<void>();
       try {
-        final req = http.Request(method, url)
-          ..headers.addAll(headers)
-          ..headers.addAll(sign(method, url, hash, query: query));
+        final req =
+            http.AbortableRequest(method, url, abortTrigger: abort.future)
+              ..headers.addAll(headers)
+              ..headers.addAll(sign(method, url, hash, query: query));
         if (payload.isNotEmpty) req.bodyBytes = payload;
         final res = await Future(
-          () async => http.Response.fromStream(await client.send(req)),
+          () async => http.Response.fromStream(await _http.send(req)),
         ).timeout(timeout);
-        if (attempt == 0 && (res.statusCode == 429 || res.statusCode >= 500)) {
-          await Future<void>.delayed(const Duration(milliseconds: 800));
-          continue;
+        if (last || !(res.statusCode == 429 || res.statusCode >= 500)) {
+          return res;
         }
-        return res;
+        wait = _retryAfter(res);
       } on TimeoutException {
-        if (attempt == 0) continue;
-        throw const S3Exception('连接云端超时，请检查网络');
+        abort.complete();
+        failure = const S3Exception('连接云端超时，请检查网络');
       } on SocketException catch (e) {
-        if (attempt == 0) continue;
-        throw S3Exception('连不上云端：${e.message}');
+        failure = S3Exception('连不上云端：${e.message}');
       } on HttpException catch (e) {
-        if (attempt == 0) continue;
-        throw S3Exception('连不上云端：${e.message}');
+        failure = S3Exception('连不上云端：${e.message}');
       } on http.ClientException catch (e) {
-        if (attempt == 0) continue;
-        throw S3Exception('连不上云端：${e.message}');
+        failure = S3Exception('连不上云端：${e.message}');
       } finally {
-        if (_client == null) client.close();
+        _gate.release();
       }
+      if (failure != null && last) throw failure;
+      await Future<void>.delayed(wait ?? _backoff(attempt + 1));
     }
+  }
+
+  static const _retries = 2;
+
+  /// 429 / 503 带的 Retry-After(秒),最多听它等 10 秒。
+  static Duration? _retryAfter(http.Response res) {
+    final s = int.tryParse(res.headers['retry-after'] ?? '');
+    if (s == null || s <= 0) return null;
+    return Duration(seconds: math.min(s, 10));
   }
 
   void _check(http.Response res, String what) {
@@ -370,3 +424,31 @@ String _unescapeXml(String s) => s.contains('&')
           .replaceAll('&#39;', "'")
           .replaceAll('&amp;', '&')
     : s;
+
+/// 最多 [max] 个同时进去;多的按先来后到排队。
+class _Gate {
+  _Gate(this.max);
+
+  final int max;
+  var _busy = 0;
+  final _waiters = Queue<Completer<void>>();
+
+  Future<void> acquire() {
+    if (_busy < max) {
+      _busy++;
+      return Future.value();
+    }
+    final c = Completer<void>();
+    _waiters.add(c);
+    return c.future;
+  }
+
+  /// 放一个出来:有人排队就直接把名额交给他。
+  void release() {
+    if (_waiters.isNotEmpty) {
+      _waiters.removeFirst().complete();
+    } else {
+      _busy--;
+    }
+  }
+}

@@ -22,7 +22,23 @@ class _FakeBucket {
   int gets = 0;
   bool offline = false;
 
+  /// 每个请求在路上待多久;并发了几个记在 [peak]。
+  Duration delay = Duration.zero;
+  int _active = 0;
+  int peak = 0;
+
   http.Client client() => MockClient((req) async {
+    _active++;
+    if (_active > peak) peak = _active;
+    try {
+      if (delay > Duration.zero) await Future<void>.delayed(delay);
+      return _serve(req);
+    } finally {
+      _active--;
+    }
+  });
+
+  http.Response _serve(http.Request req) {
     if (offline) throw http.ClientException('offline');
     expect(req.headers['authorization'], contains('AWS4-HMAC-SHA256'));
     final path = Uri.decodeComponent(req.url.path);
@@ -67,7 +83,7 @@ class _FakeBucket {
         return http.Response('', 204);
     }
     return http.Response('', 400);
-  });
+  }
 
   List<String> keysUnder(String folder) => [
     for (final k in objects.keys)
@@ -134,7 +150,11 @@ class _Device {
       prefix: prefix,
     );
     return engine.attach(
-      S3Client(cfg.toS3()!, client: bucket.client()),
+      S3Client(
+        cfg.toS3()!,
+        client: bucket.client(),
+        backoff: (_) => Duration.zero,
+      ),
       prefix: cfg.cleanPrefix,
       fingerprint: cfg.fingerprint,
     );
@@ -143,8 +163,9 @@ class _Device {
   Future<ResultImage> generate(
     String id,
     Uint8List bytes,
-    int createdAt,
-  ) async {
+    int createdAt, {
+    String? inpaintFrom,
+  }) async {
     final r = ResultImage(
       id: id,
       width: 2,
@@ -152,6 +173,7 @@ class _Device {
       seed: 42,
       createdAt: createdAt,
       bytes: bytes,
+      inpaintFrom: inpaintFrom,
     );
     await gallery.persistResult(r);
     await gallery.idle;
@@ -228,6 +250,40 @@ void main() {
     // 再同步一轮什么都不用传
     final again = await a.sync();
     expect(again.idle, isTrue);
+  });
+
+  test('几张一起传;重绘图等源图传完,meta 记得上源图', () async {
+    final bucket = _FakeBucket()..delay = const Duration(milliseconds: 20);
+    final a = await _Device.open('par', bucket);
+    final t = DateTime(2026, 11, 29, 14, 1, 0).millisecondsSinceEpoch;
+    await a.generate('src', _png(1), t);
+    await a.generate('re', _png(2), t + 1000, inpaintFrom: 'src');
+    for (var i = 0; i < 10; i++) {
+      await a.generate('g$i', _png(10 + i), t + 2000 + i * 1000);
+    }
+
+    final rep = await a.sync();
+    expect(rep.uploaded, 12);
+    expect(rep.failed, 0);
+    expect(bucket.keysUnder('meta'), hasLength(12));
+    expect(bucket.peak, greaterThan(3), reason: '多张同时在传');
+    expect(bucket.peak, lessThanOrEqualTo(kS3MaxInFlight));
+
+    final srcName = bucket
+        .keysUnder('images')
+        .firstWhere(
+          (k) =>
+              k.contains(sha256.convert(_png(1)).toString().substring(0, 16)),
+        );
+    final reHash = sha256.convert(_png(2)).toString().substring(0, 16);
+    final reMeta = jsonDecode(
+      utf8.decode(
+        bucket.objects[bucket.objects.keys.firstWhere(
+          (k) => k.startsWith('plana/meta/') && k.contains(reHash),
+        )]!,
+      ),
+    );
+    expect(reMeta['from'], srcName);
   });
 
   test('清空本机图库后,下一轮从云端拉回缩略图和记录', () async {
