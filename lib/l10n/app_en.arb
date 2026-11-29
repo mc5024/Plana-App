@@ -1783,5 +1783,19 @@
   "upscaleModelStalled": "Model download stalled; check your network and retry",
   "upscaleModelNetworkError": "Model download failed: {error}",
   "@upscaleModelNetworkError": {"placeholders": {"error": {"type": "String"}}},
-  "upscaleModelCorrupt": "The downloaded model failed verification; please retry"
+  "upscaleModelCorrupt": "The downloaded model failed verification; please retry",
+  "bgLoopTitle": "Loop generation",
+  "bgQueueTitle": "Generation queue",
+  "bgBatchTitle": "Assistant batch",
+  "bgBatchDone": "Batch complete",
+  "bgBatchStopped": "Batch stopped",
+  "bgUpscaleTitle": "{label} {scale}× upscale",
+  "bgUpscaleDone": "Upscale complete",
+  "bgUpscaleStopped": "Upscale stopped",
+  "bgImageOf": "Image {n} of {total}",
+  "bgImagesDone": "{n, plural, =1{1 image done} other{{n} images done}}",
+  "bgPercent": "{pct}% done",
+  "bgTasksRunning": "{n} tasks running",
+  "bgWorkDone": "Done",
+  "loopIntroContinued": "Generates image after image with the current settings; leave the seed empty for a random one each time. Stops on errors. Keeps going when you leave the app — progress shows on the Lock Screen and in the Dynamic Island, where you can also stop it."
 }

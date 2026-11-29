@@ -5987,4 +5987,57 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get upscaleModelCorrupt => '下载的模型校验不通过,请重试';
+
+  @override
+  String get bgLoopTitle => '循环出图';
+
+  @override
+  String get bgQueueTitle => '生成队列';
+
+  @override
+  String get bgBatchTitle => 'AI 助手连续出图';
+
+  @override
+  String get bgBatchDone => '连续出图完成';
+
+  @override
+  String get bgBatchStopped => '连续出图中断';
+
+  @override
+  String bgUpscaleTitle(String label, int scale) {
+    return '$label $scale× 超分';
+  }
+
+  @override
+  String get bgUpscaleDone => '超分完成';
+
+  @override
+  String get bgUpscaleStopped => '超分已停止';
+
+  @override
+  String bgImageOf(int n, int total) {
+    return '第 $n/$total 张';
+  }
+
+  @override
+  String bgImagesDone(int n) {
+    return '已出 $n 张';
+  }
+
+  @override
+  String bgPercent(int pct) {
+    return '已完成 $pct%';
+  }
+
+  @override
+  String bgTasksRunning(int n) {
+    return '$n 项任务进行中';
+  }
+
+  @override
+  String get bgWorkDone => '已完成';
+
+  @override
+  String get loopIntroContinued =>
+      '按当前参数一张接一张地出图,种子留空就每张随机。中途出错会自动停下;切到后台也会接着出,进度显示在锁屏和灵动岛上,在那里也能停。';
 }

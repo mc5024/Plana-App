@@ -35,8 +35,9 @@
 - **Background generation (Android)** Generation keeps going when the app is in the background, with progress pinned in the notification
   shade and shown as a Live Update / status bar chip on Android 16
 
-- **iOS foreground edition** Core generation, gallery, libraries and import / export all work; for now, keep the app in the
-  foreground while generating
+- **iOS edition** Core generation, gallery, libraries and import / export all work; from iOS 26, loops, the queue,
+  assistant batches and on-device upscaling keep running in the background, with progress on the Lock Screen and in the
+  Dynamic Island
 
 - **Queue & loop** Queue up several tag sets to generate one after another; loop generation runs for a set count or indefinitely,
   and can be paused at any time
@@ -110,7 +111,7 @@ and not use it at all. The server is not part of this repository.
 | Plan | Description | Stage |
 |---|---|---|
 | **Multiple tokens** | Save several accounts, switch between main and secondary, generate concurrently | Done |
-| **More platforms** | iOS foreground edition is ported; background tasks and ActivityKit are phase two | In progress |
+| **More platforms** | iOS edition is ported; from iOS 26, loops, the queue, assistant batches and local upscaling keep running in the background | In progress |
 | **Built-in AI assistant** | In-app chat help: write and rewrite prompts, explain parameter values | Long-term |
 | **Built-in image editing** | Integrate image editing models to edit images inside the app, no export to other tools needed | Long-term |
 | **ComfyUI connector** | Use a self-hosted ComfyUI as the generation backend | Long-term |
@@ -154,7 +155,7 @@ chmod +x tool/prepare_ios.sh
 Then open `ios/Runner.xcworkspace`, pick your own developer Team under Signing & Capabilities, and run on a device.
 The script sets up the Photos and local network permissions, the app icon, the minimum OS version and an unsigned build check.
 
-The first iOS edition does not promise to keep streaming generation alive in the background; see [IOS_PORT.md](IOS_PORT.md) (in Chinese).
+From iOS 26, loops, the queue, assistant batches and local upscaling keep running in the background (progress on the Lock Screen and in the Dynamic Island); earlier versions only finish the image in flight. See [IOS_PORT.md](IOS_PORT.md) (in Chinese).
 
 Release packages are built locally on macOS; the build command and IPA packaging steps are in
 [Local build](IOS_PORT.md#本地构建未签名-ipa) (in Chinese). Without a Mac, download the IPA from Releases and re-sign it with

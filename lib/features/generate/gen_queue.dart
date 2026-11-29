@@ -1,8 +1,11 @@
+import 'dart:math' show min;
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/live_progress/live_progress.dart';
 import '../../core/platform/background_task.dart';
+import '../../core/platform/continued_work.dart';
 import 'canvas_models.dart';
 import 'gen_modules.dart';
 import 'generate_state.dart';
@@ -257,6 +260,39 @@ class GenQueueNotifier extends Notifier<GenQueueState> {
     state = state.copyWith(active: true, done: 0, stopping: false);
     final gen = ref.read(generationProvider.notifier);
     var failed = false;
+    final running = <String>{}; // 在跑的那几单,后台进度条按它们的步数走
+
+    // iOS 26 起切到后台也接着跑(见 ContinuedWork)。在系统界面点停止 = 「跑完这张暂停」,
+    // 剩下的照旧排着。循环收尾时放行过来的那一下多半已在后台,沿用循环那条担保。
+    final lease = ContinuedWork.instance.begin(
+      title: l10nNow.bgQueueTitle,
+      progress: () {
+        var f = 0.0;
+        for (final id in running) {
+          f += gen.jobFraction(id);
+        }
+        final all = state.done + running.length + state.items.length;
+        return (
+          fraction: all == 0 ? 0 : (state.done + f) / all,
+          detail: l10nNow.bgImageOf(min(state.done + 1, all), all),
+        );
+      },
+      onCancel: stopAfterCurrent,
+    );
+    Future<GenOutcome> run(QueuedTask task) async {
+      String? jobId;
+      try {
+        return await gen.generate(
+          using: task.snapshot,
+          fixedTags: task.fixedTags,
+          galleryTarget: task.galleryTarget,
+          origin: task.origin,
+          onJob: (id) => running.add(jobId = id),
+        );
+      } finally {
+        running.remove(jobId);
+      }
+    }
 
     // 同循环:一个 worker 一个并发槽。取队首与写回之间没有 await,
     // 单线程下两个 worker 不会抢到同一条。
@@ -267,24 +303,14 @@ class GenQueueNotifier extends Notifier<GenQueueState> {
         if (state.stopping || failed || state.items.isEmpty) break;
         final task = state.items.first;
         state = state.copyWith(items: state.items.sublist(1));
-        var outcome = await gen.generate(
-          using: task.snapshot,
-          fixedTags: task.fixedTags,
-          galleryTarget: task.galleryTarget,
-          origin: task.origin,
-        );
+        var outcome = await run(task);
         // **只有「确定未扣点」才重试。** 流中断 / 超时 / 内容审核这类失败,NAI
         // 可能已经受理并扣了点,盲目重试就是第二次扣费,而且没有任何用户动作。
         // 用户取消(stopping)同样不重试。见 S1B-01。
         // `rejected`(额度/资格被拒)虽然也确定没扣点,但重试必然同样被拒 ——
         // 它单独一个值就是为了在这里落到「不重试」这一边。
         if (outcome == GenOutcome.notCharged && !state.stopping) {
-          outcome = await gen.generate(
-            using: task.snapshot,
-            fixedTags: task.fixedTags,
-            galleryTarget: task.galleryTarget,
-            origin: task.origin,
-          );
+          outcome = await run(task);
         }
         if (outcome != GenOutcome.ok) {
           // A user stop is a pause, not a failed generation. Keep it queued
@@ -327,8 +353,17 @@ class GenQueueNotifier extends Notifier<GenQueueState> {
       }
     }
 
-    final workers = await gen.concurrency();
-    await Future.wait([for (var i = 0; i < workers; i++) worker()]);
+    try {
+      final workers = await gen.concurrency();
+      await Future.wait([for (var i = 0; i < workers; i++) worker()]);
+    } finally {
+      final l = l10nNow;
+      lease.end(
+        success: !failed,
+        title: state.items.isEmpty ? l.queueDone : l.queuePaused,
+        detail: l.bgImagesDone(state.done),
+      );
+    }
 
     final done = state.done;
     final left = state.items.length;

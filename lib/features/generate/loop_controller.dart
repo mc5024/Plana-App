@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' show min;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/live_progress/live_progress.dart';
 import '../../core/platform/background_task.dart';
+import '../../core/platform/continued_work.dart';
 import '../shell/shell_state.dart';
 import 'gen_queue.dart';
 import 'generate_state.dart';
@@ -74,6 +76,30 @@ class LoopNotifier extends Notifier<LoopStatus> {
     var dispatched = 0; // 已投出的张数(含在跑的)
     var done = 0; // 成功张数
     var ok = true;
+    final running = <String>{}; // 在跑的那几单,后台进度条按它们的步数走
+
+    // iOS 26 起切到后台也接着出(见 ContinuedWork):锁屏 / 灵动岛上一根总进度条,
+    // 在那里点停止 = 这里的「停止」,手上那张跑完就不再续。
+    final lease = ContinuedWork.instance.begin(
+      title: l10nNow.bgLoopTitle,
+      progress: () {
+        var f = 0.0;
+        for (final id in running) {
+          f += gen.jobFraction(id);
+        }
+        final l = l10nNow;
+        return total > 0
+            ? (
+                fraction: (done + f) / total,
+                detail: l.bgImageOf(min(done + 1, total), total),
+              )
+            : (
+                fraction: ContinuedWork.unbounded(done + f),
+                detail: l.bgImagesDone(done),
+              );
+      },
+      onCancel: stop,
+    );
 
     // 一个 worker 就是一个并发槽:同时最多投这么多条,每条跑完立刻补下一条。
     // 不是「一次性把 N 张全塞进池子」—— 那样「失败即停」就没意义了(全投出去
@@ -94,13 +120,20 @@ class LoopNotifier extends Notifier<LoopStatus> {
           ref.read(genModulesProvider).value ?? const GenModuleSettings(),
         );
         dispatched++;
+        String? jobId;
         // 非 ok 一律停(含用户取消):挂机连续失败无意义,也不该替用户决定重试
-        final outcome = await gen.generate(
-          using: snapshot,
-          galleryTarget: galleryTarget,
-          fixedTags: fixedTags,
-          origin: (canvasId: canvasId, content: prompts),
-        );
+        final GenOutcome outcome;
+        try {
+          outcome = await gen.generate(
+            using: snapshot,
+            galleryTarget: galleryTarget,
+            fixedTags: fixedTags,
+            origin: (canvasId: canvasId, content: prompts),
+            onJob: (id) => running.add(jobId = id),
+          );
+        } finally {
+          running.remove(jobId);
+        }
         if (outcome != GenOutcome.ok) {
           ok = false;
           break;
@@ -110,8 +143,19 @@ class LoopNotifier extends Notifier<LoopStatus> {
       }
     }
 
-    final workers = await gen.concurrency();
-    await Future.wait([for (var i = 0; i < workers; i++) worker()]);
+    try {
+      final workers = await gen.concurrency();
+      await Future.wait([for (var i = 0; i < workers; i++) worker()]);
+    } finally {
+      final l = l10nNow;
+      lease.end(
+        success: ok,
+        title: ok
+            ? l.loopDone
+            : (done > 0 ? l.loopAborted : l.generationFailed),
+        detail: l.bgImagesDone(done),
+      );
+    }
     state = const LoopStatus();
 
     // 循环期间单张不撤/不留通知(见 generation_controller._inLoop),

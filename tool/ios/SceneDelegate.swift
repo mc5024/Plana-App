@@ -1,4 +1,5 @@
 import Accelerate
+import BackgroundTasks
 import CoreML
 import Flutter
 import ImageIO
@@ -641,15 +642,23 @@ final class DocumentExportBridge: NSObject, UIDocumentPickerDelegate,
   }
 }
 
-/// 后台收尾时间(Dart 侧 `BackgroundTask`)。
+/// 后台收尾时间(Dart 侧 `BackgroundTask`)与持续处理任务(Dart 侧 `ContinuedWork`)。
 ///
-/// 切走 App 后系统几秒内就挂起进程,在途的出图流 / WebSocket 当场断掉。每条在跑的
-/// 任务各申请一段(begin 返回编号,end 交还),系统给的时间用完前由
+/// **收尾**:切走 App 后系统几秒内就挂起进程,在途的出图流 / WebSocket 当场断掉。
+/// 每条在跑的任务各申请一段(begin 返回编号,end 交还),系统给的时间用完前由
 /// expirationHandler 自动交还 —— 不交还的话系统会直接杀掉进程。
+///
+/// **持续处理**(iOS 26+,见 [ContinuedProcessing]):用户点了开始的一串活(循环、
+/// 队列、AI 连出、本地超分)切到后台也接着跑,系统在锁屏 / 灵动岛上显示进度。
+/// continuedBegin 返回编号(系统不给返回 nil,Dart 侧退回收尾那一套),
+/// continuedUpdate 报进度,continuedEnd 收尾;系统叫停(用户在系统界面点了停止,
+/// 或资源吃紧)时回调 Dart 的 continuedExpired。
 final class BackgroundTaskBridge {
   private let channel: FlutterMethodChannel
   private var tasks: [Int: UIBackgroundTaskIdentifier] = [:]
   private var nextId = 1
+  /// iOS 26 才有的 [ContinuedProcessing];旧系统上一直是 nil。
+  private var continued: AnyObject?
 
   init(messenger: FlutterBinaryMessenger) {
     channel = FlutterMethodChannel(name: "plana/background_task", binaryMessenger: messenger)
@@ -660,6 +669,29 @@ final class BackgroundTaskBridge {
         result(self.begin(name: call.arguments as? String ?? "plana"))
       case "end":
         if let id = call.arguments as? Int { self.end(id) }
+        result(nil)
+      case "continuedSupported":
+        result(self.continuedProcessing() != nil)
+      case "continuedBegin":
+        let args = call.arguments as? [String: Any] ?? [:]
+        result(
+          self.continuedProcessing()?.begin(
+            title: args["title"] as? String ?? "Plana",
+            subtitle: args["subtitle"] as? String ?? ""))
+      case "continuedUpdate":
+        if let args = call.arguments as? [String: Any], let id = args["id"] as? Int {
+          self.continuedProcessing()?.update(
+            id,
+            completed: Int64(args["completed"] as? Int ?? 0),
+            total: Int64(args["total"] as? Int ?? 0),
+            title: args["title"] as? String,
+            subtitle: args["subtitle"] as? String)
+        }
+        result(nil)
+      case "continuedEnd":
+        if let args = call.arguments as? [String: Any], let id = args["id"] as? Int {
+          self.continuedProcessing()?.end(id, success: args["success"] as? Bool ?? true)
+        }
         result(nil)
       default:
         result(FlutterMethodNotImplemented)
@@ -684,7 +716,165 @@ final class BackgroundTaskBridge {
     guard let task = tasks.removeValue(forKey: id) else { return }
     UIApplication.shared.endBackgroundTask(task)
   }
+
+  /// 系统支持、Info.plist 也登记了标识符时才有;否则 nil(旧系统、重签改了包名)。
+  private func continuedProcessing() -> ContinuedProcessingHost? {
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      if let c = continued as? ContinuedProcessing { return c }
+      guard let c = ContinuedProcessing(onExpired: { [weak self] id in
+        self?.channel.invokeMethod("continuedExpired", arguments: id)
+      }) else { return nil }
+      continued = c
+      return c
+    }
+    #endif
+    return nil
+  }
 }
+
+/// 持续处理任务的对外接口。单独拎出来是为了让旧 SDK / 旧系统上 [BackgroundTaskBridge]
+/// 照样编得过 —— 真正的实现只在 iOS 26 SDK 下编译。
+protocol ContinuedProcessingHost: AnyObject {
+  func begin(title: String, subtitle: String) -> Int?
+  func update(_ id: Int, completed: Int64, total: Int64, title: String?, subtitle: String?)
+  func end(_ id: Int, success: Bool)
+}
+
+#if compiler(>=6.2)
+/// iOS 26 的 BGContinuedProcessingTask:**用户点了开始**的活,切到后台也接着跑,
+/// 系统用一条实时活动(锁屏 / 灵动岛)显示标题、副标题与进度,用户可以在那里停。
+///
+/// 和 BGProcessingTask 不同,它在前台提交、立刻开跑,处理器也不必在启动时注册:
+/// 每次提交现注册一个新标识符(Info.plist 里登记的是通配的 `<包名>.continued.*`,
+/// 同一个标识符注册两次系统会直接杀进程)。
+///
+/// 这里不做活本身 —— 活在 Dart 侧照常跑,这条任务只是「替它向系统担保」:
+///  - 进度要一直报(系统按进度判断卡没卡住,不报的会被收回),由 Dart 每秒推一次;
+///  - 提交策略用 `.fail`:系统一时排不上就当场失败,Dart 退回老办法,
+///    不排队 —— 排队排到的时候活多半已经在前台跑完了;
+///  - 系统叫停时(用户点停止 / 资源吃紧)立刻交还并告诉 Dart,由 Dart 决定怎么收手
+///    (循环跑完这张就停,超分当场取消);
+///  - 只要 CPU / 神经网络引擎和网络,不申请后台 GPU(那要额外的权限)。
+///
+/// 进程被用户从多任务里划掉时系统直接结束,不会有任何回调。
+@available(iOS 26.0, *)
+final class ContinuedProcessing: ContinuedProcessingHost {
+  private final class Entry {
+    var task: BGContinuedProcessingTask?
+    var title: String
+    var subtitle: String
+    var completed: Int64 = 0
+    var total: Int64 = 0
+    /// 系统还没把任务交过来,Dart 就已经收尾了:交过来时直接结束。
+    var endedEarly: Bool?
+
+    init(title: String, subtitle: String) {
+      self.title = title
+      self.subtitle = subtitle
+    }
+  }
+
+  private let prefix: String
+  private let onExpired: (Int) -> Void
+  private var entries: [Int: Entry] = [:]  // 只在主线程读写
+  private var nextId = 1
+
+  /// Info.plist 没登记 `<包名>.continued.*` 时返回 nil。重签工具改了包名却没改这一项,
+  /// 前缀就对不上了,系统会拒收 —— 不如一开始就当不支持。
+  init?(onExpired: @escaping (Int) -> Void) {
+    guard let bundle = Bundle.main.bundleIdentifier else { return nil }
+    let permitted =
+      Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String]
+      ?? []
+    guard permitted.contains("\(bundle).continued.*") else { return nil }
+    prefix = "\(bundle).continued."
+    self.onExpired = onExpired
+  }
+
+  func begin(title: String, subtitle: String) -> Int? {
+    let id = nextId
+    nextId += 1
+    let identifier = prefix + UUID().uuidString
+    let entry = Entry(title: title, subtitle: subtitle)
+    entries[id] = entry
+    let registered = BGTaskScheduler.shared.register(
+      forTaskWithIdentifier: identifier, using: .main
+    ) { [weak self] task in
+      self?.launched(id, task)
+    }
+    guard registered else {
+      entries[id] = nil
+      return nil
+    }
+    let request = BGContinuedProcessingTaskRequest(
+      identifier: identifier, title: title, subtitle: subtitle)
+    request.strategy = .fail
+    do {
+      try BGTaskScheduler.shared.submit(request)
+    } catch {
+      NSLog("[continued] 提交失败: \(error)")
+      entries[id] = nil
+      return nil
+    }
+    return id
+  }
+
+  func update(_ id: Int, completed: Int64, total: Int64, title: String?, subtitle: String?) {
+    guard let entry = entries[id] else { return }
+    entry.total = max(total, 1)
+    entry.completed = min(max(completed, 0), entry.total)
+    if let title { entry.title = title }
+    if let subtitle { entry.subtitle = subtitle }
+    apply(entry)
+  }
+
+  func end(_ id: Int, success: Bool) {
+    guard let entry = entries[id] else { return }
+    guard let task = entry.task else {
+      entry.endedEarly = success
+      return
+    }
+    entries[id] = nil
+    task.setTaskCompleted(success: success)
+  }
+
+  private func launched(_ id: Int, _ bgTask: BGTask) {
+    guard let task = bgTask as? BGContinuedProcessingTask, let entry = entries[id] else {
+      bgTask.setTaskCompleted(success: false)
+      return
+    }
+    if let success = entry.endedEarly {
+      entries[id] = nil
+      task.setTaskCompleted(success: success)
+      return
+    }
+    entry.task = task
+    task.expirationHandler = { [weak self] in
+      DispatchQueue.main.async { self?.expired(id) }
+    }
+    apply(entry)
+  }
+
+  private func expired(_ id: Int) {
+    guard let entry = entries.removeValue(forKey: id) else { return }
+    entry.task?.setTaskCompleted(success: false)
+    onExpired(id)
+  }
+
+  private func apply(_ entry: Entry) {
+    guard let task = entry.task, entry.total > 0 else { return }
+    let progress = task.progress
+    if progress.totalUnitCount != entry.total { progress.totalUnitCount = entry.total }
+    if progress.completedUnitCount != entry.completed {
+      progress.completedUnitCount = entry.completed
+    }
+    if task.title != entry.title || task.subtitle != entry.subtitle {
+      task.updateTitle(entry.title, subtitle: entry.subtitle)
+    }
+  }
+}
+#endif
 
 /// 自动打码的检测模型(Dart 侧 lib/features/inpaint/censor_infer.dart)。
 ///
