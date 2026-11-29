@@ -553,11 +553,14 @@ class AssistantController extends Notifier<AssistantState> {
       LiveProgress.instance.beginAssistant();
     }
     final imageModel = agentImageModel(g.params.model);
-    WebAccess? web;
+    // 选的那家没配好也给:搜索会退到免密钥的那几家,读网页本来就不用配
+    WebSearchConfig cfg;
     try {
-      final cfg = await ref.read(webSearchConfigProvider.future);
-      if (cfg.usable) web = HttpWebAccess(cfg);
-    } catch (_) {}
+      cfg = await ref.read(webSearchConfigProvider.future);
+    } catch (_) {
+      cfg = const WebSearchConfig();
+    }
+    final WebAccess web = HttpWebAccess(cfg);
     final runtime = agentRuntimeFor(
       endpoint: endpoint,
       backendBase: base,

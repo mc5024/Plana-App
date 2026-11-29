@@ -6272,7 +6272,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get webSearchBase => 'Instance URL';
 
   @override
-  String get webSearchNotReady => 'Not set up yet, AI can\'t search';
+  String get webSearchNotReady => 'Not set up yet, using DuckDuckGo for now';
 
   @override
   String get approvalTitle => 'This costs Anlas, your call';
@@ -6335,4 +6335,57 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get askTypeHint => 'Or just type your own answer below';
+
+  @override
+  String get webSearchGroupFree => 'No key';
+
+  @override
+  String get webSearchGroupKey => 'Your API key';
+
+  @override
+  String get webSearchGroupSelf => 'Self-hosted';
+
+  @override
+  String get webSearchGetKey => 'Get a key';
+
+  @override
+  String get webSearchFallback =>
+      'If this source isn\'t set up or fails, search falls back to DuckDuckGo, then Wikipedia';
+
+  @override
+  String get webSearchAboutWikipedia =>
+      'No key. Most reliable for characters and series; picks the zh / ja / en edition from the query';
+
+  @override
+  String get webSearchAboutBrave => 'Independent index, clean results';
+
+  @override
+  String get webSearchAboutTavily => 'Search built for AI, clean summaries';
+
+  @override
+  String get webSearchAboutExa => 'Semantic search, good at \"find similar…\"';
+
+  @override
+  String get webSearchAboutSerper => 'Google results';
+
+  @override
+  String get webSearchAboutSerpapi => 'Google results';
+
+  @override
+  String get webSearchAboutJina => 'Multilingual web search with summaries';
+
+  @override
+  String get webSearchAboutPerplexity => 'Perplexity\'s real-time web index';
+
+  @override
+  String get webSearchAboutBocha =>
+      'Reachable in mainland China, strong Chinese coverage';
+
+  @override
+  String get webSearchAboutZhipu =>
+      'Reachable in mainland China, strong Chinese coverage';
+
+  @override
+  String get webSearchAboutSearxng =>
+      'Your own metasearch instance, aggregates many engines';
 }

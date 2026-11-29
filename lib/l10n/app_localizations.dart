@@ -10105,7 +10105,7 @@ abstract class AppLocalizations {
   /// No description provided for @webSearchNotReady.
   ///
   /// In zh, this message translates to:
-  /// **'还没填好，AI 暂时搜不了'**
+  /// **'还没填好，先用 DuckDuckGo 顶着'**
   String get webSearchNotReady;
 
   /// No description provided for @approvalTitle.
@@ -10203,6 +10203,102 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'也可以直接在下面打字回答'**
   String get askTypeHint;
+
+  /// No description provided for @webSearchGroupFree.
+  ///
+  /// In zh, this message translates to:
+  /// **'免密钥'**
+  String get webSearchGroupFree;
+
+  /// No description provided for @webSearchGroupKey.
+  ///
+  /// In zh, this message translates to:
+  /// **'自带 API Key'**
+  String get webSearchGroupKey;
+
+  /// No description provided for @webSearchGroupSelf.
+  ///
+  /// In zh, this message translates to:
+  /// **'自建'**
+  String get webSearchGroupSelf;
+
+  /// No description provided for @webSearchGetKey.
+  ///
+  /// In zh, this message translates to:
+  /// **'去申请 Key'**
+  String get webSearchGetKey;
+
+  /// No description provided for @webSearchFallback.
+  ///
+  /// In zh, this message translates to:
+  /// **'这家没配好或出错时，自动改用 DuckDuckGo，再不行查维基百科'**
+  String get webSearchFallback;
+
+  /// No description provided for @webSearchAboutWikipedia.
+  ///
+  /// In zh, this message translates to:
+  /// **'免密钥，查角色、作品设定最稳；按搜索词的语言查中 / 日 / 英文版'**
+  String get webSearchAboutWikipedia;
+
+  /// No description provided for @webSearchAboutBrave.
+  ///
+  /// In zh, this message translates to:
+  /// **'独立索引，结果干净'**
+  String get webSearchAboutBrave;
+
+  /// No description provided for @webSearchAboutTavily.
+  ///
+  /// In zh, this message translates to:
+  /// **'专为 AI 做的搜索，摘要干净'**
+  String get webSearchAboutTavily;
+
+  /// No description provided for @webSearchAboutExa.
+  ///
+  /// In zh, this message translates to:
+  /// **'语义搜索，擅长「找类似的…」'**
+  String get webSearchAboutExa;
+
+  /// No description provided for @webSearchAboutSerper.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 的搜索结果'**
+  String get webSearchAboutSerper;
+
+  /// No description provided for @webSearchAboutSerpapi.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 的搜索结果'**
+  String get webSearchAboutSerpapi;
+
+  /// No description provided for @webSearchAboutJina.
+  ///
+  /// In zh, this message translates to:
+  /// **'多语言网页搜索，带摘要'**
+  String get webSearchAboutJina;
+
+  /// No description provided for @webSearchAboutPerplexity.
+  ///
+  /// In zh, this message translates to:
+  /// **'Perplexity 的实时网页索引'**
+  String get webSearchAboutPerplexity;
+
+  /// No description provided for @webSearchAboutBocha.
+  ///
+  /// In zh, this message translates to:
+  /// **'国内直连，中文内容全'**
+  String get webSearchAboutBocha;
+
+  /// No description provided for @webSearchAboutZhipu.
+  ///
+  /// In zh, this message translates to:
+  /// **'国内直连，中文内容全'**
+  String get webSearchAboutZhipu;
+
+  /// No description provided for @webSearchAboutSearxng.
+  ///
+  /// In zh, this message translates to:
+  /// **'自己部署的元搜索，聚合多家结果'**
+  String get webSearchAboutSearxng;
 }
 
 class _AppLocalizationsDelegate

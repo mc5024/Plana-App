@@ -6,10 +6,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/fade_rise.dart';
 import '../../core/util/haptics.dart';
+import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
 import '../profile/widgets/settings_ui.dart';
 import 'domain/agent_scope.dart';
@@ -143,7 +145,8 @@ class _ScopeCard extends ConsumerWidget {
   }
 }
 
-/// 网络搜索卡里的搜索源:选哪家,要密钥 / 实例地址的再展开一格填。
+/// 网络搜索卡里的搜索源:按「免密钥 / 自带 Key / 自建」分三组挑一家,下面跟着这家的
+/// 一句介绍和要填的那一格。每家的 Key 各存各的,换来换去不丢。
 class _WebSearchSettings extends ConsumerStatefulWidget {
   const _WebSearchSettings({required this.enabled});
 
@@ -154,7 +157,8 @@ class _WebSearchSettings extends ConsumerStatefulWidget {
 }
 
 class _WebSearchSettingsState extends ConsumerState<_WebSearchSettings> {
-  final _key = TextEditingController();
+  /// 每家一格 Key:切走时旧的那格还在淡出,不能和新的共用一个。
+  final _keys = <WebSearchProvider, TextEditingController>{};
   final _base = TextEditingController();
   Timer? _save;
   var _loaded = false;
@@ -170,13 +174,18 @@ class _WebSearchSettingsState extends ConsumerState<_WebSearchSettings> {
   @override
   void dispose() {
     _save?.cancel();
-    _key.dispose();
+    for (final c in _keys.values) {
+      c.dispose();
+    }
     _base.dispose();
     super.dispose();
   }
 
   WebSearchConfig get _cfg =>
       ref.read(webSearchConfigProvider).value ?? const WebSearchConfig();
+
+  TextEditingController _keyOf(WebSearchProvider p) =>
+      _keys.putIfAbsent(p, () => TextEditingController(text: _cfg.keyOf(p)));
 
   /// 打字时不每个字都写一次加密存储:停手半秒再存。
   void _later() {
@@ -187,12 +196,27 @@ class _WebSearchSettingsState extends ConsumerState<_WebSearchSettings> {
   void _flush() {
     if (!_loaded) return;
     final c = _cfg;
-    final next = c.copyWith(
-      apiKey: _key.text.trim(),
+    final next = WebSearchConfig(
+      provider: c.provider,
+      keys: {
+        ...c.keys,
+        for (final MapEntry(:key, :value) in _keys.entries)
+          key: value.text.trim(),
+      },
       baseUrl: _base.text.trim(),
     );
-    if (next.apiKey == c.apiKey && next.baseUrl == c.baseUrl) return;
+    final same =
+        next.baseUrl == c.baseUrl &&
+        WebSearchProvider.values.every((p) => next.keyOf(p) == c.keyOf(p));
+    if (same) return;
     ref.read(webSearchConfigProvider.notifier).set(next);
+  }
+
+  void _pick(WebSearchProvider p) {
+    Haptics.selection();
+    _save?.cancel();
+    _flush();
+    ref.read(webSearchConfigProvider.notifier).set(_cfg.copyWith(provider: p));
   }
 
   @override
@@ -200,13 +224,83 @@ class _WebSearchSettingsState extends ConsumerState<_WebSearchSettings> {
     final cfg = ref.watch(webSearchConfigProvider).value;
     if (cfg != null && !_loaded) {
       _loaded = true;
-      _key.text = cfg.apiKey;
       _base.text = cfg.baseUrl;
     }
     final c = cfg ?? const WebSearchConfig();
     final l = context.l10n;
     final scheme = context.scheme;
     final provider = c.provider;
+    final caption = context.texts.labelSmall!.copyWith(color: scheme.outline);
+
+    Widget group(String title, WebSearchKind kind) => Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: caption),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final p in WebSearchProvider.values)
+                if (p.kind == kind)
+                  // 不用勾:勾会把这一颗撑宽、整排重新折行。选中的和提问卡的选项一个样子
+                  ChoiceChip(
+                    label: Text(p.label),
+                    selected: p == provider,
+                    showCheckmark: false,
+                    visualDensity: VisualDensity.compact,
+                    selectedColor: scheme.primaryContainer,
+                    side: BorderSide(
+                      color: p == provider
+                          ? scheme.primary.withValues(alpha: .5)
+                          : scheme.outlineVariant,
+                    ),
+                    labelStyle: TextStyle(
+                      color: p == provider ? scheme.onPrimaryContainer : null,
+                      fontWeight: p == provider
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                    ),
+                    onSelected: (_) => _pick(p),
+                  ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    final field = switch (provider.kind) {
+      WebSearchKind.key => TextField(
+        controller: _keyOf(provider),
+        obscureText: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        onChanged: (_) => _later(),
+        onEditingComplete: _flush,
+        decoration: InputDecoration(
+          labelText: '${provider.label} ${l.webSearchKey}',
+          isDense: true,
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      WebSearchKind.selfHosted => TextField(
+        controller: _base,
+        autocorrect: false,
+        keyboardType: TextInputType.url,
+        onChanged: (_) => _later(),
+        onEditingComplete: _flush,
+        decoration: InputDecoration(
+          labelText: l.webSearchBase,
+          hintText: 'https://searx.example.org',
+          isDense: true,
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      WebSearchKind.free => null,
+    };
+
     return IgnorePointer(
       ignoring: !widget.enabled,
       child: Padding(
@@ -220,94 +314,85 @@ class _WebSearchSettingsState extends ConsumerState<_WebSearchSettings> {
                 fontWeight: FontWeight.w600,
               ),
             ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final p in WebSearchProvider.values)
-                  ChoiceChip(
-                    label: Text(p.label),
-                    selected: p == provider,
-                    onSelected: (_) {
-                      Haptics.selection();
-                      _flush();
-                      ref
-                          .read(webSearchConfigProvider.notifier)
-                          .set(_cfg.copyWith(provider: p));
-                    },
-                  ),
-              ],
-            ),
+            group(l.webSearchGroupFree, WebSearchKind.free),
+            group(l.webSearchGroupKey, WebSearchKind.key),
+            group(l.webSearchGroupSelf, WebSearchKind.selfHosted),
+            // 换一家:旧的介绍和输入框先淡走,新的浮上来,高度跟着弹簧收放
             AnimatedSize(
               duration: Motion.medium,
               curve: Motion.emphasized,
               alignment: Alignment.topLeft,
               child: AnimatedSwitcher(
                 duration: Motion.medium,
-                switchInCurve: Motion.emphasized,
+                reverseDuration: Motion.quick,
+                switchInCurve: const Interval(.3, 1, curve: Motion.emphasized),
                 transitionBuilder: FadeRise.transition(dy: .15),
                 layoutBuilder: (current, previous) => Stack(
                   alignment: Alignment.topLeft,
                   children: [...previous, ?current],
                 ),
-                child: KeyedSubtree(
+                child: Padding(
                   key: ValueKey(provider),
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: provider.needsKey
-                        ? TextField(
-                            controller: _key,
-                            obscureText: true,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            onChanged: (_) => _later(),
-                            onEditingComplete: _flush,
-                            decoration: InputDecoration(
-                              labelText: l.webSearchKey,
-                              isDense: true,
-                              border: const OutlineInputBorder(),
+                  padding: const EdgeInsets.only(top: 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _about(l, provider),
+                        style: context.texts.bodySmall!.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      if (field != null) ...[const SizedBox(height: 10), field],
+                      if (provider.signup case final url?)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            onPressed: () => launchUrl(
+                              Uri.parse(url),
+                              mode: LaunchMode.externalApplication,
                             ),
-                          )
-                        : provider.needsBase
-                        ? TextField(
-                            controller: _base,
-                            autocorrect: false,
-                            keyboardType: TextInputType.url,
-                            onChanged: (_) => _later(),
-                            onEditingComplete: _flush,
-                            decoration: InputDecoration(
-                              labelText: l.webSearchBase,
-                              hintText: 'https://searx.example.org',
-                              isDense: true,
-                              border: const OutlineInputBorder(),
-                            ),
-                          )
-                        : Text(
-                            l.webSearchFreeNote,
-                            style: context.texts.labelSmall!.copyWith(
-                              color: scheme.outline,
+                            icon: const Icon(Icons.open_in_new, size: 14),
+                            label: Text(l.webSearchGetKey),
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(0, 30),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              visualDensity: VisualDensity.compact,
+                              textStyle: context.texts.labelMedium,
                             ),
                           ),
+                        ),
+                    ],
                   ),
                 ),
               ),
             ),
-            AnimatedSize(
-              duration: Motion.medium,
-              curve: Motion.emphasized,
-              alignment: Alignment.topLeft,
-              child: c.usable
-                  ? const SizedBox(width: double.infinity)
-                  : Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        l.webSearchNotReady,
-                        style: context.texts.labelSmall!.copyWith(
-                          color: scheme.error,
-                        ),
-                      ),
-                    ),
+            // 没配好时红字提醒,配好了就是一行灰字说明退路;两句之间交叉淡入
+            Padding(
+              padding: EdgeInsets.only(top: provider.signup == null ? 8 : 2),
+              child: AnimatedSwitcher(
+                duration: Motion.medium,
+                reverseDuration: Motion.quick,
+                // 旧的那句先淡走,新的再浮上来,两行字不叠在一起
+                switchInCurve: const Interval(.3, 1, curve: Motion.emphasized),
+                switchOutCurve: Curves.easeIn,
+                transitionBuilder: FadeRise.transition(dy: .2),
+                layoutBuilder: (current, previous) => Stack(
+                  alignment: Alignment.topLeft,
+                  children: [...previous, ?current],
+                ),
+                child: Text(
+                  c.usable ? l.webSearchFallback : l.webSearchNotReady,
+                  key: ValueKey(c.usable),
+                  style: c.usable
+                      ? caption
+                      : caption.copyWith(color: scheme.error),
+                ),
+              ),
             ),
           ],
         ),
@@ -315,6 +400,21 @@ class _WebSearchSettingsState extends ConsumerState<_WebSearchSettings> {
     );
   }
 }
+
+String _about(AppLocalizations l, WebSearchProvider p) => switch (p) {
+  WebSearchProvider.duckduckgo => l.webSearchFreeNote,
+  WebSearchProvider.wikipedia => l.webSearchAboutWikipedia,
+  WebSearchProvider.brave => l.webSearchAboutBrave,
+  WebSearchProvider.tavily => l.webSearchAboutTavily,
+  WebSearchProvider.exa => l.webSearchAboutExa,
+  WebSearchProvider.serper => l.webSearchAboutSerper,
+  WebSearchProvider.serpapi => l.webSearchAboutSerpapi,
+  WebSearchProvider.jina => l.webSearchAboutJina,
+  WebSearchProvider.perplexity => l.webSearchAboutPerplexity,
+  WebSearchProvider.bocha => l.webSearchAboutBocha,
+  WebSearchProvider.zhipu => l.webSearchAboutZhipu,
+  WebSearchProvider.searxng => l.webSearchAboutSearxng,
+};
 
 /// 一张工具卡:卡头 + 卡头下一块浅底装着的选项。没有选项就只有卡头。
 class _CardShell extends StatelessWidget {

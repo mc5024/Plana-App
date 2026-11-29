@@ -7,6 +7,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import 'package:plana_app/features/assistant/application/assistant_controller.dart';
@@ -22,7 +24,9 @@ import 'package:plana_app/features/assistant/runtime/prompt_assets.dart';
 import 'package:plana_app/features/assistant/tools/ask_tool.dart';
 import 'package:plana_app/features/assistant/tools/tool_registry.dart';
 import 'package:plana_app/features/assistant/tools/tool_settings.dart';
+import 'package:plana_app/features/assistant/tools/tool_context.dart';
 import 'package:plana_app/features/assistant/tools/web_search.dart';
+import 'package:plana_app/features/assistant/tools/web_tool.dart';
 import 'package:plana_app/features/assistant/widgets/ask_card.dart';
 import 'package:plana_app/features/assistant/widgets/markdown_view.dart';
 import 'package:plana_app/features/assistant/widgets/reply_body.dart';
@@ -330,9 +334,13 @@ void main() {
     test('要密钥的搜索源没填就不算配好', () {
       expect(const WebSearchConfig().usable, isTrue);
       expect(
-        const WebSearchConfig(provider: WebSearchProvider.brave).usable,
-        isFalse,
+        const WebSearchConfig(provider: WebSearchProvider.wikipedia).usable,
+        isTrue,
       );
+      for (final p in WebSearchProvider.values.where((p) => p.needsKey)) {
+        expect(WebSearchConfig(provider: p).usable, isFalse, reason: p.name);
+        expect(p.signup, isNotNull, reason: '${p.name} 要给申请 Key 的地方');
+      }
       expect(
         const WebSearchConfig(
           provider: WebSearchProvider.searxng,
@@ -340,6 +348,330 @@ void main() {
         ).usable,
         isTrue,
       );
+    });
+
+    test('每家的 Key 各存各的;旧存档的那一格归当时选的那家', () {
+      final c = const WebSearchConfig()
+          .copyWith(provider: WebSearchProvider.brave, apiKey: 'b')
+          .copyWith(provider: WebSearchProvider.exa, apiKey: 'e')
+          .copyWith(provider: WebSearchProvider.brave);
+      expect(c.apiKey, 'b');
+      expect(c.keyOf(WebSearchProvider.exa), 'e');
+      final back = WebSearchConfig.fromJson(
+        jsonDecode(jsonEncode(c.toJson())) as Map<String, dynamic>,
+      );
+      expect(back.provider, WebSearchProvider.brave);
+      expect(back.keyOf(WebSearchProvider.exa), 'e');
+      expect(back.apiKey, 'b');
+      final old = WebSearchConfig.fromJson({
+        'provider': 'tavily',
+        'apiKey': 'tv',
+      });
+      expect(old.apiKey, 'tv');
+      expect(old.usable, isTrue);
+      expect(
+        WebSearchConfig.fromJson({'provider': '没有这家'}).provider,
+        WebSearchProvider.duckduckgo,
+      );
+    });
+
+    test('维基百科按搜索词的语言查', () {
+      expect(wikiLangOf('プラナ ブルアカ'), 'ja');
+      expect(wikiLangOf('普拉娜 蔚蓝档案'), 'zh');
+      expect(wikiLangOf('Plana Blue Archive'), 'en');
+    });
+
+    group('各家接口', () {
+      /// 每家:请求要发对(地址、鉴权头、查询词、条数),回来的形状读得出来。
+      final cases = <WebSearchProvider, (bool Function(http.Request), Object)>{
+        WebSearchProvider.wikipedia: (
+          (r) =>
+              r.url.host == 'zh.wikipedia.org' &&
+              r.url.queryParameters['srsearch'] == '普拉娜' &&
+              r.url.queryParameters['srlimit'] == '3',
+          {
+            'query': {
+              'search': [
+                {
+                  'title': '蔚蓝档案 角色',
+                  'snippet': '<span class="searchmatch">普拉娜</span>是…',
+                },
+              ],
+            },
+          },
+        ),
+        WebSearchProvider.brave: (
+          (r) =>
+              r.url.host == 'api.search.brave.com' &&
+              r.headers['X-Subscription-Token'] == 'K' &&
+              r.url.queryParameters['count'] == '3',
+          {
+            'web': {
+              'results': [
+                {
+                  'title': 'T',
+                  'url': 'https://a.example/1',
+                  'description': '<strong>S</strong>',
+                },
+              ],
+            },
+          },
+        ),
+        WebSearchProvider.tavily: (
+          (r) =>
+              r.url.toString() == 'https://api.tavily.com/search' &&
+              r.headers['Authorization'] == 'Bearer K' &&
+              (jsonDecode(r.body) as Map)['max_results'] == 3,
+          {
+            'results': [
+              {'title': 'T', 'url': 'https://a.example/1', 'content': 'S'},
+            ],
+          },
+        ),
+        WebSearchProvider.exa: (
+          (r) =>
+              r.url.toString() == 'https://api.exa.ai/search' &&
+              r.headers['x-api-key'] == 'K' &&
+              (jsonDecode(r.body) as Map)['numResults'] == 3,
+          {
+            'results': [
+              {
+                'title': 'T',
+                'url': 'https://a.example/1',
+                'highlights': ['S'],
+                'text': 'long text',
+              },
+            ],
+          },
+        ),
+        WebSearchProvider.serper: (
+          (r) =>
+              r.url.toString() == 'https://google.serper.dev/search' &&
+              r.headers['X-API-KEY'] == 'K' &&
+              (jsonDecode(r.body) as Map)['q'] == '普拉娜',
+          {
+            'organic': [
+              {'title': 'T', 'link': 'https://a.example/1', 'snippet': 'S'},
+            ],
+          },
+        ),
+        WebSearchProvider.serpapi: (
+          (r) =>
+              r.url.host == 'serpapi.com' &&
+              r.url.queryParameters['api_key'] == 'K' &&
+              r.url.queryParameters['engine'] == 'google',
+          {
+            'organic_results': [
+              {'title': 'T', 'link': 'https://a.example/1', 'snippet': 'S'},
+            ],
+          },
+        ),
+        WebSearchProvider.jina: (
+          (r) =>
+              r.url.host == 's.jina.ai' &&
+              r.headers['Authorization'] == 'Bearer K' &&
+              r.headers['X-Respond-With'] == 'no-content' &&
+              r.url.queryParameters['q'] == '普拉娜',
+          {
+            'code': 200,
+            'data': [
+              {'title': 'T', 'url': 'https://a.example/1', 'description': 'S'},
+            ],
+          },
+        ),
+        WebSearchProvider.perplexity: (
+          (r) =>
+              r.url.toString() == 'https://api.perplexity.ai/search' &&
+              r.headers['Authorization'] == 'Bearer K' &&
+              (jsonDecode(r.body) as Map)['max_results'] == 3,
+          {
+            'results': [
+              {'title': 'T', 'url': 'https://a.example/1', 'snippet': 'S'},
+            ],
+          },
+        ),
+        WebSearchProvider.bocha: (
+          (r) =>
+              r.url.toString() == 'https://api.bochaai.com/v1/web-search' &&
+              r.headers['Authorization'] == 'Bearer K' &&
+              (jsonDecode(r.body) as Map)['count'] == 3,
+          {
+            'code': 200,
+            'data': {
+              'webPages': {
+                'value': [
+                  {
+                    'name': 'T',
+                    'url': 'https://a.example/1',
+                    'snippet': 'short',
+                    'summary': 'S',
+                  },
+                ],
+              },
+            },
+          },
+        ),
+        WebSearchProvider.zhipu: (
+          (r) =>
+              r.url.toString() ==
+                  'https://open.bigmodel.cn/api/paas/v4/web_search' &&
+              r.headers['Authorization'] == 'Bearer K' &&
+              (jsonDecode(r.body) as Map)['search_engine'] == 'search_std',
+          {
+            'search_result': [
+              {'title': 'T', 'link': 'https://a.example/1', 'content': 'S'},
+            ],
+          },
+        ),
+        WebSearchProvider.searxng: (
+          (r) => r.url.toString() == 'https://s.example/searx/search?q=%E6%99%AE%E6%8B%89%E5%A8%9C&format=json',
+          {
+            'results': [
+              {'title': 'T', 'url': 'https://a.example/1', 'content': 'S'},
+            ],
+          },
+        ),
+      };
+
+      for (final MapEntry(key: p, value: (ok, reply)) in cases.entries) {
+        test(p.name, () async {
+          final seen = <http.Request>[];
+          final web = HttpWebAccess(
+            WebSearchConfig(
+              provider: p,
+              keys: {p: ' K '},
+              baseUrl: 'https://s.example/searx/',
+            ),
+            client: MockClient((r) async {
+              seen.add(r);
+              return http.Response(
+                jsonEncode(reply),
+                200,
+                headers: {'content-type': 'application/json; charset=utf-8'},
+              );
+            }),
+          );
+          final r = await web.search('普拉娜', limit: 3);
+          expect(seen, hasLength(1));
+          expect(ok(seen.single), isTrue, reason: '${seen.single.url}');
+          expect(r.source, p);
+          expect(r.note, isEmpty);
+          final h = r.hits.single;
+          expect(h.snippet, p == WebSearchProvider.wikipedia ? '普拉娜是…' : 'S');
+          if (p == WebSearchProvider.wikipedia) {
+            expect(
+              h.url,
+              'https://zh.wikipedia.org/wiki/${Uri.encodeComponent('蔚蓝档案_角色')}',
+            );
+          } else {
+            expect((h.title, h.url), ('T', 'https://a.example/1'));
+          }
+        });
+      }
+
+      test('每家都有用例', () {
+        expect({
+          ...cases.keys,
+          WebSearchProvider.duckduckgo,
+        }, WebSearchProvider.values.toSet());
+      });
+    });
+
+    group('换源', () {
+      const ddg =
+          '<a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fd.example">D</a>'
+          '<a class="result__snippet" href="#">dd</a>';
+
+      test('选的那家出错:退到 DuckDuckGo,告诉模型为什么换', () async {
+        final web = HttpWebAccess(
+          const WebSearchConfig(
+            provider: WebSearchProvider.brave,
+            keys: {WebSearchProvider.brave: 'K'},
+          ),
+          client: MockClient(
+            (r) async => r.url.host == 'html.duckduckgo.com'
+                ? http.Response(ddg, 200)
+                : http.Response('{"error":"bad key"}', 401),
+          ),
+        );
+        final r = await web.search('plana');
+        expect(r.source, WebSearchProvider.duckduckgo);
+        expect(r.hits.single.url, 'https://d.example');
+        expect(r.note, contains('Brave 出错(HTTP 401'));
+        expect(r.note, contains('改用 DuckDuckGo'));
+      });
+
+      test('没配好就不去试它;DuckDuckGo 被限流再退到维基百科', () async {
+        final hosts = <String>[];
+        final web = HttpWebAccess(
+          const WebSearchConfig(provider: WebSearchProvider.exa),
+          client: MockClient((r) async {
+            hosts.add(r.url.host);
+            return r.url.host == 'html.duckduckgo.com'
+                ? http.Response('<div class="anomaly-modal"></div>', 202)
+                : http.Response(
+                    jsonEncode({
+                      'query': {
+                        'search': [
+                          {'title': 'Plana', 'snippet': 'x'},
+                        ],
+                      },
+                    }),
+                    200,
+                  );
+          }),
+        );
+        final r = await web.search('plana');
+        expect(hosts, ['html.duckduckgo.com', 'en.wikipedia.org']);
+        expect(r.source, WebSearchProvider.wikipedia);
+        expect(r.note, contains('Exa 还没配好'));
+        expect(r.note, contains('DuckDuckGo 出错(要求人机验证'));
+      });
+
+      test('都失败就报错;错误里不带请求地址(SerpApi 的 Key 在地址里)', () async {
+        final web = HttpWebAccess(
+          const WebSearchConfig(
+            provider: WebSearchProvider.serpapi,
+            keys: {WebSearchProvider.serpapi: 'SECRET'},
+          ),
+          client: MockClient(
+            (r) async => throw http.ClientException('连不上', r.url),
+          ),
+        );
+        await expectLater(
+          web.search('plana'),
+          throwsA(
+            isA<Exception>().having(
+              (e) => '$e',
+              'message',
+              allOf(
+                contains('SerpApi 出错(连不上)'),
+                contains('Wikipedia 出错'),
+                isNot(contains('SECRET')),
+              ),
+            ),
+          ),
+        );
+      });
+
+      test('工具回给模型的:用的哪家、换源说明、结果', () async {
+        final r = await const WebSearchTool().call(
+          ToolContext(
+            userText: '',
+            settings: const ToolSettings(),
+            texts: _texts(),
+            web: HttpWebAccess(
+              const WebSearchConfig(provider: WebSearchProvider.tavily),
+              client: MockClient((r) async => http.Response(ddg, 200)),
+            ),
+          ),
+          {'query': 'plana'},
+        );
+        final data = r.data! as Map;
+        expect(data['source'], 'DuckDuckGo');
+        expect(data['note'], contains('Tavily 还没配好'));
+        expect((data['results'] as List).single['url'], 'https://d.example');
+      });
     });
   });
 

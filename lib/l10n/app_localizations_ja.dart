@@ -5743,7 +5743,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get webSearchBase => '实例地址';
 
   @override
-  String get webSearchNotReady => '还没填好，AI 暂时搜不了';
+  String get webSearchNotReady => '还没填好，先用 DuckDuckGo 顶着';
 
   @override
   String get approvalTitle => '要花点数，先问问你';
@@ -5806,4 +5806,52 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get askTypeHint => '也可以直接在下面打字回答';
+
+  @override
+  String get webSearchGroupFree => '免密钥';
+
+  @override
+  String get webSearchGroupKey => '自带 API Key';
+
+  @override
+  String get webSearchGroupSelf => '自建';
+
+  @override
+  String get webSearchGetKey => '去申请 Key';
+
+  @override
+  String get webSearchFallback => '这家没配好或出错时，自动改用 DuckDuckGo，再不行查维基百科';
+
+  @override
+  String get webSearchAboutWikipedia => '免密钥，查角色、作品设定最稳；按搜索词的语言查中 / 日 / 英文版';
+
+  @override
+  String get webSearchAboutBrave => '独立索引，结果干净';
+
+  @override
+  String get webSearchAboutTavily => '专为 AI 做的搜索，摘要干净';
+
+  @override
+  String get webSearchAboutExa => '语义搜索，擅长「找类似的…」';
+
+  @override
+  String get webSearchAboutSerper => 'Google 的搜索结果';
+
+  @override
+  String get webSearchAboutSerpapi => 'Google 的搜索结果';
+
+  @override
+  String get webSearchAboutJina => '多语言网页搜索，带摘要';
+
+  @override
+  String get webSearchAboutPerplexity => 'Perplexity 的实时网页索引';
+
+  @override
+  String get webSearchAboutBocha => '国内直连，中文内容全';
+
+  @override
+  String get webSearchAboutZhipu => '国内直连，中文内容全';
+
+  @override
+  String get webSearchAboutSearxng => '自己部署的元搜索，聚合多家结果';
 }

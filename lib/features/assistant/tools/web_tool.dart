@@ -32,11 +32,15 @@ class WebSearchTool extends AgentTool {
     }
     final query = '${args['query'] ?? ''}'.trim();
     if (query.isEmpty) return const ToolOutcome({'error': 'query 不能为空'});
-    final hits = await web.search(query, limit: intArg(args['limit'], 5));
-    return ToolOutcome([
-      for (final h in hits)
-        {'title': h.title, 'url': h.url, 'snippet': h.snippet},
-    ]);
+    final r = await web.search(query, limit: intArg(args['limit'], 5));
+    return ToolOutcome({
+      'source': r.source.label,
+      if (r.note.isNotEmpty) 'note': r.note,
+      'results': [
+        for (final h in r.hits)
+          {'title': h.title, 'url': h.url, 'snippet': h.snippet},
+      ],
+    });
   }
 }
 
