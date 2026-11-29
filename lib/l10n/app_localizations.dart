@@ -10515,6 +10515,90 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'下载的模型校验不通过,请重试'**
   String get upscaleModelCorrupt;
+
+  /// No description provided for @bgLoopTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'循环出图'**
+  String get bgLoopTitle;
+
+  /// No description provided for @bgQueueTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'生成队列'**
+  String get bgQueueTitle;
+
+  /// No description provided for @bgBatchTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'AI 助手连续出图'**
+  String get bgBatchTitle;
+
+  /// No description provided for @bgBatchDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'连续出图完成'**
+  String get bgBatchDone;
+
+  /// No description provided for @bgBatchStopped.
+  ///
+  /// In zh, this message translates to:
+  /// **'连续出图中断'**
+  String get bgBatchStopped;
+
+  /// No description provided for @bgUpscaleTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'{label} {scale}× 超分'**
+  String bgUpscaleTitle(String label, int scale);
+
+  /// No description provided for @bgUpscaleDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'超分完成'**
+  String get bgUpscaleDone;
+
+  /// No description provided for @bgUpscaleStopped.
+  ///
+  /// In zh, this message translates to:
+  /// **'超分已停止'**
+  String get bgUpscaleStopped;
+
+  /// No description provided for @bgImageOf.
+  ///
+  /// In zh, this message translates to:
+  /// **'第 {n}/{total} 张'**
+  String bgImageOf(int n, int total);
+
+  /// No description provided for @bgImagesDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已出 {n} 张'**
+  String bgImagesDone(int n);
+
+  /// No description provided for @bgPercent.
+  ///
+  /// In zh, this message translates to:
+  /// **'已完成 {pct}%'**
+  String bgPercent(int pct);
+
+  /// No description provided for @bgTasksRunning.
+  ///
+  /// In zh, this message translates to:
+  /// **'{n} 项任务进行中'**
+  String bgTasksRunning(int n);
+
+  /// No description provided for @bgWorkDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已完成'**
+  String get bgWorkDone;
+
+  /// No description provided for @loopIntroContinued.
+  ///
+  /// In zh, this message translates to:
+  /// **'按当前参数一张接一张地出图,种子留空就每张随机。中途出错会自动停下;切到后台也会接着出,进度显示在锁屏和灵动岛上,在那里也能停。'**
+  String get loopIntroContinued;
 }
 
 class _AppLocalizationsDelegate

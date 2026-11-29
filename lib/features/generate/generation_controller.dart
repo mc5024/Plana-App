@@ -24,6 +24,7 @@ import '../../core/net/nai_gate.dart';
 import '../../core/net/nai_client.dart';
 import '../../core/net/nai_key_status.dart';
 import '../../core/platform/background_task.dart';
+import '../../core/platform/continued_work.dart';
 import '../../core/store/app_stores.dart';
 import '../../core/util/image_ops.dart';
 import '../../core/util/transparency.dart';
@@ -315,6 +316,15 @@ class GenerationNotifier extends Notifier<GenPool> {
     return null;
   }
 
+  /// 这一单走到哪了(0–1),给后台进度条([ContinuedWork])用:采样中按步数(本地超分
+  /// 按块数),落盘时满格,还没开始采样或已经不在池子里了按 0。
+  double jobFraction(String id) {
+    final j = _job(id);
+    if (j == null) return 0;
+    if (j.stage == GenJobStage.saving) return 1;
+    return j.sampling ? (j.step / j.total).clamp(0.0, 1.0) : 0;
+  }
+
   /// 就地改一条任务;任务已经收尾(被移除)时静默丢弃 —— 迟到的进度帧很正常
   /// (WS 与轮询交错、取消后还在路上的那一帧),不该让它把任务复活。
   void _patch(String id, GenJob Function(GenJob) f) {
@@ -499,6 +509,22 @@ class GenerationNotifier extends Notifier<GenPool> {
       ref.read(shellIndexProvider.notifier).select(kTabGallery);
     }
     final bg = BackgroundTask.begin('upscale');
+    // 本地超分一张大图能跑好一阵(Real-ESRGAN 4× 在手机上几十秒):iOS 26 起切到
+    // 后台也接着跑完,锁屏 / 灵动岛上看块数进度。NAI 那条是一次请求,收尾时间够了。
+    final lease = local == null
+        ? null
+        : ContinuedWork.instance.begin(
+            title: l10nNow.bgUpscaleTitle(local.model.label, local.scale),
+            progress: () {
+              final f = jobFraction(job.id);
+              return (
+                fraction: f,
+                detail: l10nNow.bgPercent((f * 100).floor()),
+              );
+            },
+            onCancel: () => cancelJob(job.id),
+          );
+    var saved = false, failed = false;
     try {
       final png = await ensurePng(source);
       if (abort.aborted) return;
@@ -542,6 +568,7 @@ class GenerationNotifier extends Notifier<GenPool> {
             badge: ResultBadge.upscaled,
             input: input,
           );
+      saved = true;
       // 本地超分不花点数,不用刷余额
       if (local == null) unawaited(ref.read(anlasProvider.notifier).refresh());
     } catch (e) {
@@ -550,6 +577,7 @@ class GenerationNotifier extends Notifier<GenPool> {
           e is UpscaleModelDownloadCancelled) {
         return;
       }
+      failed = true;
       final msg = l10nNow.upscaleFailed('$e');
       _remove(job.id);
       if (state.jobs.isEmpty) {
@@ -561,6 +589,10 @@ class GenerationNotifier extends Notifier<GenPool> {
       _upscales.remove(job.id);
       _remove(job.id);
       bg.end();
+      lease?.end(
+        success: !failed,
+        title: saved ? l10nNow.bgUpscaleDone : l10nNow.bgUpscaleStopped,
+      );
     }
   }
 

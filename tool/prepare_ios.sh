@@ -63,7 +63,7 @@ if [[ ! -f "$PLIST" || ! -x "$PB" || ! -f "$PBX" ]]; then
   exit 1
 fi
 
-# 原生桥(iCloud 文件夹、导出、后台收尾、拖放导入)全挂在 SceneDelegate 上。
+# 原生桥(iCloud 文件夹、导出、后台收尾 / 持续处理、拖放导入)全挂在 SceneDelegate 上。
 # 旧版 Flutter 生成的 ios/ 没有 UIScene,或模板改了结构时,拷进去的文件不会被
 # 编译、也不会被系统当成场景代理 —— 编得过、装得上,功能却静默失效,只在 Dart
 # 侧看到 MissingPluginException。这里先拦下来。
@@ -106,6 +106,14 @@ plist_string "NSLocalNetworkUsageDescription" "用于连接你在设置中填写
 plist_bool "LSSupportsOpeningDocumentsInPlace" true
 # 本应用只使用系统 TLS、Keychain 与标准密码派生，没有自研或非豁免加密出口。
 plist_bool "ITSAppUsesNonExemptEncryption" false
+
+# iOS 26 的持续处理任务(循环 / 队列 / AI 连出 / 本地超分切到后台接着跑,
+# 见 SceneDelegate.swift 的 ContinuedProcessing):标识符必须以包名开头,
+# 末尾 `.*` 是通配,每次提交现拼一个后缀。值里的 $(PRODUCT_BUNDLE_IDENTIFIER)
+# 由 Xcode 编译时展开,不需要任何额外权限(不申请后台 GPU)。
+"$PB" -c "Delete :BGTaskSchedulerPermittedIdentifiers" "$PLIST" >/dev/null 2>&1 || true
+"$PB" -c "Add :BGTaskSchedulerPermittedIdentifiers array" "$PLIST"
+"$PB" -c 'Add :BGTaskSchedulerPermittedIdentifiers:0 string $(PRODUCT_BUNDLE_IDENTIFIER).continued.*' "$PLIST"
 
 # 只放行本地网络，不为公网请求全局关闭 ATS。
 "$PB" -c "Add :NSAppTransportSecurity dict" "$PLIST" >/dev/null 2>&1 || true
@@ -166,6 +174,6 @@ iOS 工程准备完成。
   2. Runner > Signing & Capabilities 选择你的 Apple Developer Team
   3. 连接 iPhone 后点击 Run
 
-注意：切到后台时会向系统申请一段收尾时间把在跑的这张收完，但不能长时间后台生成；
-循环 / 队列在后台不派新单，回到前台再继续。
+后台：iOS 26 起循环 / 队列 / AI 连出 / 本地超分切到后台也会接着跑，进度在锁屏和
+灵动岛上显示；更早的系统只给在跑的这张一段收尾时间，下一张等回到前台再派。
 MSG

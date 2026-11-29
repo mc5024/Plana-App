@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/ui/app_modals.dart';
 import '../../../core/net/anlas_provider.dart';
+import '../../../core/platform/continued_work.dart';
 import '../../../core/platform/platform_support.dart';
 import '../../../core/theme/app_theme.dart';
 import '../cost.dart';
@@ -15,6 +16,13 @@ import '../models.dart';
 import '../vibe_encoder.dart';
 import 'common.dart' show confirmDialog, hintSnack;
 import '../../../l10n/l10n.dart';
+
+/// 这台设备切到后台能不能接着出:安卓有前台服务;iOS 26 起有系统的持续处理任务
+/// (见 [ContinuedWork])。决定面板上那句说明是「可以切走」还是「请留在前台」。
+final _backgroundOkProvider = FutureProvider<bool>(
+  (ref) async =>
+      supportsBackgroundGeneration || await ContinuedWork.instance.supported(),
+);
 
 /// 循环生成面板:选张数 → 看预估 → 开始;运行中切换为批次进度 + 停止。
 /// 抓手由 BottomSheetTheme(showDragHandle: true)统一提供。
@@ -61,6 +69,8 @@ class _Setup extends ConsumerWidget {
         ref.watch(vibeEncodeFeeProvider(vibeEncodeFeeKey(sent))).value ?? 0;
     final cost = estimateCost(sent, isOpus: isOpus, v5Charged: v5Charged);
     final n = p.loop.count;
+    final background =
+        ref.watch(_backgroundOkProvider).value ?? supportsBackgroundGeneration;
 
     final l = context.l10n;
     final free = cost == 0 && vibeFee == 0;
@@ -82,7 +92,11 @@ class _Setup extends ConsumerWidget {
         ),
         const SizedBox(height: 6),
         Text(
-          supportsBackgroundGeneration ? l.loopIntro : l.loopIntroForeground,
+          !background
+              ? l.loopIntroForeground
+              : supportsBackgroundGeneration
+              ? l.loopIntro
+              : l.loopIntroContinued,
           style: context.texts.bodySmall!.copyWith(
             color: scheme.onSurfaceVariant,
           ),
@@ -150,7 +164,7 @@ class _Setup extends ConsumerWidget {
                     final ok = await confirmDialog(
                       context,
                       title: l.infiniteLoopTitle,
-                      message: supportsBackgroundGeneration
+                      message: background
                           ? (vibeFee > 0
                                 ? l.infiniteLoopBodyFee(cost, vibeFee)
                                 : l.infiniteLoopBody(cost))

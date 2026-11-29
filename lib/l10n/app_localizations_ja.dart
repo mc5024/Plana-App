@@ -5988,4 +5988,57 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get upscaleModelCorrupt => '下载的模型校验不通过,请重试';
+
+  @override
+  String get bgLoopTitle => 'ループ生成';
+
+  @override
+  String get bgQueueTitle => '生成キュー';
+
+  @override
+  String get bgBatchTitle => 'AI アシスタントの連続生成';
+
+  @override
+  String get bgBatchDone => '連続生成が完了';
+
+  @override
+  String get bgBatchStopped => '連続生成を中断';
+
+  @override
+  String bgUpscaleTitle(String label, int scale) {
+    return '$label $scale× 超解像';
+  }
+
+  @override
+  String get bgUpscaleDone => '超解像が完了';
+
+  @override
+  String get bgUpscaleStopped => '超解像を停止';
+
+  @override
+  String bgImageOf(int n, int total) {
+    return '$n/$total 枚目';
+  }
+
+  @override
+  String bgImagesDone(int n) {
+    return '$n 枚完了';
+  }
+
+  @override
+  String bgPercent(int pct) {
+    return '$pct% 完了';
+  }
+
+  @override
+  String bgTasksRunning(int n) {
+    return '$n 件の作業を実行中';
+  }
+
+  @override
+  String get bgWorkDone => '完了';
+
+  @override
+  String get loopIntroContinued =>
+      '現在の設定で 1 枚ずつ続けて生成します。シードを空にすると毎回ランダム。エラーが出ると自動で止まります。アプリを離れても生成は続き、進捗はロック画面とダイナミックアイランドに表示され、そこから止めることもできます。';
 }
