@@ -89,7 +89,7 @@ NAI 网页端的常规能力 —— 多角色与位置、Vibe Transfer、角色�
 | 计划 | 说明 | 阶段 |
 |---|---|---|
 | **多 Token 管理** | 多账号保存、主副账号切换与并发生成 | 已完成 |
-| **多平台适配** | iOS 前台版已适配;后台任务与 ActivityKit 为第二阶段 | 进行中 |
+| **多平台适配** | iOS 版已适配;iOS 26 起循环、队列、AI 连出与本地超分可在后台接着跑 | 进行中 |
 | **内置 AI 助手** | 应用内对话式协助:撰写与改写提示词、解释参数取值 | 远期 |
 | **内置图像编辑** | 接入图像编辑模型,直接在应用内改图,不必导出到其他工具 | 远期 |
 | **ComfyUI 连接器** | 接入自建 ComfyUI 作为出图后端 | 远期 |
@@ -119,7 +119,7 @@ chmod +x tool/prepare_ios.sh
 随后打开 `ios/Runner.xcworkspace`,在 Signing & Capabilities 选择自己的开发者 Team
 即可真机运行。照片与局域网权限、App Icon、最低系统版本和无签名编译检查均由脚本配置。
 
-当前 iOS 首版不承诺切到后台后维持流式生成,详情见 [IOS_PORT.md](IOS_PORT.md)。
+iOS 26 起循环、队列、AI 连出与本地超分切到后台也会接着跑,进度显示在锁屏与灵动岛;更早的系统只把在跑的那张收完。详情见 [IOS_PORT.md](IOS_PORT.md#后台接着跑ios-26)。
 
 发布包在本地 macOS 上编译，构建命令与 IPA 打包步骤见 [本地构建](IOS_PORT.md#本地构建未签名-ipa)。
 没有 Mac 时，可下载 Releases 中的 IPA，再用 Sideloadly / AltStore 重签安装。

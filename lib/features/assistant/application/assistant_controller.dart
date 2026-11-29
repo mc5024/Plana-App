@@ -6,7 +6,7 @@
 library;
 
 import 'dart:async';
-import 'dart:math' show max;
+import 'dart:math' show max, min;
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
@@ -19,6 +19,7 @@ import '../../../core/live_progress/live_progress.dart';
 import '../../../core/net/backend_config.dart';
 import '../../../core/net/anlas_provider.dart';
 import '../../../core/platform/background_task.dart';
+import '../../../core/platform/continued_work.dart';
 import '../../../core/store/app_stores.dart';
 import '../../../core/store/gen_settings.dart' show genSettingsProvider;
 import '../../../core/util/image_ops.dart' show decodeImageSize, ensurePng;
@@ -28,6 +29,7 @@ import '../../gallery/gallery_state.dart' show galleryProvider;
 import '../../generate/canvas_state.dart';
 import '../../generate/cost.dart' show estimateCost;
 import '../../generate/generate_state.dart';
+import '../../generate/generation_controller.dart' show generationProvider;
 import '../../generate/models.dart' show GenerateState, imageSizeOf;
 import '../../inspiration/public_tags.dart'
     show mergeMineTags, publicTagsProvider;
@@ -1260,6 +1262,23 @@ class AssistantController extends Notifier<AssistantState> {
     }
 
     put(progress);
+    bool stopping() => state.batches[msgId]?.stopping ?? true;
+    final gen = ref.read(generationProvider.notifier);
+    String? running; // 手上这一单,后台进度条按它的步数走
+    // iOS 26 起切到后台也接着出(见 ContinuedWork);在系统界面点停止 = 这里的「停」,
+    // 手上那张出完就不再续。
+    final lease = ContinuedWork.instance.begin(
+      title: l10nNow.bgBatchTitle,
+      progress: () {
+        final id = running;
+        final f = id == null ? 0.0 : gen.jobFraction(id);
+        return (
+          fraction: total <= 0 ? 0 : (progress.done + f) / total,
+          detail: l10nNow.bgImageOf(min(progress.done + 1, total), total),
+        );
+      },
+      onCancel: () => stopBatch(msgId),
+    );
     // 这一批真挂上对话的张数(没认出图库条目的那张不算)
     var attached = 0;
     try {
@@ -1267,15 +1286,23 @@ class AssistantController extends Notifier<AssistantState> {
       for (final f in frames) {
         final sent = _proposals.sendState(f);
         for (var k = 0; k < each; k++) {
-          if (state.batches[msgId]?.stopping ?? true) break outer;
+          if (stopping()) break outer;
+          // 后台派出去的新单活不过系统挂起(同循环,见 untilForeground);
+          // 系统在担保时照常放行
+          await untilForeground(cancelled: stopping);
+          if (stopping()) break outer;
           final ({bool ok, String? id}) r;
           try {
             r = await _proposals.generate(
               sent,
               inline: inline,
-              onJob: inline ? (jobId) => _trackJob(msgId, jobId) : null,
+              onJob: (jobId) {
+                running = jobId;
+                if (inline) _trackJob(msgId, jobId);
+              },
             );
           } finally {
+            running = null;
             _trackJob(msgId, null);
           }
           // 失败 / 被取消就收手:挂机连着失败没有意义,也不替用户决定重试(同循环生成)
@@ -1304,6 +1331,12 @@ class AssistantController extends Notifier<AssistantState> {
       }
     } finally {
       put(null);
+      final l = l10nNow;
+      lease.end(
+        success: !progress.failed,
+        title: progress.done >= total ? l.bgBatchDone : l.bgBatchStopped,
+        detail: l.bgImagesDone(progress.done),
+      );
     }
   }
 

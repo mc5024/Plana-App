@@ -6528,4 +6528,63 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get upscaleModelCorrupt =>
       'The downloaded model failed verification; please retry';
+
+  @override
+  String get bgLoopTitle => 'Loop generation';
+
+  @override
+  String get bgQueueTitle => 'Generation queue';
+
+  @override
+  String get bgBatchTitle => 'Assistant batch';
+
+  @override
+  String get bgBatchDone => 'Batch complete';
+
+  @override
+  String get bgBatchStopped => 'Batch stopped';
+
+  @override
+  String bgUpscaleTitle(String label, int scale) {
+    return '$label $scale× upscale';
+  }
+
+  @override
+  String get bgUpscaleDone => 'Upscale complete';
+
+  @override
+  String get bgUpscaleStopped => 'Upscale stopped';
+
+  @override
+  String bgImageOf(int n, int total) {
+    return 'Image $n of $total';
+  }
+
+  @override
+  String bgImagesDone(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n images done',
+      one: '1 image done',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String bgPercent(int pct) {
+    return '$pct% done';
+  }
+
+  @override
+  String bgTasksRunning(int n) {
+    return '$n tasks running';
+  }
+
+  @override
+  String get bgWorkDone => 'Done';
+
+  @override
+  String get loopIntroContinued =>
+      'Generates image after image with the current settings; leave the seed empty for a random one each time. Stops on errors. Keeps going when you leave the app — progress shows on the Lock Screen and in the Dynamic Island, where you can also stop it.';
 }
