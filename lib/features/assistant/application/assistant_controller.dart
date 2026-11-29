@@ -1345,10 +1345,10 @@ class AssistantController extends Notifier<AssistantState> {
   }
 
   /// 拿某条消息的提议出一张图。结果卡上的「生成」和自动生成都走这里。
-  /// 显示成纯文本的那种提议不出图。
-  Future<void> generateFrom(String msgId) async {
+  /// 显示成纯文本的那种提议不出图。[frame] 见 [previewSendState]。
+  Future<void> generateFrom(String msgId, {int? frame}) async {
     if (_msg(msgId)?.promptAsText ?? false) return;
-    final sent = previewSendState(msgId);
+    final sent = previewSendState(msgId, frame: frame);
     if (sent == null) return;
     final inline = assistantSettingsOf(ref).inlineImage;
     final String? imageId;
@@ -1415,18 +1415,29 @@ class AssistantController extends Notifier<AssistantState> {
 
   // ---- 写回 / 撤销 ----
 
+  /// 某条消息提议里的一个画面([DrawProposal.frames] 的第 [frame] 个);
+  /// [frame] 为 null 或越界就是本体。
+  DrawProposal? _frameOf(AssistantMsg? msg, int? frame) {
+    final d = msg?.draw;
+    if (d == null || frame == null) return d;
+    final fs = d.frames;
+    return frame >= 0 && frame < fs.length ? fs[frame] : d;
+  }
+
   /// 这条提议如果拿去生成会发出什么 —— 不改任何状态。结果卡的费用估算也用它。
-  GenerateState? previewSendState(String msgId) {
-    final r = _msg(msgId)?.draw;
+  /// 连续出图的几个画面,详情弹层翻到哪个就按哪个算([frame]);不给就是本体。
+  GenerateState? previewSendState(String msgId, {int? frame}) {
+    final r = _frameOf(_msg(msgId), frame);
     return r == null ? null : _proposals.sendState(r);
   }
 
   /// 把某条 AI 消息的提议导入创作页。幂等:已经导入且没撤销过就直接返回 true。
-  bool applyProposal(String msgId) {
+  /// [frame] 同 [previewSendState]:弹层翻到第几个画面,导入的就是那一个。
+  bool applyProposal(String msgId, {int? frame}) {
     final i = state.msgs.indexWhere((m) => m.id == msgId);
     if (i < 0) return false;
     final msg = state.msgs[i];
-    final r = msg.draw;
+    final r = _frameOf(msg, frame);
     if (r == null || msg.promptAsText) return false;
     if (msg.change != null && !msg.change!.undone) return true;
     final msgs = [...state.msgs];

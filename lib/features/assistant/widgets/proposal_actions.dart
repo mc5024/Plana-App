@@ -35,9 +35,13 @@ class ProposalActions extends ConsumerWidget {
     required this.msg,
     this.onDone,
     this.dense = false,
+    this.frame,
   });
 
   final AssistantMsg msg;
+
+  /// 连续出图的第几个画面(详情弹层翻到哪个就是哪个)。null = 提议本体,气泡里那一排。
+  final int? frame;
 
   /// 按完之后要做的事。弹层里传「关掉自己」—— 导入/撤销都会改掉弹层正在显示的
   /// 那份差异,留在原地看着一份已经不成立的对比只会让人怀疑是不是没生效。
@@ -50,7 +54,11 @@ class ProposalActions extends ConsumerWidget {
   bool get _live => msg.change == null || msg.change!.undone;
 
   void _import(BuildContext context, WidgetRef ref) {
-    if (!ref.read(assistantProvider.notifier).applyProposal(msg.id)) return;
+    if (!ref
+        .read(assistantProvider.notifier)
+        .applyProposal(msg.id, frame: frame)) {
+      return;
+    }
     hintSnack(context, context.l10n.writtenToCreate, icon: Icons.check);
     onDone?.call();
   }
@@ -80,14 +88,16 @@ class ProposalActions extends ConsumerWidget {
   void _generate(WidgetRef ref) {
     // 走 notifier 那条唯一入口:要不要切去图库、出完的图挂不挂回对话,
     // 都由那边按设置定 —— 这里再判一遍迟早和自动生成那条漂开。
-    ref.read(assistantProvider.notifier).generateFrom(msg.id);
+    ref.read(assistantProvider.notifier).generateFrom(msg.id, frame: frame);
     onDone?.call();
   }
 
   /// 这一版要花多少点。与吸底栏那颗按钮同一套算法(含 Vibe 编码费单列),
   /// 免得同一份状态在两处报出两个数。助手不产重绘,所以不走 inpaint 那条公式。
   int _cost(WidgetRef ref) {
-    final sent = ref.read(assistantProvider.notifier).previewSendState(msg.id);
+    final sent = ref
+        .read(assistantProvider.notifier)
+        .previewSendState(msg.id, frame: frame);
     if (sent == null) return 0;
     final isOpus = ref.watch(anlasProvider).asData?.value?.isOpus ?? false;
     final v5Charged = ref.watch(v5ChargedProvider);

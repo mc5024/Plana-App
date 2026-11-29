@@ -6406,4 +6406,43 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get imageGridHint => 'Tap to view, long-press to quote';
+
+  @override
+  String generatedNFrames(int n) {
+    return 'Generated $n frames';
+  }
+
+  @override
+  String aiGaveNFrames(int n) {
+    return 'AI gave $n frames';
+  }
+
+  @override
+  String tagsEach(int n) {
+    return '$n tags each';
+  }
+
+  @override
+  String tagsRange(int min, int max) {
+    return '$min–$max tags';
+  }
+
+  @override
+  String frameN(int n) {
+    return 'Frame $n';
+  }
+
+  @override
+  String frameEachCount(int n) {
+    return '$n images of this frame';
+  }
+
+  @override
+  String get vsLastTurn => 'Compared with last turn';
+
+  @override
+  String get vsFrameOne => 'Compared with frame 1';
+
+  @override
+  String get sameAsFrameOne => 'Same prompt as frame 1';
 }

@@ -1745,5 +1745,14 @@
   "webSearchAboutBocha": "Reachable in mainland China, strong Chinese coverage",
   "webSearchAboutZhipu": "Reachable in mainland China, strong Chinese coverage",
   "webSearchAboutSearxng": "Your own metasearch instance, aggregates many engines",
-  "imageGridHint": "Tap to view, long-press to quote"
+  "imageGridHint": "Tap to view, long-press to quote",
+  "generatedNFrames": "Generated {n} frames",
+  "aiGaveNFrames": "AI gave {n} frames",
+  "tagsEach": "{n} tags each",
+  "tagsRange": "{min}–{max} tags",
+  "frameN": "Frame {n}",
+  "frameEachCount": "{n} images of this frame",
+  "vsLastTurn": "Compared with last turn",
+  "vsFrameOne": "Compared with frame 1",
+  "sameAsFrameOne": "Same prompt as frame 1"
 }

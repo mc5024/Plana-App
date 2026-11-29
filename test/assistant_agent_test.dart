@@ -1,5 +1,6 @@
 // AI 助手升级成 agent 之后新加的几道闸:尺寸只在免费档里自己定、花点数要授权、
 // 连续出图、编辑范围、联网搜索。闸都在本机,这里逐条钉住。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -35,7 +36,13 @@ import 'package:plana_app/features/assistant/tools/web_tool.dart';
 import 'package:plana_app/features/assistant/widgets/ask_card.dart';
 import 'package:plana_app/features/assistant/widgets/inline_images.dart';
 import 'package:plana_app/features/assistant/widgets/markdown_view.dart';
+import 'package:plana_app/features/assistant/widgets/proposal_actions.dart';
 import 'package:plana_app/features/assistant/widgets/reply_body.dart';
+import 'package:plana_app/features/assistant/widgets/result_strip.dart';
+import 'package:plana_app/features/assistant/widgets/tag_diff.dart';
+import 'package:plana_app/features/assistant/prompt_diff.dart';
+import 'package:plana_app/core/store/app_stores.dart';
+import 'package:plana_app/core/util/nai_tokenizer.dart';
 import 'package:image/image.dart' as img;
 import 'package:plana_app/features/gallery/gallery_state.dart';
 import 'package:plana_app/features/gallery/models.dart';
@@ -1155,6 +1162,153 @@ void main() {
       expect(find.byType(Wrap), findsNothing);
     });
   });
+
+  group('连续出图的结果条', () {
+    const prev = DrawProposal(positive: '1girl, standing');
+    const set3 = DrawProposal(
+      positive: '1girl, smile',
+      count: 2,
+      variants: [
+        DrawProposal(positive: '1girl, smile'),
+        DrawProposal(positive: '1girl, crying, tears'),
+        DrawProposal(positive: '1girl, angry'),
+      ],
+    );
+    List<String> texts(List<PromptUnit> us) => [for (final u in us) u.text];
+
+    test('第一个画面对比上一轮,之后的对比第一个', () {
+      final pages = framePages(set3.frames, prev: prev, count: 2);
+      expect(pages, hasLength(3));
+      expect(texts(pages[0].diff.added), ['smile']);
+      expect(texts(pages[0].diff.removed), ['standing']);
+      expect(pages[0].note, '对比上一轮 · 这个画面连出 2 张');
+      expect(texts(pages[1].diff.added), ['crying', 'tears']);
+      expect(texts(pages[1].diff.removed), ['smile']);
+      expect(pages[1].note, '对比画面 1 · 这个画面连出 2 张');
+      expect(pages[1].emptyNote, '和画面 1 的提示词一样');
+      // 头一份提议、每个画面只出一张:第一页不用说对比谁
+      final first = framePages(set3.frames, prev: null, count: 1);
+      expect(first[0].note, isNull);
+      expect(texts(first[0].diff.added), ['1girl', 'smile']);
+      expect(first[2].note, '对比画面 1');
+    });
+
+    const msg = AssistantMsg(
+      id: 'm',
+      role: MsgRole.ai,
+      text: 'ok',
+      at: 0,
+      draw: set3,
+    );
+
+    Future<_FrameFake> pump(WidgetTester t, AssistantMsg m) async {
+      final fake = _FrameFake(AssistantState(msgs: [m]));
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [
+            // 弹层里的标准芯片要查译文
+            appStoresProvider.overrideWithValue(AppStores.ephemeral()),
+            assistantProvider.overrideWith(() => fake),
+            naiTokenizerProvider.overrideWith(
+              (ref) => Completer<NaiT5Tokenizer>().future,
+            ),
+          ],
+          child: MaterialApp(
+            locale: const Locale('zh'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: Scaffold(
+              body: Center(
+                child: ResultStrip(msg: m, prev: prev),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      return fake;
+    }
+
+    testWidgets('条上说一整组,不拿预览报增删', (t) async {
+      await pump(t, msg);
+      expect(find.text('生成了 3 个画面'), findsOneWidget);
+      expect(find.text('2–3 tag'), findsOneWidget);
+      expect(find.byType(DiffCount), findsNothing);
+      expect(find.textContaining('生成了 2 tag'), findsNothing);
+    });
+
+    testWidgets('单个画面照旧:tag 数 + 增删', (t) async {
+      await pump(
+        t,
+        const AssistantMsg(
+          id: 'm',
+          role: MsgRole.ai,
+          text: 'ok',
+          at: 0,
+          draw: DrawProposal(positive: '1girl, smile', count: 4),
+        ),
+      );
+      expect(find.text('生成了 2 tag'), findsOneWidget);
+      expect(find.byType(DiffCount), findsOneWidget);
+      expect(find.textContaining('个画面'), findsNothing);
+    });
+
+    testWidgets('弹层一个画面一页:点胶囊、左右滑都能翻,按钮跟着这一页', (t) async {
+      final fake = await pump(t, msg);
+      await t.tap(find.text('展开'));
+      await t.pumpAndSettle();
+      expect(find.text('AI 给了 3 个画面'), findsOneWidget);
+      for (final n in [1, 2, 3]) {
+        expect(find.text('画面 $n'), findsOneWidget);
+      }
+      int? frame() =>
+          t.widget<ProposalActions>(find.byType(ProposalActions)).frame;
+      expect(frame(), 0);
+      expect(find.text('对比上一轮 · 这个画面连出 2 张'), findsOneWidget);
+
+      await t.tap(find.text('画面 3'));
+      await t.pumpAndSettle();
+      expect(frame(), 2);
+      expect(find.text('对比画面 1 · 这个画面连出 2 张'), findsOneWidget);
+      expect(find.text('1girl, angry'), findsOneWidget);
+
+      // 往右滑回画面 2
+      await t.drag(find.byType(PageView), const Offset(500, 0));
+      await t.pumpAndSettle();
+      expect(frame(), 1);
+
+      await t.tap(find.text('生成'));
+      await t.pumpAndSettle();
+      expect(fake.generated, [1]);
+    });
+
+    test('导入、生成、估价都按指定的那个画面', () async {
+      final stores = AppStores.ephemeral();
+      final c = ProviderContainer(
+        overrides: [
+          appStoresProvider.overrideWithValue(stores),
+          assistantProvider.overrideWith(
+            () => _LiveFake(const AssistantState(msgs: [msg])),
+          ),
+        ],
+      );
+      addTearDown(() async {
+        c.dispose();
+        stores.flushNow();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      final n = c.read(assistantProvider.notifier);
+      expect(n.previewSendState('m')!.prompt, '1girl, smile');
+      expect(n.previewSendState('m', frame: 2)!.prompt, '1girl, angry');
+      // 越界就是本体
+      expect(n.previewSendState('m', frame: 9)!.prompt, '1girl, smile');
+      expect(n.applyProposal('m', frame: 1), isTrue);
+      expect(
+        c.read(assistantProvider).msgs.single.change!.after.positive,
+        '1girl, crying, tears',
+      );
+    });
+  });
 }
 
 class _Gallery extends GalleryNotifier {
@@ -1186,5 +1340,34 @@ class _AskFake extends AssistantController {
         AssistantMsg(id: 'u', role: MsgRole.user, text: text, at: 1),
       ],
     );
+  }
+}
+
+/// 结果条 / 弹层用:按钮点下去记下是哪个画面,不真出图。
+class _FrameFake extends AssistantController {
+  _FrameFake(this.initial);
+  final AssistantState initial;
+  final generated = <int?>[];
+
+  @override
+  AssistantState build() => initial;
+
+  @override
+  GenerateState? previewSendState(String msgId, {int? frame}) => null;
+
+  @override
+  Future<void> generateFrom(String msgId, {int? frame}) async =>
+      generated.add(frame);
+}
+
+/// 真的控制器,只是一开始就带着给定的消息。
+class _LiveFake extends AssistantController {
+  _LiveFake(this.initial);
+  final AssistantState initial;
+
+  @override
+  AssistantState build() {
+    super.build();
+    return initial;
   }
 }
