@@ -1,5 +1,7 @@
 # iOS 移植版的 CI:每次推送跑分析与测试,macOS 上按 prepare_ios.sh 现生成工程并
-# 编一次无签名 Release;推 `ios-v<版本>-<构建号>` 的 tag 时打未签名 IPA 发 Release。
+# 编一次无签名 Release,未签名 IPA 只作为构建产物留 14 天。
+# 不再自动发 Release:要发版时在 Actions 页手动 Run workflow 并勾上「发 Release」,
+# 按 pubspec 的版本建 `ios-v<版本>-<构建号>` 的 tag 和 Release。
 #
 # 工程(ios/)不入库,所以这里也是在验证「本机 Flutter 模板 + prepare_ios.sh」这条
 # 路还走得通 —— Flutter 模板一变、原生桥没接上,这里先红。
@@ -8,13 +10,18 @@ name: iOS
 on:
   push:
     branches: [main]
-    tags: ['ios-v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: 发 Release(按 pubspec 版本建 tag,附未签名 IPA)
+        type: boolean
+        default: false
 
 concurrency:
   group: ios-${{ github.ref }}
-  cancel-in-progress: true
+  # 手动跑(可能在发版)不被后来的推送取消
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 env:
   # 与 IOS_PORT.md、pubspec 的 environment 一致;升 Flutter 时一起改
@@ -41,7 +48,10 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      name: ${{ steps.ver.outputs.name }}
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -57,14 +67,6 @@ jobs:
           b=$(sed -nE 's/^version: *([0-9.]+)\+([0-9]+).*/\2/p' pubspec.yaml)
           echo "tag=ios-v$v-$b" >> "$GITHUB_OUTPUT"
           echo "name=Plana App iOS $v ($b)" >> "$GITHUB_OUTPUT"
-
-      - name: tag 与 pubspec 版本一致
-        if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          if [[ "${GITHUB_REF_NAME}" != "${{ steps.ver.outputs.tag }}" ]]; then
-            echo "::error::tag ${GITHUB_REF_NAME} 与 pubspec 的版本对不上,应为 ${{ steps.ver.outputs.tag }}"
-            exit 1
-          fi
 
       - name: 生成 iOS 工程
         run: ./tool/prepare_ios.sh --skip-build
@@ -93,11 +95,26 @@ jobs:
             build/ios/Plana-App-unsigned.sha256
           retention-days: 14
 
+  # 只有手动触发且勾了「发 Release」才跑;推送、PR 都不会发版
+  release:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.tag }}-unsigned
+          path: dist
+
       - name: 发 Release
-        if: startsWith(github.ref, 'refs/tags/ios-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: ${{ steps.ver.outputs.name }}
+          tag_name: ${{ needs.build.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ needs.build.outputs.name }}
           files: |
-            build/ios/Plana-App-unsigned.ipa
-            build/ios/Plana-App-unsigned.sha256
+            dist/Plana-App-unsigned.ipa
+            dist/Plana-App-unsigned.sha256

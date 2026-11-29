@@ -141,7 +141,8 @@ Plana-App 时会大面积冲突；旧库只是弃用、照常可用，等上游�
 
 `.github/workflows/ios.yml`：每次推送在 Linux 上跑 `flutter analyze` 与全部测试，再在 macOS 上
 按 `prepare_ios.sh` 现生成工程、编一次无签名 Release 并把未签名 IPA 作为构建产物留 14 天。
-推 `ios-v<版本>-<构建号>` 的 tag（必须和 pubspec 的 `version` 对得上）会自动发 Release，附 IPA 与 SHA-256。
+CI 不会自动发 Release：要发版时在 Actions 页手动 Run workflow 并勾上「发 Release」，会按 pubspec 的
+`version` 建 `ios-v<版本>-<构建号>` 的 tag 和 Release，附 IPA 与 SHA-256。
 
 ## 首轮真机检查
 
