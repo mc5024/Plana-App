@@ -13,6 +13,8 @@ import '../char_library/char_library.dart';
 import '../local_gallery/local_gallery_state.dart';
 import '../precise_ref/precise_ref_library.dart';
 import '../gallery/gallery_state.dart';
+import '../gallery/upscale_local.dart' show releaseLocalUpscaleModels;
+import '../gallery/upscale_model_store.dart' show upscaleModelsInstalledProvider;
 import '../generate/vibe_cache.dart';
 import '../generate/widgets/common.dart' show confirmDialog, hintSnack;
 import '../inspiration/codex/codex_providers.dart';
@@ -280,7 +282,11 @@ class _StoragePageState extends ConsumerState<StoragePage> {
           confirmLabel: context.l10n.delete,
         );
         if (!ok) return;
-        await _run([key], clearUpscaleModels);
+        await _run([key], () async {
+          await releaseLocalUpscaleModels();
+          await clearUpscaleModels();
+          ref.invalidate(upscaleModelsInstalledProvider);
+        });
     }
   }
 

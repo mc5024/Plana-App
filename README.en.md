@@ -184,10 +184,13 @@ This project stands on the following work.
 | [@huggingface/tokenizers](https://github.com/huggingface/tokenizers) | Reference implementation for the T5 tokenizer port |
 | [nai5-prompting](https://github.com/Miint-Sunny/nai5-prompting) · Miint-Sunny | The comic section of the AI assistant presets (`assets/prompts/nai5.json`, bundled) (GPL-3.0) |
 | [anime_censor_detection](https://huggingface.co/deepghs/anime_censor_detection) · deepghs | Detection model for auto-censoring (`assets/models/censor_n.mlpackage`, bundled), i.e. its `censor_detect_v1.0_n`; this project only converted the weights to Core ML (MIT) |
+| [waifu2x / nunif](https://github.com/nagadomi/nunif) · nagadomi | waifu2x CUNet model for on-device upscaling, converted to Core ML and downloaded on demand (MIT) |
+| [Real-CUGAN](https://github.com/bilibili/ailab/tree/main/Real-CUGAN) · bilibili | Real-CUGAN v3 models for on-device upscaling, converted to Core ML and downloaded on demand (MIT) |
+| [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) · xinntao | Real-ESRGAN anime model for on-device upscaling, converted to Core ML and downloaded on demand (BSD-3-Clause) |
 | [NovelAI](https://novelai.net/) · Anlatan | The image generation service itself |
 
-Copyright of third-party content belongs to the respective authors. The bundled parts (tag dictionary, T5 vocabulary,
-censor model, comic presets) are listed in [THIRD_PARTY_NOTICES.en.md](THIRD_PARTY_NOTICES.en.md); everything else is
+Copyright of third-party content belongs to the respective authors. The bundled and downloaded parts (tag dictionary,
+T5 vocabulary, censor model, upscale models, comic presets) are listed in [THIRD_PARTY_NOTICES.en.md](THIRD_PARTY_NOTICES.en.md); everything else is
 only indexed or called at runtime.
 
 ### Open-source libraries

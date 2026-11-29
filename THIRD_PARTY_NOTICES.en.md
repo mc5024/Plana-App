@@ -5,8 +5,9 @@
 Plana uses the third-party components listed below. Their licenses require copyright notices and disclaimers to be
 retained on distribution; this file serves as that notice.
 
-> Since 1.0.6, on-device upscaling (ncnn-vulkan / Real-ESRGAN / stb / Upscayl models) has been removed entirely,
-> together with the related components and weight download path, so they are no longer listed here.
+> The components of the old on-device upscaler retired in 1.0.6 (ncnn-vulkan / stb / Upscayl models) have all been
+> removed and are no longer listed. On-device upscaling now runs on the system's Core ML; its models are listed under
+> "Models downloaded on demand" below.
 
 > When distributing this app (APK / app store / sideload package), please include this file, or provide an
 > equivalent open-source license page in the app's About screen.
@@ -58,6 +59,109 @@ goes through a server.
 
 Ultralytics' code itself is **not bundled**; it was used once, offline, to convert the model
 (see `tool/coreml/convert_censor.py`).
+
+## Models downloaded on demand
+
+The three on-device upscaling models are **not bundled**. The app downloads each one the first time it is used, from
+this repository's pre-release
+[`upscale-models-v1`](https://github.com/StingGrey/Plana-App-ios/releases/tag/upscale-models-v1), and checks its
+SHA-256 before unpacking it on the device. This project still redistributes them, so they are listed here.
+
+| File | Source | License |
+|---|---|---|
+| `waifu2x_cunet_2x.mlpackage` | waifu2x CUNet from [nagadomi/nunif](https://github.com/nagadomi/nunif) (`cunet/art/noise0_scale2x.pth`) | **MIT** |
+| `realcugan_2x.mlpackage` / `realcugan_4x.mlpackage` | Real-CUGAN v3 from [bilibili/ailab](https://github.com/bilibili/ailab/tree/main/Real-CUGAN) (`up2x/up4x-latest-conservative.pth`) | **MIT** |
+| `realesrgan_anime_4x.mlpackage` | `RealESRGAN_x4plus_anime_6B.pth` from [xinntao/Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) | **BSD-3-Clause** |
+
+This project only converted them (PyTorch weights → Core ML, FP16; see `tool/coreml/convert_upscale.py`);
+**the weights were not retrained**. The network definitions used for conversion (`tool/coreml/upscale_nets.py`) were
+rewritten after the upstream code and are under the same licenses. The upstream code itself is not distributed.
+
+### waifu2x / nunif
+
+```text
+The MIT License
+
+Copyright (C) 2019-2023 nagadomi <https://github.com/nagadomi/>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### Real-CUGAN
+
+```text
+MIT License
+
+Copyright (c) 2022 bilibili
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Real-ESRGAN
+
+```text
+BSD 3-Clause License
+
+Copyright (c) 2021, Xintao Wang
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ---
 

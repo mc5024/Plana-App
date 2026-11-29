@@ -89,9 +89,10 @@ StorageReport _scanSync(String sup, String tmp, String? docs, String? img) {
   final bytes = <String, int>{};
   final counts = <String, int?>{};
   var supTotal = 0;
-  // 超分模型:支持目录顶层的 .bin/.param。
-  // 本地超分已于 2026-08-24 整条下线,这些文件现在是**纯遗留垃圾** —— 但仍然
-  // 单独成组、由用户点一下才删:悄悄删掉用户机器上的文件不是我们该做的事。
+  // 超分模型,两种来源算一组:
+  // - 支持目录 `upscale_models/` 下按需下载的 Core ML 模型(一个子目录一个模型);
+  // - 支持目录顶层的 .bin/.param —— 2026-08-24 下线的旧版本地超分留下的遗留文件。
+  // 都由用户点一下才删:悄悄删掉用户机器上的文件不是我们该做的事。
   var modelBytes = 0, modelCount = 0;
   try {
     for (final e in Directory(sup).listSync(followLinks: false)) {
@@ -106,6 +107,11 @@ StorageReport _scanSync(String sup, String tmp, String? docs, String? img) {
       } else if (e is Directory) {
         final n = _treeSize(e);
         supTotal += n;
+        if (name == _upscaleModelsDir) {
+          modelBytes += n;
+          modelCount += _countIn(e.path, []) ?? 0;
+          continue;
+        }
         final spec = _supDirs[name];
         if (spec != null) {
           bytes[spec.key] = n;
@@ -118,14 +124,17 @@ StorageReport _scanSync(String sup, String tmp, String? docs, String? img) {
     }
   } catch (_) {}
   final tmpTree = _treeSize(Directory(tmp));
-  var tmpBytes = tmpTree;
+  // 模型在设备上编译出的 .mlmodelc 在缓存目录里(iOS 上就是临时目录),跟模型算一组
+  final compiled = _treeSize(Directory('$tmp/$_upscaleCompiledDir'));
+  modelBytes += compiled;
+  var tmpBytes = (tmpTree - compiled).clamp(0, tmpTree);
   var outside = 0; // 既不在支持目录、也不在临时目录里的远端图缓存
   if (img != null && !img.startsWith('$sup/')) {
     final n = _treeSize(Directory(img));
     bytes['imgCache'] = (bytes['imgCache'] ?? 0) + n;
     counts['imgCache'] = (counts['imgCache'] ?? 0) + (_countIn(img, []) ?? 0);
     if (img.startsWith('$tmp/')) {
-      tmpBytes = (tmpTree - n).clamp(0, tmpTree);
+      tmpBytes = (tmpBytes - n).clamp(0, tmpTree);
     } else {
       outside = n;
     }
@@ -199,7 +208,7 @@ int? _countIn(String dir, List<String> ends) {
 /// 读了,但已经装过旧版的机器上它还躺在支持目录里 —— 而且不在任何一个可清理
 /// 分组里,用户自己按不掉。所以随开机维护静默删掉,和选图器缓存清扫同一档:
 /// 纯网络缓存、删了不少任何功能,不需要惊动用户(与 [clearUpscaleModels] 那种
-/// 「让用户自己按一下」的不同 —— 那些是用户当初主动下载的模型)。
+/// 「让用户自己按一下」的不同 —— 那些是用户主动下载的模型)。
 Future<void> clearRetiredRoleLexicon() async {
   try {
     final sup = await getApplicationSupportDirectory();
@@ -208,10 +217,16 @@ Future<void> clearRetiredRoleLexicon() async {
   } catch (_) {}
 }
 
-/// 删除遗留的超分模型文件。本地超分下线后它们已经没有任何用处,删了不会
-/// 少任何功能;仍然单独成组是为了让用户自己按一下,而不是替他做主。
+/// 下载的超分模型目录(同 `upscale_model_store.dart` 的 `kUpscaleModelsDir`)。
+const _upscaleModelsDir = 'upscale_models';
+
+/// 原生侧编译好的超分模型缓存(缓存目录下,见 SceneDelegate 的 UpscaleModelBridge)。
+const _upscaleCompiledDir = 'coreml-upscale';
+
+/// 删除超分模型:按需下载的 Core ML 模型、它们编译出的缓存,以及旧版本地超分
+/// 留下的遗留文件。删了下次用本地超分时会重新下载。
 ///
-/// 扫的是支持目录**顶层**的 `.bin`/`.param`,与 [scanStorage] 的 `models`
+/// 遗留文件扫的是支持目录**顶层**的 `.bin`/`.param`,与 [scanStorage] 的 `models`
 /// 口径一致。blob 仓在 `blobs/` 子目录里,扫不到,不会被误删。
 Future<void> clearUpscaleModels() async {
   try {
@@ -221,8 +236,17 @@ Future<void> clearUpscaleModels() async {
         try {
           await e.delete();
         } catch (_) {}
+      } else if (e is Directory && _baseName(e.path) == _upscaleModelsDir) {
+        try {
+          await e.delete(recursive: true);
+        } catch (_) {}
       }
     }
+  } catch (_) {}
+  try {
+    final tmp = await getTemporaryDirectory();
+    final d = Directory('${tmp.path}/$_upscaleCompiledDir');
+    if (await d.exists()) await d.delete(recursive: true);
   } catch (_) {}
 }
 

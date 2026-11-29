@@ -148,9 +148,12 @@ NAI 5 载荷契约、Argon2id 派生均由参考向量钉住,改动对不上即�
 | [@huggingface/tokenizers](https://github.com/huggingface/tokenizers) | T5 分词器移植的参照实现 |
 | [nai5-prompting](https://github.com/Miint-Sunny/nai5-prompting) · Miint-Sunny | AI 助手预设的漫画部分(`assets/prompts/nai5.json`,随包分发)(GPL-3.0) |
 | [anime_censor_detection](https://huggingface.co/deepghs/anime_censor_detection) · deepghs | 自动打码的检测模型(`assets/models/censor_n.mlpackage`,随包分发),即其 `censor_detect_v1.0_n`,本项目只把权重转成了 Core ML(MIT) |
+| [waifu2x / nunif](https://github.com/nagadomi/nunif) · nagadomi | 本地超分的 waifu2x CUNet 模型,转成 Core ML 后按需下载(MIT) |
+| [Real-CUGAN](https://github.com/bilibili/ailab/tree/main/Real-CUGAN) · bilibili | 本地超分的 Real-CUGAN v3 模型,转成 Core ML 后按需下载(MIT) |
+| [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) · xinntao | 本地超分的 Real-ESRGAN 动漫模型,转成 Core ML 后按需下载(BSD-3-Clause) |
 | [NovelAI](https://novelai.net/) · Anlatan | 图像生成服务本身 |
 
-第三方内容的版权归其各自作者所有;其中随包分发的部分(标签库、T5 词表、打码模型、漫画预设)见
+第三方内容的版权归其各自作者所有;其中随包分发或按需下载的部分(标签库、T5 词表、打码模型、超分模型、漫画预设)见
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md),其余仅作运行时索引与调用。
 
 ### 开源库

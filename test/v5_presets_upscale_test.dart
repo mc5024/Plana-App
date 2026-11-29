@@ -628,16 +628,52 @@ low contrast, simple background''';
       );
     });
 
-    // 下线过三种:两个本地档,以及官方停掉的传统 4×(nai)。
-    // 存量偏好里遇到它们要落到默认档而不是崩掉。
+    // 官方停掉的传统 4×(nai)没有对应档位,存量偏好里遇到要落到 V5 而不是崩掉。
     test('已下线的档位 → 落默认', () {
-      for (final v in ['localFast', 'localQuality', 'nai']) {
+      expect(
+        UpscaleSettings.fromJson(const {'method': 'nai'}).method,
+        UpscaleMethod.naiV5,
+      );
+    });
+
+    // 旧版本地超分的两档(2026-08 下线)—— 本地超分回来后接回本地。
+    test('旧版本地档 → 本地超分', () {
+      for (final v in ['localFast', 'localQuality']) {
         expect(
           UpscaleSettings.fromJson({'method': v}).method,
-          UpscaleMethod.naiV5,
+          UpscaleMethod.local,
           reason: v,
         );
       }
+    });
+
+    test('本地超分的模型与倍率往返不丢', () {
+      const v = UpscaleSettings(
+        method: UpscaleMethod.local,
+        localModel: LocalUpscaleModel.realesrgan,
+        localScale: 4,
+      );
+      final back = UpscaleSettings.fromJson(v.toJson());
+      expect(back.method, UpscaleMethod.local);
+      expect(back.localModel, LocalUpscaleModel.realesrgan);
+      expect(back.localScale, 4);
+    });
+
+    test('本地超分:缺字段或垃圾值落默认(waifu2x、2×)', () {
+      final a = UpscaleSettings.fromJson(const {'method': 'local'});
+      expect(a.localModel, LocalUpscaleModel.waifu2x);
+      expect(a.localScale, 2);
+      final b = UpscaleSettings.fromJson(const {
+        'method': 'local',
+        'localModel': 'srcnn',
+        'localScale': 3,
+      });
+      expect(b.localModel, LocalUpscaleModel.waifu2x);
+      expect(b.localScale, 2);
+    });
+
+    test('新装默认走本地超分', () {
+      expect(const UpscaleSettings().method, UpscaleMethod.local);
     });
 
     test('越界/垃圾值夹回来,不整份丢掉', () {
