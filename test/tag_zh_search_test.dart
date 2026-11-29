@@ -272,6 +272,33 @@ void main() {
       expect(calls, isEmpty, reason: '英文 / 拼音不问在线语义搜索');
     });
 
+    test('整句被拆出的单个字(「里」)搜回来的角色 / 作品丢掉', () async {
+      hf = (_) async => _json({
+        'results': [
+          for (final (tag, src, cat) in [
+            ('messy_room', '凌乱的房间', 'General'),
+            ('1girl', '女孩', 'General'),
+            ('riesz', '里', 'Character'),
+            ('urasekai_picnic', '里', 'Copyright'),
+            ('bedroom', '女孩在凌乱的房间里', 'General'),
+          ])
+            {
+              'tag': tag,
+              'cn_name': '',
+              'count': 1000,
+              'category': cat,
+              'source': src,
+            },
+        ],
+      });
+      final res = await make().query('女孩在凌乱的房间里');
+      final all = [...res.tags, ...res.characters, ...res.works];
+      expect(all.map((s) => s.text), containsAll(['messy room', 'bedroom']));
+      expect(all.map((s) => s.text), isNot(contains('riesz')));
+      expect(all.map((s) => s.text), isNot(contains('urasekai picnic')));
+      expect(res.tags.first.natural, isTrue, reason: '整句照旧有翻译那行');
+    });
+
     test('省额度:单个汉字、本地有同名译名的不上网', () async {
       final one = await make().query('银');
       expect(one.isEmpty, isFalse, reason: '本地照出');

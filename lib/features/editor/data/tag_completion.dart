@@ -58,6 +58,12 @@ class WikiPreview {
   );
 }
 
+/// 中文「整句」:带中文逗号,或者四个汉字以上(「女孩在凌乱的房间里」)。
+/// 这种查询顶上多一行「翻译为英文」,编辑器里点补全也改成能连着点(见编辑器的连选)。
+bool isSentenceQuery(String q) =>
+    q.contains('，') ||
+    q.runes.where((r) => r >= 0x4E00 && r <= 0x9FFF).length > 3;
+
 /// 标签补全引擎。以离线词库 [LocalTagDb](assets/danbooru.tsv)为准,网络只做增强与兜底:
 ///  - 英文查离线词库(含拼写纠错),像拼音的(`yf`、`yinfa`)同时按拼音 / 首字母
 ///    查中文叫法;还是一条没有才问后端 `/autocomplete`;
@@ -460,9 +466,7 @@ class TagCompletion {
   /// web 那半边(aiRecommendTags / aiDirectTranslate)同时删掉。
   List<Suggestion> _withTranslateRow(String q, List<Suggestion> tags) {
     // 整句翻译走后端,没有后端就不出这一行
-    if (baseUrl.isEmpty) return tags;
-    final cjkCount = q.runes.where((r) => r >= 0x4E00 && r <= 0x9FFF).length;
-    if (!q.contains('，') && cjkCount <= 3) return tags;
+    if (baseUrl.isEmpty || !isSentenceQuery(q)) return tags;
     return [
       Suggestion(
         text: q,
@@ -493,7 +497,7 @@ class TagCompletion {
     if (ds == null) return backend();
     final hf = ds
         .search(q)
-        .then((rows) => rows == null ? null : _parseSemantic(rows));
+        .then((rows) => rows == null ? null : _parseSemantic(rows, query: q));
     // 先等 DanbooruSearch 一小会儿:回了结果 = List,回了「问不成」= false,
     // 到点还没回 = null。计时器用完即取消(Future.delayed 取消不了,测试里会挂着)。
     final wait = Completer<Object?>();
@@ -613,15 +617,22 @@ class TagCompletion {
     return _parseSemantic([
       for (final r in results)
         if (r is Map) r,
-    ]);
+    ], query: q);
   }
 
   /// 语义搜词的结果(后端 `/api/tags/search` 与 DanbooruSearch `/api/search` 同形)→ 建议。
-  List<Suggestion> _parseSemantic(List<Map> results) {
+  ///
+  /// 给了 [query] 就丢掉只沾了**单个字**的那些:对方先把整句拆成词再逐个搜,
+  /// 「女孩在凌乱的房间里」会拆出一个「里」,搜回来里斯、里克、里世界郊游
+  /// 这一串名字带「里」的角色和作品(每条的 `source` 是它沾上的那个词)。
+  List<Suggestion> _parseSemantic(List<Map> results, {String? query}) {
+    final whole = query?.trim().runes.length ?? 0;
     final out = <Suggestion>[];
     for (final r in results) {
       final tag = (r['tag'] as String?)?.trim();
       if (tag == null || tag.isEmpty) continue;
+      final src = (r['source'] as String?)?.trim();
+      if (whole > 1 && src != null && src.runes.length == 1) continue;
       final text = _spaces(tag);
       final cnRaw = (r['cn_name'] as String?)?.trim();
       final cn = _cnHead(cnRaw);

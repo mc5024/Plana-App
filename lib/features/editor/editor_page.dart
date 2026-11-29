@@ -111,6 +111,10 @@ class _EditorPageState extends ConsumerState<EditorPage>
   int _queryGen = 0; // 递增序号:作废在途异步补全(被后续输入/移光标取代)
   bool _loading = false; // 补全查询进行中(显示加载态)
   bool _translating = false; // 「翻译为英文」LLM 在途(补全条切「翻译中」态)
+
+  /// 中文整句的连选(见 [_pick]):那句话的结果冻结在补全条上,点一枚加一枚、
+  /// 再点撤掉;[picked] 是已加进正文的(小写名)。打字、挪光标、下滑、点完成就收。
+  ({String query, SuggestResult result, Set<String> picked})? _batch;
   bool _sheetOpen = false; // 形态 B(分类竖向列表)弹层是否打开
   double _sheetH = 0; // 形态 B 弹层高度(正文底边让到它上沿,关着为 0)
   final Map<String, WikiPreview> _wikiCache = {}; // 补全详情弹窗会话缓存
@@ -553,6 +557,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
 
   /// 打字:补全当前词,隐藏词条栏/批量面板
   void _routeTyping() {
+    _dropBatch();
     if (_panelTok != null || _multiRange != null) {
       setState(() {
         _panelTok = null;
@@ -566,6 +571,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
   /// 逗号/词条间空隙/行尾→清空(那是添加位)。设置里关掉则恒不出。
   /// 选区盖住 ≥2 枚词条时 dock 换成批量面板(web multiSelectPanel 移植)。
   void _routeCursor() {
+    _dropBatch();
     _clearSuggest();
     final text = _controller.text;
     final sel = _controller.selection;
@@ -893,18 +899,26 @@ class _EditorPageState extends ConsumerState<EditorPage>
     // 追加到词条之后,落点天然干净
     final ins = _insertTextOf(s, plainSlot: true);
     final inserted = '${text.substring(0, at)}, $ins${text.substring(at)}';
+    _setTextQuietly(inserted, at + 2 + ins.length);
+    // _query / _result 原样保留,弹层列表不跳
+  }
+
+  /// 程序化改文本,但**不走路由**(不清补全、不开词条栏):连续插入时正在看的
+  /// 补全列表不能跳。其余同 [_applyText]。
+  void _setTextQuietly(String text, int cursor) {
     final filtered = filterPromptBlacklist(
-      inserted,
+      text,
       _autoRemoveBlacklist,
-      cursor: at + 2 + ins.length,
+      cursor: cursor,
       foldBodies: _foldBodies,
     );
     final newText = filtered.text;
-    final cursor = filtered.cursor;
     _muting = true;
     _controller.value = TextEditingValue(
       text: newText,
-      selection: TextSelection.collapsed(offset: cursor),
+      selection: TextSelection.collapsed(
+        offset: filtered.cursor.clamp(0, newText.length),
+      ),
     );
     _prevText = newText;
     _syncedText = newText;
@@ -914,7 +928,6 @@ class _EditorPageState extends ConsumerState<EditorPage>
     _feedTranslation(newText); // 同 _applyText:_muting 压掉了 _onCtrl,得自己喂
     Haptics.selection();
     if (filtered.changed) _showBlacklistRemoval(filtered.removedCount);
-    // _query / _result 原样保留,弹层列表不跳
   }
 
   /// 程序化改文本(补全/权重/删除),同步撤销与路由。[extracted] 见
@@ -970,11 +983,119 @@ class _EditorPageState extends ConsumerState<EditorPage>
     return (text.replaceRange(at, at, ', '), at + 2);
   }
 
+  /// 点补全。一般是把当前词换成它、补全条收起;中文整句(长到会出「翻译为
+  /// 英文」那种,如「女孩在凌乱的房间里」)一句话对着好几枚 tag,点了第一枚
+  /// 把整句换掉以后补全条留着,接着点的一枚枚加在后面(见 [_batch])。
   void _pick(Suggestion s) {
     if (s.natural) {
       _pickNatural(s);
       return;
     }
+    if (_batch != null) {
+      _batchToggle(s);
+      return;
+    }
+    final q = _query, r = _result;
+    _pickReplace(s);
+    if (isSentenceQuery(q) && !r.isEmpty) {
+      setState(() {
+        _batch = (
+          query: q,
+          result: SuggestResult(
+            characters: r.characters,
+            ocs: r.ocs,
+            works: r.works,
+            artists: r.artists,
+            tags: [
+              for (final t in r.tags)
+                if (!t.natural) t, // 那句中文已经换掉了,整句翻译没了对象
+            ],
+          ),
+          picked: {s.text.toLowerCase()},
+        );
+      });
+    }
+  }
+
+  /// 连选里点一枚:没选过就加在光标处(上一枚后面),选过的就从正文里撤掉。
+  void _batchToggle(Suggestion s) {
+    final b = _batch!;
+    final key = s.text.toLowerCase();
+    if (b.picked.contains(key)) {
+      // 芯片模式、画师串 / OC 组这类整组带进来的不撤:落点不止一枚,不好找
+      if (_chipMode || s.insertText != null) return;
+      _removeTagQuietly(s.text);
+      setState(() => b.picked.remove(key));
+      return;
+    }
+    final ins = _insertTextOf(s, plainSlot: true);
+    if (_chipMode) {
+      _appendTag(ins, quiet: true);
+    } else {
+      final text = _controller.text;
+      final off = _controller.selection.baseOffset.clamp(0, text.length);
+      final before = text.substring(0, off).trimRight();
+      final clean =
+          before.isEmpty ||
+          before.endsWith(',') ||
+          before.endsWith('，') ||
+          before.endsWith('\n');
+      final add = clean ? ins : ', $ins';
+      final (next, end) = _withTrailingComma(
+        text.replaceRange(off, off, add),
+        off + add.length,
+      );
+      _setTextQuietly(next, end);
+    }
+    setState(() => b.picked.add(key));
+  }
+
+  /// 从正文里撤掉连选加进来的那枚(从后往前找第一枚同名的),连带它的逗号。
+  void _removeTagQuietly(String name) {
+    final text = _controller.text;
+    final toks = parseToks(text);
+    final want = name.trim().toLowerCase();
+    final i = toks.lastIndexWhere(
+      (t) =>
+          text.substring(t.nameStart, t.nameEnd).trim().toLowerCase() == want,
+    );
+    if (i < 0) return;
+    final t = toks[i];
+    var start = t.segStart, end = t.segEnd;
+    var k = end;
+    while (k < text.length && text[k] == ' ') {
+      k++;
+    }
+    if (k < text.length && (text[k] == ',' || text[k] == '，')) {
+      // 后面有逗号:连逗号和它后面的空格一起删
+      k++;
+      while (k < text.length && text[k] == ' ') {
+        k++;
+      }
+      end = k;
+    } else {
+      // 它是最后一枚:删前面那个逗号
+      var j = start;
+      while (j > 0 && text[j - 1] == ' ') {
+        j--;
+      }
+      if (j > 0 && (text[j - 1] == ',' || text[j - 1] == '，')) start = j - 1;
+    }
+    final off = _controller.selection.baseOffset;
+    final cursor = off >= end
+        ? off - (end - start)
+        : off > start
+        ? start
+        : off;
+    _setTextQuietly(text.replaceRange(start, end, ''), cursor);
+  }
+
+  void _dropBatch() {
+    if (_batch == null) return;
+    setState(() => _batch = null);
+  }
+
+  void _pickReplace(Suggestion s) {
     // 芯片模式没有光标可替换:选中的建议一律落在末尾(它本来就是尾部输入框
     // 打出来的),输入框清空接着打下一枚。
     if (_chipMode) {
@@ -1181,6 +1302,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
   /// 「删掉最后一枚标签」。见 [kChipInputPad]。
   void _onInputChanged(String raw) {
     _setChromeHidden(false);
+    _dropBatch();
     var body = chipInputBody(raw);
     final wasEmpty = _prevInputBody.isEmpty;
     final filtered = filterPromptBlacklist(
@@ -1883,11 +2005,10 @@ class _EditorPageState extends ConsumerState<EditorPage>
     // 词条 / 批量面板打开时保留顶栏，返回、token 读数和设置仍可用。
     final dock = _dock();
     final weightDock = dock is TagPanel || dock is BatchPanel;
+    final batch = _batch;
     final showExpandPill =
         dock is CompletionBar &&
-        !_loading &&
-        !_translating &&
-        !_result.isEmpty &&
+        (batch != null || (!_loading && !_translating && !_result.isEmpty)) &&
         !_cursorDragging &&
         !_sheetOpen;
 
@@ -2147,7 +2268,15 @@ class _EditorPageState extends ConsumerState<EditorPage>
                                   transitionBuilder: FadeRise.transition(
                                     dy: .2,
                                   ),
-                                  child: showExpandPill
+                                  child: showExpandPill && batch != null
+                                      ? CompletionExpandPill(
+                                          key: const ValueKey('done-pill'),
+                                          count: batch.picked.length,
+                                          done: true,
+                                          onExpand: _dropBatch,
+                                          onClose: _dropBatch,
+                                        )
+                                      : showExpandPill
                                       ? CompletionExpandPill(
                                           key: const ValueKey('expand-pill'),
                                           count: _result.total,
@@ -2292,6 +2421,20 @@ class _EditorPageState extends ConsumerState<EditorPage>
           onExtract: _multiExtract,
         );
       }
+    }
+    final batch = _batch;
+    if (batch != null) {
+      return CompletionBar(
+        key: const ValueKey('dock-completion'),
+        query: batch.query,
+        result: batch.result,
+        picked: batch.picked,
+        onPick: _pick,
+        onLongPress: _openSuggestDetail,
+        onAddRaw: _dropBatch,
+        onExpand: _dropBatch,
+        onClose: _dropBatch,
+      );
     }
     if (_query.isNotEmpty) {
       return CompletionBar(
