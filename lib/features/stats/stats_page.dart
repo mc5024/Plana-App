@@ -1056,10 +1056,12 @@ class _StatsPageState extends ConsumerState<StatsPage> {
     return SectionCard(
       icon: Icons.all_inclusive,
       title: l10n.stAllTime,
-      // 窄卡排两列(四个数一行挤不下),宽卡一行排开
+      // 窄卡上四个数排两列(一行挤不下),三个数和宽卡一行排开(数字按宽度缩)
       child: LayoutBuilder(
         builder: (context, box) {
-          final cols = box.maxWidth < 420 ? 2 : cells.length;
+          final cols = box.maxWidth >= 420 || cells.length == 3
+              ? cells.length
+              : 2;
           final w = box.maxWidth / cols;
           return Wrap(
             runSpacing: 12,
