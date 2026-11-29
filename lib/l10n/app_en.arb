@@ -1783,5 +1783,24 @@
   "upscaleModelStalled": "Model download stalled; check your network and retry",
   "upscaleModelNetworkError": "Model download failed: {error}",
   "@upscaleModelNetworkError": {"placeholders": {"error": {"type": "String"}}},
-  "upscaleModelCorrupt": "The downloaded model failed verification; please retry"
+  "upscaleModelCorrupt": "The downloaded model failed verification; please retry",
+
+  "imagePromptFound": "Prompt found in image",
+  "imagePromptWhole": "Whole prompt",
+  "imagePromptFromHistory": "Gallery record",
+  "imagePromptTapHint": "Tap a tag to leave it out",
+  "imagePromptPresetStripped": "Quality preset “{name}” removed",
+  "@imagePromptPresetStripped": {"placeholders": {"name": {"type": "String"}}},
+  "imagePromptConverted": "Weights converted to NAI syntax",
+  "imagePromptWithNegative": "Include negative · {n} tags",
+  "@imagePromptWithNegative": {"placeholders": {"n": {"type": "int"}}},
+  "imagePromptFillN": "Fill in {n} tags",
+  "@imagePromptFillN": {"placeholders": {"n": {"type": "int"}}},
+  "imagePromptAppend": "Append",
+  "imagePromptShowAll": "Show all {n}",
+  "@imagePromptShowAll": {"placeholders": {"n": {"type": "int"}}},
+  "imagePromptFilled": "Filled in {n} tags from the image",
+  "@imagePromptFilled": {"placeholders": {"n": {"type": "int"}}},
+  "imagePromptNone": "This image has no prompt in it",
+  "imagePromptReadImage": "From image"
 }

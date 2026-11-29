@@ -2140,5 +2140,24 @@
   "upscaleModelStalled": "模型下载卡住了,检查网络后再试",
   "upscaleModelNetworkError": "模型下载失败: {error}",
   "@upscaleModelNetworkError": {"placeholders": {"error": {"type": "String"}}},
-  "upscaleModelCorrupt": "下载的模型校验不通过,请重试"
+  "upscaleModelCorrupt": "下载的模型校验不通过,请重试",
+
+  "imagePromptFound": "图里读到提示词",
+  "imagePromptWhole": "整段",
+  "imagePromptFromHistory": "图库记录",
+  "imagePromptTapHint": "点词可以去掉不要的",
+  "imagePromptPresetStripped": "已去掉质量词「{name}」",
+  "@imagePromptPresetStripped": {"placeholders": {"name": {"type": "String"}}},
+  "imagePromptConverted": "已转成 NAI 权重写法",
+  "imagePromptWithNegative": "连负面一起 · {n} 个词",
+  "@imagePromptWithNegative": {"placeholders": {"n": {"type": "int"}}},
+  "imagePromptFillN": "填入 {n} 个词",
+  "@imagePromptFillN": {"placeholders": {"n": {"type": "int"}}},
+  "imagePromptAppend": "追加",
+  "imagePromptShowAll": "展开全部 {n} 个",
+  "@imagePromptShowAll": {"placeholders": {"n": {"type": "int"}}},
+  "imagePromptFilled": "已从图里填入 {n} 个词",
+  "@imagePromptFilled": {"placeholders": {"n": {"type": "int"}}},
+  "imagePromptNone": "这张图没带提示词",
+  "imagePromptReadImage": "读图"
 }
