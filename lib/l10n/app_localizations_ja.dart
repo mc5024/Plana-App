@@ -5800,4 +5800,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String agentBatchFrames(int frames, int count) {
     return '$frames 个画面 × $count 张';
   }
+
+  @override
+  String get toolAskUser => '问你';
+
+  @override
+  String get askTypeHint => '也可以直接在下面打字回答';
 }

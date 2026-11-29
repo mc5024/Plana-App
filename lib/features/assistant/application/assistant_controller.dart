@@ -350,7 +350,9 @@ class AssistantController extends Notifier<AssistantState> {
             out.add({'role': 'user', 'content': pendingUser});
             pendingUser = null;
           }
-          final replay = withFence.contains(m.id) ? replayText(m) : m.text;
+          final replay = withFence.contains(m.id)
+              ? replayText(m)
+              : withAskText(m, m.text);
           if (replay.trim().isNotEmpty) {
             out.add({'role': 'assistant', 'content': replay});
           }
@@ -856,8 +858,11 @@ class AssistantController extends Notifier<AssistantState> {
     LiveProgress.instance.endAssistant(success: true, keep: !_appForeground);
     // 产出先当成一份「提议」挂在这条消息上,用户在结果卡上点「导入」才落地。
     final draw = r.hasDraw ? _proposalOf(r, locked) : null;
+    // 只问了一句、没写正文的:正文空着,问题在提问卡上
     final text = r.replyText.trim().isNotEmpty
         ? r.replyText.trim()
+        : r.ask != null
+        ? ''
         : (draw != null
               ? l10nNow.replyDoneFallback
               : l10nNow.replyEmptyFallback);
@@ -879,6 +884,7 @@ class AssistantController extends Notifier<AssistantState> {
             withCanvas: canvas,
             mode: mode,
             noDraw: noDraw,
+            ask: r.ask,
           ),
         ],
         running: false,

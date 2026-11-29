@@ -1,11 +1,15 @@
 // AI 助手升级成 agent 之后新加的几道闸:尺寸只在免费档里自己定、花点数要授权、
 // 连续出图、编辑范围、联网搜索。闸都在本机,这里逐条钉住。
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import 'package:plana_app/features/assistant/application/assistant_controller.dart';
 import 'package:plana_app/features/assistant/application/proposal_service.dart';
 import 'package:plana_app/features/assistant/domain/agent_result.dart';
 import 'package:plana_app/features/assistant/domain/agent_scope.dart';
@@ -15,13 +19,16 @@ import 'package:plana_app/features/assistant/protocol/reply_parser.dart';
 import 'package:plana_app/features/assistant/runtime/local_runtime.dart';
 import 'package:plana_app/features/assistant/runtime/placeholders.dart';
 import 'package:plana_app/features/assistant/runtime/prompt_assets.dart';
+import 'package:plana_app/features/assistant/tools/ask_tool.dart';
 import 'package:plana_app/features/assistant/tools/tool_registry.dart';
 import 'package:plana_app/features/assistant/tools/tool_settings.dart';
 import 'package:plana_app/features/assistant/tools/web_search.dart';
+import 'package:plana_app/features/assistant/widgets/ask_card.dart';
 import 'package:plana_app/features/assistant/widgets/markdown_view.dart';
 import 'package:plana_app/features/assistant/widgets/reply_body.dart';
 import 'package:plana_app/features/generate/models.dart';
 import 'package:plana_app/features/generate/prompt_sections.dart';
+import 'package:plana_app/l10n/app_localizations.dart';
 
 PromptTexts _texts() =>
     PromptTexts.parse(File('assets/prompts/texts.yaml').readAsStringSync());
@@ -379,4 +386,118 @@ void main() {
       expect(find.text('好的,这就画'), findsOneWidget);
     });
   });
+
+  group('反问用户', () {
+    test('ask_user 登记了,参数读得宽一点', () {
+      expect([for (final t in kAgentTools) t.name], contains('ask_user'));
+      expect(askOf({'question': '  '}), isNull);
+      final a = askOf({
+        'question': '要竖图还是横图?',
+        'options': [
+          '竖图',
+          {'label': '横图'},
+          '竖图',
+          '',
+          '方图',
+          'a',
+          'b',
+          'c',
+          'd',
+        ],
+      })!;
+      expect(a.question, '要竖图还是横图?');
+      expect(a.options, ['竖图', '横图', '方图', 'a', 'b', 'c']);
+      expect(askOf({'question': '几张?', 'options': '1|2|4'})!.options, [
+        '1',
+        '2',
+        '4',
+      ]);
+    });
+
+    test('存得下也读得回来;历史里带上问过什么', () {
+      const m = AssistantMsg(
+        id: 'a1',
+        role: MsgRole.ai,
+        text: '先确认一下',
+        at: 0,
+        ask: AgentAsk(question: '竖图还是横图?', options: ['竖图', '横图']),
+      );
+      final back = AssistantMsg.fromJson(
+        jsonDecode(jsonEncode(m.toJson())) as Map<String, dynamic>,
+      );
+      expect(back.ask?.question, '竖图还是横图?');
+      expect(back.ask?.options, ['竖图', '横图']);
+      expect(withAskText(m, m.text), '先确认一下\n\n[我问用户] 竖图还是横图?（选项：竖图｜横图）');
+      expect(
+        withAskText(
+          const AssistantMsg(
+            id: 'a2',
+            role: MsgRole.ai,
+            text: '',
+            at: 0,
+            ask: AgentAsk(question: '要几张?'),
+          ),
+          '',
+        ),
+        '[我问用户] 要几张?',
+      );
+    });
+
+    testWidgets('点选项就当下一句发出去;答过的卡不能再点', (t) async {
+      const ask = AssistantMsg(
+        id: 'a1',
+        role: MsgRole.ai,
+        text: '',
+        at: 0,
+        ask: AgentAsk(question: '竖图还是横图?', options: ['竖图', '横图']),
+      );
+      final fake = _AskFake(const AssistantState(msgs: [ask]));
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [assistantProvider.overrideWith(() => fake)],
+          child: const MaterialApp(
+            locale: Locale('zh'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: Scaffold(body: AskCard(msg: ask)),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('竖图还是横图?'), findsOneWidget);
+      expect(find.text('也可以直接在下面打字回答'), findsOneWidget);
+      await t.tap(find.text('横图'));
+      await t.pumpAndSettle();
+      expect(fake.sent, ['横图']);
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      expect(find.text('也可以直接在下面打字回答'), findsNothing);
+      await t.tap(find.text('竖图'));
+      await t.pumpAndSettle();
+      expect(fake.sent, ['横图'], reason: '答过就定格');
+    });
+  });
+}
+
+class _AskFake extends AssistantController {
+  _AskFake(this.initial);
+  final AssistantState initial;
+  final sent = <String>[];
+
+  @override
+  AssistantState build() => initial;
+
+  @override
+  Future<void> submit(
+    String text, {
+    List<Uint8List> images = const [],
+    bool withCanvas = false,
+  }) async {
+    sent.add(text);
+    state = state.copyWith(
+      msgs: [
+        ...state.msgs,
+        AssistantMsg(id: 'u', role: MsgRole.user, text: text, at: 1),
+      ],
+    );
+  }
 }

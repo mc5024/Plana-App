@@ -2072,5 +2072,7 @@
   "agentBatchStop": "停下",
   "agentBatchStopping": "出完这张就停",
   "agentBatchFrames": "{frames} 个画面 × {count} 张",
-  "@agentBatchFrames": {"placeholders": {"frames": {"type": "int"}, "count": {"type": "int"}}}
+  "@agentBatchFrames": {"placeholders": {"frames": {"type": "int"}, "count": {"type": "int"}}},
+  "toolAskUser": "问你",
+  "askTypeHint": "也可以直接在下面打字回答"
 }

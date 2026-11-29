@@ -25,6 +25,7 @@ import '../protocol/fenced_protocol.dart';
 import '../protocol/reply_parser.dart';
 import '../protocol/tool_protocol.dart';
 import '../tools/agent_tool.dart';
+import '../tools/ask_tool.dart';
 import '../tools/my_library.dart';
 import '../tools/tool_context.dart';
 import '../tools/tool_registry.dart';
@@ -341,6 +342,37 @@ class _Turn {
       final calls = active.isEmpty
           ? const ParsedToolCalls([])
           : protocol.parse(raw);
+      // 反问用户:不执行、不回灌,这一轮就此收尾(pi 的 terminate)。同一跳里别的调用
+      // 一并作废 —— 问题的答案可能让它们都不必查了
+      final asked = active.any((t) => t.name == AskUserTool.toolName)
+          ? calls.calls
+                .where((c) => c.name == AskUserTool.toolName)
+                .map((c) => askOf(c.args))
+                .nonNulls
+                .firstOrNull
+          : null;
+      if (asked != null) {
+        thoughts.add(think);
+        hop['ask'] = asked.toJson();
+        ParsedReply parsed;
+        try {
+          parsed = parseReply(raw, texts);
+        } on OutputFailure {
+          parsed = ParsedReply(streamView(raw).body, null);
+        }
+        yield AgentDone(
+          _finish(
+            // 问的那一轮不出图:答案回来再画
+            ParsedReply(parsed.reply, null, parsed.repairs),
+            reasoning: [
+              for (final t in thoughts)
+                if (t.isNotEmpty) t,
+            ].join('\n\n'),
+            ask: asked,
+          ),
+        );
+        return;
+      }
       if (!calls.isEmpty) {
         if (rounds < req.maxToolRounds) {
           rounds++;
@@ -486,7 +518,11 @@ class _Turn {
       ..add((role: 'user', content: instruction, images: const []));
   }
 
-  AgentResult _finish(ParsedReply parsed, {String reasoning = ''}) {
+  AgentResult _finish(
+    ParsedReply parsed, {
+    String reasoning = '',
+    AgentAsk? ask,
+  }) {
     final placeholders = req.tools.ocPlaceholders;
     final resolve = artistResolver(ctx.artistPlan, artists);
     final expanded = expandDraw(parsed.draw, resolve);
@@ -505,7 +541,7 @@ class _Turn {
       if (draw != parsed.draw) 'draw_expanded': draw,
       'resources': ledger,
     });
-    return _resultOf(reply, draw, ledger, reasoning: reasoning);
+    return _resultOf(reply, draw, ledger, reasoning: reasoning, ask: ask);
   }
 }
 
@@ -559,6 +595,7 @@ AgentResult _resultOf(
   Map<String, dynamic>? draw,
   Map<String, Map<String, String>> resources, {
   String reasoning = '',
+  AgentAsk? ask,
 }) {
   final d = draw ?? const <String, dynamic>{};
   return AgentResult(
@@ -570,6 +607,7 @@ AgentResult _resultOf(
     characters: _charactersOf(d),
     // 并好的账本原样带出去。不能回空:下一轮拿最新那条 AI 消息的账本发,回空等于冲掉记着的画风
     resources: resources,
+    ask: ask,
     size: d['size']?.toString() ?? '',
     count: switch (d['count']) {
       final num n => n.toInt(),

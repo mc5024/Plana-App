@@ -49,6 +49,7 @@ class AgentResult {
     this.size = '',
     this.count = 1,
     this.variants = const [],
+    this.ask,
   });
 
   /// 发给用户的正文。
@@ -74,5 +75,37 @@ class AgentResult {
   /// 连续出图的变体,各自是完整的一份画面(只用 positive / negative / characters)。
   final List<AgentResult> variants;
 
+  /// AI 这一轮反过来问用户的话;null = 没问。
+  final AgentAsk? ask;
+
   bool get hasDraw => positive.trim().isNotEmpty || characters.isNotEmpty;
+}
+
+/// AI 反过来问用户的一句话,可带几个候选答案(点一下就是回答)。
+class AgentAsk {
+  const AgentAsk({required this.question, this.options = const []});
+
+  /// 最多几个选项:多了在手机上一屏放不下,也说明问题本身没想清楚。
+  static const maxOptions = 6;
+
+  final String question;
+  final List<String> options;
+
+  Map<String, dynamic> toJson() => {
+    'question': question,
+    if (options.isNotEmpty) 'options': options,
+  };
+
+  static AgentAsk? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final q = j['question'];
+    if (q is! String || q.trim().isEmpty) return null;
+    return AgentAsk(
+      question: q,
+      options: [
+        for (final o in (j['options'] as List? ?? const []))
+          if (o is String && o.trim().isNotEmpty) o,
+      ],
+    );
+  }
 }

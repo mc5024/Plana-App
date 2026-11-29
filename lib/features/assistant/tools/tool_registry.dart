@@ -1,5 +1,6 @@
 import 'agent_tool.dart';
 import 'artist_tool.dart';
+import 'ask_tool.dart';
 import 'character_tool.dart';
 import 'oc_tool.dart';
 import 'tag_tool.dart';
@@ -14,6 +15,7 @@ const kAgentTools = <AgentTool>[
   LookupTagTool(),
   WebSearchTool(),
   ReadWebpageTool(),
+  AskUserTool(),
 ];
 
 /// 这一轮能用的工具:开着的那些。

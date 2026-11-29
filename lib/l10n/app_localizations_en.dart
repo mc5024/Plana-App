@@ -6329,4 +6329,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String agentBatchFrames(int frames, int count) {
     return '$frames frames × $count';
   }
+
+  @override
+  String get toolAskUser => 'Ask You';
+
+  @override
+  String get askTypeHint => 'Or just type your own answer below';
 }

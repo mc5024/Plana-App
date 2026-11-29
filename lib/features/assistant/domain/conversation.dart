@@ -68,6 +68,7 @@ String toolLabel(String name) => switch (name) {
   'lookup_tag' => l10nNow.toolTagWiki,
   'web_search' => l10nNow.toolWebSearch,
   'read_webpage' => l10nNow.toolReadWebpage,
+  'ask_user' => l10nNow.toolAskUser,
   kDegradedTool => l10nNow.toolSafeMode,
   _ => name,
 };
@@ -211,8 +212,20 @@ class PromptSnapshot {
 /// 从头推一遍,连角色、画风都要**重新查一次工具** —— 用户看到的就是「怎么又查了一遍」。
 String replayText(AssistantMsg m) {
   final d = m.draw;
-  if (d == null) return m.text;
+  if (d == null) return withAskText(m, m.text);
   return '${m.text}\n```nai_draw\n${jsonEncode(d.toDrawJson())}\n```';
+}
+
+/// 回带历史时把那一轮反问补在正文后面:不然模型看见用户答了一句「横图」,
+/// 却不知道自己问过什么。
+String withAskText(AssistantMsg m, String text) {
+  final a = m.ask;
+  if (a == null) return text;
+  final opts = a.options.isEmpty ? '' : '（选项：${a.options.join('｜')}）';
+  return [
+    if (text.trim().isNotEmpty) text.trim(),
+    '[我问用户] ${a.question}$opts',
+  ].join('\n\n');
 }
 
 /// `{kind: {名字: 内容}}` 的宽松解码。形状不对一律当空 —— 账本读坏了
@@ -565,10 +578,15 @@ class AssistantMsg {
     this.change,
     this.imageGen,
     this.imageModel,
+    this.ask,
   });
 
   final String id;
   final MsgRole role;
+
+  /// AI 这一轮反过来问用户的话。仅 [MsgRole.ai]。用户点的选项(或自己打的字)
+  /// 就是下一条提问。
+  final AgentAsk? ask;
 
   /// 正文。user = 用户输入;ai = `AgentResult.replyText`;error = 原始错误内容。
   final String text;
@@ -673,6 +691,7 @@ class AssistantMsg {
     change: change ?? this.change,
     imageGen: imageGen,
     imageModel: imageModel,
+    ask: ask,
   );
 
   Map<String, dynamic> toJson() => {
@@ -693,6 +712,7 @@ class AssistantMsg {
     if (change != null) 'change': change!.toJson(),
     if (imageGen != null) 'imageGen': imageGen!.toJson(),
     'imageModel': ?imageModel,
+    if (ask != null) 'ask': ask!.toJson(),
   };
 
   factory AssistantMsg.fromJson(Map<String, dynamic> j) => AssistantMsg(
@@ -727,6 +747,7 @@ class AssistantMsg {
         : null,
     imageGen: ImageGenSpec.fromJson(j['imageGen']),
     imageModel: j['imageModel'] as String?,
+    ask: AgentAsk.fromJson(j['ask']),
   );
 }
 

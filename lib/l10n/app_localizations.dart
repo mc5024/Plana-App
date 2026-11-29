@@ -10191,6 +10191,18 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'{frames} 个画面 × {count} 张'**
   String agentBatchFrames(int frames, int count);
+
+  /// No description provided for @toolAskUser.
+  ///
+  /// In zh, this message translates to:
+  /// **'问你'**
+  String get toolAskUser;
+
+  /// No description provided for @askTypeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'也可以直接在下面打字回答'**
+  String get askTypeHint;
 }
 
 class _AppLocalizationsDelegate

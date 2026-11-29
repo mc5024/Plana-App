@@ -1721,5 +1721,7 @@
   "agentBatchProgress": "Batch {done}/{total}",
   "agentBatchStop": "Stop",
   "agentBatchStopping": "Stopping after this one",
-  "agentBatchFrames": "{frames} frames × {count}"
+  "agentBatchFrames": "{frames} frames × {count}",
+  "toolAskUser": "Ask You",
+  "askTypeHint": "Or just type your own answer below"
 }

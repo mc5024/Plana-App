@@ -2046,6 +2046,49 @@ void main() {
       expect(events.whereType<AgentDone>().single.result.replyText, '好');
     });
 
+    test('反问用户:不执行别的调用、不回灌,这一轮带着问题收尾', () async {
+      final model = <String>[];
+      final mock = MockClient((req) async {
+        model.add(req.body);
+        return modelSays(
+          '想先确认一下~\n'
+          '```tool_call\n{"name": "lookup_tag", "arguments": {"query": "halo"}}\n```\n'
+          '```tool_call\n{"name": "ask_user", "arguments": '
+          '{"question": "要竖图还是横图?", "options": ["竖图", "横图", "竖图"]}}\n```',
+        );
+      });
+      final events = await run(mock);
+      expect(model, hasLength(1), reason: '问完就停,不回灌');
+      expect(model.single, contains('ask_user'), reason: '工具说明进了系统提示');
+      expect(events.whereType<AgentToolCall>(), isEmpty);
+      final done = events.whereType<AgentDone>().single.result;
+      expect(done.ask?.question, '要竖图还是横图?');
+      expect(done.ask?.options, ['竖图', '横图'], reason: '重复的选项去掉');
+      expect(done.replyText, '想先确认一下~');
+      expect(done.positive, isEmpty, reason: '问的那一轮不出图');
+    });
+
+    test('ask_user 关掉了:当成没有的工具回灌', () async {
+      final model = <String>[];
+      final mock = MockClient((req) async {
+        model.add(req.body);
+        return modelSays(
+          model.length == 1
+              ? '```tool_call\n{"name": "ask_user", "arguments": {"question": "竖还是横?"}}\n```'
+              : '那就竖图',
+        );
+      });
+      final events = await run(
+        mock,
+        tools: const ToolSettings(disabledTools: {'ask_user'}),
+      );
+      expect(model, hasLength(2));
+      expect(model.last, contains('没有这个工具'));
+      final done = events.whereType<AgentDone>().single.result;
+      expect(done.ask, isNull);
+      expect(done.replyText, '那就竖图');
+    });
+
     test('出图块没写完:回灌让模型重写', () async {
       final model = <String>[];
       final mock = MockClient((req) async {
@@ -2983,6 +3026,7 @@ void main() {
           'lookup_tag',
           'web_search',
           'read_webpage',
+          'ask_user',
         ],
       );
     });
@@ -2997,6 +3041,7 @@ void main() {
           'lookup_tag',
           'web_search',
           'read_webpage',
+          'ask_user',
         ],
       );
     });
