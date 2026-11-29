@@ -132,6 +132,22 @@ class ResultImage {
     hasInput: hasInput,
   );
 
+  /// 换个 id 的副本(云端拉回的记录在本机重新编号)。
+  ResultImage withId(String newId) => ResultImage(
+    id: newId,
+    width: width,
+    height: height,
+    seed: seed,
+    badge: badge,
+    createdAt: createdAt,
+    batchIndex: batchIndex,
+    inpaintFrom: inpaintFrom,
+    saved: saved,
+    bytes: bytes,
+    input: input,
+    hasInput: hasInput,
+  );
+
   /// 标成已存进相册的副本(其余字段原样)。
   ResultImage asSaved() => saved
       ? this

@@ -25,6 +25,7 @@ import 'features/onboarding/welcome_page.dart';
 import 'features/profile/account_page.dart';
 import 'features/shell/app_shell.dart';
 import 'features/editor/data/local_tag_db.dart';
+import 'features/cloud_gallery/cloud_gallery_state.dart';
 import 'features/cloud_sync/cloud_sync_state.dart';
 import 'l10n/l10n.dart';
 
@@ -99,6 +100,8 @@ class _PlanaAppState extends ConsumerState<PlanaApp> {
     _dropBridge.attach(_openDroppedImage, onStateChanged: _setDropState);
     // 自动同步要常驻:出新图、回前台都由它自己盯着,不等用户打开同步页。
     if (isIOSPlatform) ref.read(cloudSyncProvider);
+    // 云端图库同理:连着的话出新图就传,本机没原图时图库靠它从云端取
+    ref.read(cloudGalleryProvider);
   }
 
   @override

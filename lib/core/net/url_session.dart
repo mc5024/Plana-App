@@ -38,8 +38,16 @@ URLSessionConfiguration _config() =>
 
 /// 新开一个独立会话的客户端。`close()` 只作废它自己的会话 —— AI 助手等处靠
 /// 关客户端来中断请求,所以 [http.runWithClient] 的工厂每次都要给新的。
-http.Client newUrlSessionClient() =>
-    CupertinoClient.fromSessionConfiguration(_config());
+///
+/// [maxConnectionsPerHost]:同一主机最多开几条连接(系统默认 iOS 是 4);只对
+/// HTTP/1.1 有意义,HTTP/2 本来就一条连接多路复用。
+http.Client newUrlSessionClient({int? maxConnectionsPerHost}) {
+  final config = _config();
+  if (maxConnectionsPerHost != null) {
+    config.httpMaximumConnectionsPerHost = maxConnectionsPerHost;
+  }
+  return CupertinoClient.fromSessionConfiguration(config);
+}
 
 /// 进程内共用的 URLSession 客户端(出图、后端请求)。`close()` 不生效,
 /// 各处照常 close 不会把别人的会话一起关掉。

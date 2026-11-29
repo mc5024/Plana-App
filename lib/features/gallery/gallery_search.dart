@@ -176,10 +176,19 @@ class GallerySearchNotifier extends Notifier<GallerySearchState> {
 
   Future<void> _init() async {
     final loaded = await _store.readSearchIndex();
+    if (!ref.mounted) return;
     // 已 put 的新图优先(_init 前生成的),盘上旧值不回退它
     state = state.copyWith(byId: {...loaded, ...state.byId});
-    await _backfill();
+    await backfill();
   }
+
+  Future<void> _backfilling = Future.value();
+
+  /// 把盘上有快照、索引里还没有的补上(云端拉回一批记录后也调)。排队执行,
+  /// 不会两轮同时扫。
+  Future<void> backfill() => _backfilling = _backfilling
+      .then((_) => ref.mounted ? _backfill() : null)
+      .catchError((_) {});
 
   /// 每批回填的快照数。
   static const _batch = 200;

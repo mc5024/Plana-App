@@ -12,6 +12,7 @@ import 'albums/album_models.dart';
 import 'albums/album_state.dart';
 import 'gallery_dates.dart';
 import 'gallery_search.dart';
+import 'gallery_store.dart' show GalleryRestoreFiles;
 import 'models.dart';
 import '../../l10n/l10n.dart';
 
@@ -148,7 +149,10 @@ class GalleryNotifier extends Notifier<GalleryState> {
         : (keep.isEmpty ? null : keep.first.id);
     state = GalleryState(results: keep, selectedId: sel, trash: state.trash);
     final dropIds = [for (final r in drop) r.id];
-    ref.read(appStoresProvider).gallery.deleteResultFiles(dropIds);
+    final store = ref.read(appStoresProvider).gallery;
+    // 云端那份留着:裁剪只是本机不再显示(见 GalleryRemote.forgotten)
+    store.remote?.forgotten(dropIds);
+    store.deleteResultFiles(dropIds);
     ref.read(gallerySearchProvider.notifier).removeAll(dropIds);
     _removeMemberships(dropIds);
     _persistIndex();
@@ -406,17 +410,8 @@ class GalleryNotifier extends Notifier<GalleryState> {
         if (want.contains(t.image.id)) t.image,
     ]..sort((a, b) => _before(a, b) ? -1 : (_before(b, a) ? 1 : 0));
     if (back.isEmpty) return 0;
-    final merged = <ResultImage>[];
-    var i = 0;
-    for (final r in state.results) {
-      while (i < back.length && _before(back[i], r)) {
-        merged.add(back[i++]);
-      }
-      merged.add(r);
-    }
-    merged.addAll(back.skip(i));
     state = state.copyWith(
-      results: merged,
+      results: _mergeByTime(state.results, back),
       trash: [
         for (final t in state.trash)
           if (!want.contains(t.image.id)) t,
@@ -449,10 +444,87 @@ class GalleryNotifier extends Notifier<GalleryState> {
           if (!drop.contains(t.image.id)) t,
       ],
     );
-    ref.read(appStoresProvider).gallery.deleteResultFiles(gone);
+    final store = ref.read(appStoresProvider).gallery;
+    // 彻底删除才删云端;移进回收站时云端原图还留着,恢复照样打得开
+    store.remote?.purged(gone);
+    store.deleteResultFiles(gone);
     ref.read(gallerySearchProvider.notifier).removeAll(gone);
     _removeMemberships(gone);
     _persistIndex();
+  }
+
+  /// 云端已经没有了、本机也没原图的记录(别的设备彻底删了):直接拿掉,
+  /// 不进回收站 —— 原图没了,留着只剩一张打不开的缩略图。
+  void removeVanished(List<String> ids) {
+    if (ids.isEmpty) return;
+    final drop = ids.toSet();
+    final keep = [
+      for (final r in state.results)
+        if (!drop.contains(r.id)) r,
+    ];
+    final trash = [
+      for (final t in state.trash)
+        if (!drop.contains(t.image.id)) t,
+    ];
+    if (keep.length == state.results.length &&
+        trash.length == state.trash.length) {
+      return;
+    }
+    final sel = keep.any((r) => r.id == state.selectedId)
+        ? state.selectedId
+        : keep.firstOrNull?.id;
+    state = GalleryState(results: keep, selectedId: sel, trash: trash);
+    ref.read(appStoresProvider).gallery.deleteResultFiles(ids);
+    ref.read(gallerySearchProvider.notifier).removeAll(ids);
+    _removeMemberships(ids);
+    _persistIndex();
+  }
+
+  /// 云端拉回来的作品(本机没有记录的):分配新 id,缩略图和参数快照落盘后
+  /// 按生成时刻插进列表,不动选中。返回与 [items] 一一对应的 id。
+  Future<List<String>> addFromCloud(
+    List<({ResultImage image, GalleryRestoreFiles files})> items,
+  ) async {
+    if (items.isEmpty) return const [];
+    final store = ref.read(appStoresProvider).gallery;
+    final ids = [for (final _ in items) 'gen${_seq++}'];
+    final made = [
+      for (var i = 0; i < items.length; i++) items[i].image.withId(ids[i]),
+    ];
+    await Future.wait([
+      for (var i = 0; i < items.length; i++)
+        store.writeRestored(ids[i], items[i].files),
+    ]);
+    if (!ref.mounted) return ids;
+    // 店里的已知列表也补上(iCloud 同步等按它找本机作品)
+    store.initialResults = List.unmodifiable([
+      ...store.initialResults,
+      for (final r in made) r.stripped(),
+    ]);
+    state = state.copyWith(results: _mergeByTime(state.results, made));
+    _persistIndex();
+    enforceCap();
+    unawaited(ref.read(gallerySearchProvider.notifier).backfill());
+    return ids;
+  }
+
+  /// 把 [add] 按生成先后插进 [list](新→旧)。
+  static List<ResultImage> _mergeByTime(
+    List<ResultImage> list,
+    List<ResultImage> add,
+  ) {
+    final back = [...add]
+      ..sort((a, b) => _before(a, b) ? -1 : (_before(b, a) ? 1 : 0));
+    final merged = <ResultImage>[];
+    var i = 0;
+    for (final r in list) {
+      while (i < back.length && _before(back[i], r)) {
+        merged.add(back[i++]);
+      }
+      merged.add(r);
+    }
+    merged.addAll(back.skip(i));
+    return merged;
   }
 
   /// 超过 [kTrashKeepDays] 天的彻底删除。
@@ -471,6 +543,8 @@ class GalleryNotifier extends Notifier<GalleryState> {
     final albums = ref.read(albumsProvider.notifier);
     _selectionRevision++;
     state = const GalleryState(results: [], selectedId: null);
+    // 云端的原图不删:清空后图库会从云端重新拉回缩略图(见 GalleryRemote.cleared)
+    store.remote?.cleared();
     final clearFiles = store.clearAllFiles(seq: _seq);
     ref.read(gallerySearchProvider.notifier).clear();
     await albums.clearAll();

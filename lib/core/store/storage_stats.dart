@@ -43,7 +43,8 @@ class StorageReport {
 StorageReport? lastStorageReport;
 
 /// 全量扫描。key 清单:gallery / blobs / vibeLib / vibeEnc / charLib /
-/// localGallery / preciseRef / imgCache / codexCache / tagPrev / models / temp。
+/// localGallery / preciseRef / imgCache / codexCache / tagPrev / models /
+/// cloudCache / temp。
 ///
 /// 分类要跟着新目录一起加 —— 漏一个,那块占用就只能沉进 [StorageReport.otherBytes]
 /// 里,用户看着「其他」莫名涨几十 MB 又找不到清理入口(法典缓存单部最大 ~11 MB,
@@ -58,16 +59,25 @@ Future<StorageReport> scanStorage() async {
     docs = (await getApplicationDocumentsDirectory()).path;
   } catch (_) {}
   final img = RemoteImageStore.dir?.path;
-  final rep = await _scanInIsolate(sup, tmp, docs, img);
+  String? cloud;
+  try {
+    cloud =
+        '${(await getApplicationCacheDirectory()).path}/$kCloudCacheDirName';
+  } catch (_) {}
+  final rep = await _scanInIsolate(sup, tmp, docs, img, cloud);
   return lastStorageReport = rep;
 }
+
+/// 云端图库的原图缓存目录名(同 cloud_gallery_engine.dart 的 kCloudCacheDir)。
+const kCloudCacheDirName = 'cloud_gallery';
 
 Future<StorageReport> _scanInIsolate(
   String sup,
   String tmp,
   String? docs,
   String? img,
-) => Isolate.run(() => _scanSync(sup, tmp, docs, img));
+  String? cloud,
+) => Isolate.run(() => _scanSync(sup, tmp, docs, img, cloud));
 
 /// 目录 → 支持目录下的分类 key(条目数按哪个子目录、哪些后缀数)。
 const _supDirs = <String, ({String key, String? countIn, List<String> ends})>{
@@ -85,7 +95,15 @@ const _supDirs = <String, ({String key, String? countIn, List<String> ends})>{
 
 /// [img] 是远端图缓存目录。iOS 上它在 Library/Caches(和临时目录是同一处),
 /// 不在支持目录里:单独数,并从「临时文件」里扣掉,免得记两遍。
-StorageReport _scanSync(String sup, String tmp, String? docs, String? img) {
+///
+/// [cloud] 是云端图库的原图缓存(只留云端时最近看过的原图),同样在缓存目录里。
+StorageReport _scanSync(
+  String sup,
+  String tmp,
+  String? docs,
+  String? img,
+  String? cloud,
+) {
   final bytes = <String, int>{};
   final counts = <String, int?>{};
   var supTotal = 0;
@@ -139,6 +157,16 @@ StorageReport _scanSync(String sup, String tmp, String? docs, String? img) {
       outside = n;
     }
   }
+  var cloudBytes = 0, cloudCount = 0;
+  if (cloud != null && !cloud.startsWith('$sup/')) {
+    cloudBytes = _treeSize(Directory(cloud));
+    cloudCount = _countIn(cloud, []) ?? 0;
+    if (cloud.startsWith('$tmp/')) {
+      tmpBytes = (tmpBytes - cloudBytes).clamp(0, tmpTree);
+    } else {
+      outside += cloudBytes;
+    }
+  }
   final categories = <StorageCategory>[
     for (final spec in _supDirs.values)
       StorageCategory(
@@ -147,6 +175,7 @@ StorageReport _scanSync(String sup, String tmp, String? docs, String? img) {
         count: counts.containsKey(spec.key) ? counts[spec.key] : 0,
       ),
     StorageCategory(key: 'models', bytes: modelBytes, count: modelCount),
+    StorageCategory(key: 'cloudCache', bytes: cloudBytes, count: cloudCount),
     StorageCategory(key: 'temp', bytes: tmpBytes, count: _countIn(tmp, [])),
   ];
   final total =

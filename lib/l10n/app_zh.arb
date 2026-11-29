@@ -2179,7 +2179,8 @@
   "@imagePromptFilled": {"placeholders": {"n": {"type": "int"}}},
   "imagePromptNone": "这张图没带提示词",
   "imagePromptReadImage": "读图",
-
+  "catCloudCache": "云端原图缓存",
+  "clearAllAlbumsCloudNote": "已连接云端图库：云端的原图不会删，清空后图库会从云端重新拉回缩略图。",
   "stAvgShort": "均 {v}",
   "@stAvgShort": {"placeholders": {"v": {"type": "String"}}},
   "stWeekdayShort": "{d, select, 1{一} 2{二} 3{三} 4{四} 5{五} 6{六} 7{日} other{}}",
