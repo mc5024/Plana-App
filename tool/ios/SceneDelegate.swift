@@ -1,5 +1,7 @@
+import Accelerate
 import CoreML
 import Flutter
+import ImageIO
 import MobileCoreServices
 import UIKit
 import UniformTypeIdentifiers
@@ -11,6 +13,7 @@ class SceneDelegate: FlutterSceneDelegate, UIDropInteractionDelegate {
   private var documentExportBridge: DocumentExportBridge?
   private var backgroundTaskBridge: BackgroundTaskBridge?
   private var censorModelBridge: CensorModelBridge?
+  private var upscaleModelBridge: UpscaleModelBridge?
 
   override func scene(
     _ scene: UIScene,
@@ -36,6 +39,7 @@ class SceneDelegate: FlutterSceneDelegate, UIDropInteractionDelegate {
     installDocumentExportBridge()
     installBackgroundTaskBridge()
     installCensorModelBridge()
+    installUpscaleModelBridge()
   }
 
   private func installCloudFolderBridge() {
@@ -64,6 +68,13 @@ class SceneDelegate: FlutterSceneDelegate, UIDropInteractionDelegate {
           let controller = window?.rootViewController as? FlutterViewController
     else { return }
     censorModelBridge = CensorModelBridge(messenger: controller.binaryMessenger)
+  }
+
+  private func installUpscaleModelBridge() {
+    guard upscaleModelBridge == nil,
+          let controller = window?.rootViewController as? FlutterViewController
+    else { return }
+    upscaleModelBridge = UpscaleModelBridge(messenger: controller.binaryMessenger)
   }
 
   private func installImageDropInteraction() {
@@ -807,5 +818,505 @@ final class CensorModelBridge {
       }
     }
     return out.withUnsafeBufferPointer { Data(buffer: $0) }
+  }
+}
+
+/// 本地超分(Dart 侧 lib/features/gallery/upscale_local.dart)。
+///
+/// 模型是 waifu2x / Real-CUGAN / Real-ESRGAN 转成的 Core ML 包(tool/coreml/convert_upscale.py),
+/// 不随包:Dart 侧第一次用到时从本仓库的模型 Release 下载、核完哈希解压好,把
+/// `.mlpackage` 的路径传过来,这里在设备上编译一次并缓存。每个模型吃固定的
+/// T×T 块(固定形状才排得上神经网络引擎),整图在这里切块跑:
+///
+/// - 块四周 context 像素是借邻块的上下文,出图时丢掉,只留中心(块与块之间无缝);
+///   图边外的上下文按镜像补。scale / tile / context 都从模型元数据读,换模型不改这里。
+/// - 透明图:透明处存的颜色(通常是黑)会在超分时渗进边缘,所以先用 push-pull
+///   把不透明处的颜色扩散过去;alpha 通道单独用高质量重采样放大。
+/// - 每跑完一块回报进度;隔一小段时间顺带回一张缩小的预览(块一块块变清晰)。
+///
+/// 一次只跑一张(串行队列):同一块神经网络引擎上并发没有好处,只会多占内存。
+final class UpscaleModelBridge {
+  /// 要用的模型:名字、版本(包的哈希前缀)、已下载解压好的 `.mlpackage` 路径。
+  private struct ModelRef {
+    let name: String
+    let version: String
+    let path: String
+    var key: String { "\(name)-\(version)" }
+  }
+
+  private struct Loaded {
+    let model: MLModel
+    let scale: Int
+    let tile: Int
+    let context: Int
+  }
+
+  private let channel: FlutterMethodChannel
+  private let queue = DispatchQueue(label: "plana.upscale", qos: .userInitiated)
+  private var models: [String: Loaded] = [:]  // 只在 queue 上读写
+  private let lock = NSLock()
+  private var cancelled = Set<String>()
+  private var memoryObserver: NSObjectProtocol?
+
+  init(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "plana/upscale", binaryMessenger: messenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { return result(FlutterMethodNotImplemented) }
+      switch call.method {
+      case "run":
+        guard let args = call.arguments as? [String: Any],
+              let id = args["id"] as? String,
+              let name = args["model"] as? String,
+              let version = args["version"] as? String,
+              let path = args["path"] as? String,
+              let image = args["image"] as? FlutterStandardTypedData
+        else {
+          return result(FlutterError(code: "args", message: "参数不全", details: nil))
+        }
+        let target = args["scale"] as? Int ?? 0
+        let previewMax = args["previewMax"] as? Int ?? 0
+        self.queue.async {
+          let reply: Any?
+          do {
+            reply = try self.run(
+              id: id, model: ModelRef(name: name, version: version, path: path),
+              data: image.data, target: target, previewMax: previewMax)
+          } catch is CancellationError {
+            reply = FlutterError(code: "cancelled", message: nil, details: nil)
+          } catch {
+            reply = FlutterError(code: "coreml", message: error.localizedDescription, details: nil)
+          }
+          self.lock.lock()
+          self.cancelled.remove(id)
+          self.lock.unlock()
+          DispatchQueue.main.async { result(reply) }
+        }
+      case "cancel":
+        if let id = call.arguments as? String {
+          self.lock.lock()
+          self.cancelled.insert(id)
+          self.lock.unlock()
+        }
+        result(nil)
+      case "release":
+        self.queue.async { self.models.removeAll() }
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    // 内存吃紧时先把模型放掉(下次用再读缓存,一两百毫秒)
+    memoryObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.didReceiveMemoryWarningNotification,
+      object: nil,
+      queue: nil
+    ) { [weak self] _ in
+      self?.queue.async { self?.models.removeAll() }
+    }
+  }
+
+  deinit {
+    if let memoryObserver { NotificationCenter.default.removeObserver(memoryObserver) }
+  }
+
+  private func isCancelled(_ id: String) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return cancelled.contains(id)
+  }
+
+  // MARK: 模型
+
+  private func loaded(_ ref: ModelRef) throws -> Loaded {
+    if let m = models[ref.key] { return m }
+    // 同时只留一个模型在内存里:换模型时把上一个放掉
+    models.removeAll()
+    let config = MLModelConfiguration()
+    // 只排神经网络引擎(+CPU 兜底),不给 GPU:M4 上实测 .all 会把一部分算子分到 GPU,
+    // 反而比纯 ANE 慢一倍;而且切到后台时 GPU 不让用,ANE 可以接着跑完。
+    config.computeUnits = .cpuAndNeuralEngine
+    let model = try MLModel(contentsOf: try compiledModelURL(ref), configuration: config)
+    let meta = model.modelDescription.metadata[.creatorDefinedKey] as? [String: String] ?? [:]
+    guard let scale = meta["plana.scale"].flatMap(Int.init),
+          let tile = meta["plana.tile"].flatMap(Int.init),
+          let context = meta["plana.context"].flatMap(Int.init),
+          scale > 0, tile > 2 * context
+    else { throw CocoaError(.coderReadCorrupt) }
+    let m = Loaded(model: model, scale: scale, tile: tile, context: context)
+    models[ref.key] = m
+    return m
+  }
+
+  /// 编译好的模型缓存在 Library/Caches/coreml-upscale/<名字>-<版本>.mlmodelc。**不和打码模型
+  /// 共用目录**:那边换构建号时会把自己的整个目录清掉。系统清了缓存就从下载好的包重编。
+  private func compiledModelURL(_ ref: ModelRef) throws -> URL {
+    let fm = FileManager.default
+    let dir = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+      .appendingPathComponent("coreml-upscale", isDirectory: true)
+    let target = dir.appendingPathComponent("\(ref.key).mlmodelc", isDirectory: true)
+    if fm.fileExists(atPath: target.path) { return target }
+
+    let package = URL(fileURLWithPath: ref.path, isDirectory: true)
+    guard fm.fileExists(atPath: package.appendingPathComponent("Manifest.json").path) else {
+      throw CocoaError(.fileNoSuchFile)
+    }
+    let temp = try MLModel.compileModel(at: package)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    // 同一模型旧版本编出来的那份一并清掉
+    for old in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+    where old.hasPrefix("\(ref.name)-") {
+      try? fm.removeItem(at: dir.appendingPathComponent(old))
+    }
+    try fm.moveItem(at: temp, to: target)
+    return target
+  }
+
+  // MARK: 推理
+
+  /// 一块 RGBA8 结果缓冲(非预乘)。整张 Float 图不留:4× 时那会是好几百 MB。
+  private final class Frame {
+    let width: Int
+    let height: Int
+    let px: UnsafeMutablePointer<UInt8>
+
+    init(width: Int, height: Int) {
+      self.width = width
+      self.height = height
+      px = .allocate(capacity: width * height * 4)
+    }
+
+    deinit { px.deallocate() }
+  }
+
+  /// [target] 是要的总倍率。模型倍率不够就连跑几遍(waifu2x 4× = 2× 两遍),
+  /// 跑过头就高质量缩回去(Real-ESRGAN 2× = 4× 再缩一半,同官方 outscale)。
+  private func run(
+    id: String, model ref: ModelRef, data: Data, target: Int, previewMax: Int
+  ) throws -> [String: Any] {
+    if isCancelled(id) { throw CancellationError() }  // 排队期间就被取消了
+    let m = try loaded(ref)
+    var src = try Self.decode(data)
+    let w0 = src.width, h0 = src.height
+    let hasAlpha = src.alpha != nil
+    let step = m.tile - 2 * m.context
+
+    var passes = 1, factor = m.scale
+    while factor < target { factor *= m.scale; passes += 1 }
+    var total = 0
+    var pw = w0, ph = h0
+    for _ in 0..<passes {
+      total += ((pw + step - 1) / step) * ((ph + step - 1) / step)
+      pw *= m.scale; ph *= m.scale
+    }
+
+    var done = 0
+    var lastPreview = Date.distantPast
+    var frame: Frame! = nil
+    for p in 0..<passes {
+      if p > 0 { src = Self.source(from: frame, alpha: hasAlpha) }
+      frame = try pass(m, src) {
+        done += 1
+        var msg: [String: Any] = ["id": id, "done": done, "total": total]
+        if previewMax > 0, done < total, Date().timeIntervalSince(lastPreview) > 0.5 {
+          lastPreview = Date()
+          if let jpg = Self.preview($0, maxSide: previewMax) {
+            msg["preview"] = FlutterStandardTypedData(bytes: jpg)
+          }
+        }
+        DispatchQueue.main.async { self.channel.invokeMethod("progress", arguments: msg) }
+        return !self.isCancelled(id)
+      }
+    }
+    if factor > target {
+      frame = try Self.resize(frame, width: w0 * target, height: h0 * target)
+    }
+    if isCancelled(id) { throw CancellationError() }
+    guard let png = Self.encodePNG(frame, alpha: hasAlpha) else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    return ["png": FlutterStandardTypedData(bytes: png), "width": frame.width, "height": frame.height]
+  }
+
+  /// 按模型倍率跑一遍。块一块块写进结果;[tileDone] 每块之后回调,返回 false = 取消。
+  private func pass(_ m: Loaded, _ src: Source, tileDone: (Frame) -> Bool) throws -> Frame {
+    let w = src.width, h = src.height
+    let s = m.scale, t = m.tile, ctx = m.context
+    let step = t - 2 * ctx
+    let nx = (w + step - 1) / step, ny = (h + step - 1) / step
+
+    // 先用普通插值把整张垫满:预览里没跑到的地方是「糊的原图」而不是黑块,
+    // 透明图的 alpha 也就此放大好(高质量重采样),后面的块只覆写 RGB。
+    let out = Frame(width: w * s, height: h * s)
+    try Self.prefill(out, from: src)
+
+    let input = try MLMultiArray(
+      shape: [1, 3, NSNumber(value: t), NSNumber(value: t)], dataType: .float32)
+    let inStrides = input.strides.map(\.intValue)
+    let inPtr = input.dataPointer.assumingMemoryBound(to: Float.self)
+    let ow = out.width
+
+    for ty in 0..<ny {
+      for tx in 0..<nx {
+        let x0 = tx * step, y0 = ty * step
+        let xs = (0..<t).map { Self.mirror(x0 - ctx + $0, w) }
+        // 1. 填输入块(图边外按镜像补)
+        for c in 0..<3 {
+          src.planes[c].withUnsafeBufferPointer { plane in
+            for y in 0..<t {
+              let row = Self.mirror(y0 - ctx + y, h) * w
+              let dst = inPtr + c * inStrides[1] + y * inStrides[2]
+              for x in 0..<t { dst[x * inStrides[3]] = plane[row + xs[x]] }
+            }
+          }
+        }
+        // 2. 跑一块,只取中心有效区写回(神经网络引擎给的数组可能带行尾填充,按 strides 读)
+        try autoreleasepool {
+          let features = try MLDictionaryFeatureProvider(
+            dictionary: ["input": MLFeatureValue(multiArray: input)])
+          let res = try m.model.prediction(from: features)
+          guard let arr = res.featureValue(for: "output")?.multiArrayValue,
+                arr.dataType == .float32
+          else { throw CocoaError(.coderValueNotFound) }
+          let st = arr.strides.map(\.intValue)
+          let vx1 = min(w, x0 + step), vy1 = min(h, y0 + step)
+          arr.withUnsafeBufferPointer(ofType: Float.self) { buf in
+            guard let base = buf.baseAddress else { return }
+            for oy in (y0 * s)..<(vy1 * s) {
+              let iy = oy - (y0 - ctx) * s
+              let dstRow = out.px + (oy * ow) * 4
+              for ox in (x0 * s)..<(vx1 * s) {
+                let o = iy * st[2] + (ox - (x0 - ctx) * s) * st[3]
+                let d = dstRow + ox * 4
+                d[0] = Self.byte(base[o])
+                d[1] = Self.byte(base[o + st[1]])
+                d[2] = Self.byte(base[o + 2 * st[1]])
+              }
+            }
+          }
+        }
+        if !tileDone(out) { throw CancellationError() }
+      }
+    }
+    return out
+  }
+
+  @inline(__always)
+  private static func byte(_ v: Float) -> UInt8 {
+    UInt8(max(0, min(255, (v * 255).rounded())))
+  }
+
+  /// 越界下标镜像回 [0, n)(reflect,不重复边上那一像素)。块比图大时会多次反射。
+  @inline(__always)
+  private static func mirror(_ i: Int, _ n: Int) -> Int {
+    if n == 1 { return 0 }
+    let period = 2 * (n - 1)
+    var k = abs(i) % period
+    if k >= n { k = period - k }
+    return k
+  }
+
+  // MARK: 解码 / 编码
+
+  private struct Source {
+    let width: Int
+    let height: Int
+    /// 三个 Float 平面(0..1,未预乘);透明处已用 push-pull 补好颜色。
+    let planes: [[Float]]
+    /// 有透明像素时的 alpha 平面;全不透明为 nil。
+    let alpha: [UInt8]?
+  }
+
+  private static func decode(_ data: Data) throws -> Source {
+    guard let isrc = CGImageSourceCreateWithData(data as CFData, nil),
+          let img = CGImageSourceCreateImageAtIndex(isrc, 0, nil)
+    else { throw CocoaError(.fileReadCorruptFile) }
+    let w = img.width, h = img.height
+    var rgba = [UInt8](repeating: 0, count: w * h * 4)
+    let drawn: Bool = rgba.withUnsafeMutableBytes { raw in
+      guard let ctx = CGContext(
+        data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return false }
+      ctx.interpolationQuality = .none
+      ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+      return true
+    }
+    guard drawn else { throw CocoaError(.fileReadCorruptFile) }
+
+    let n = w * h
+    var hasAlpha = false
+    switch img.alphaInfo {
+    case .none, .noneSkipFirst, .noneSkipLast:
+      break
+    default:
+      for i in 0..<n where rgba[i * 4 + 3] != 255 { hasAlpha = true; break }
+    }
+    var r = [Float](repeating: 0, count: n)
+    var g = [Float](repeating: 0, count: n)
+    var b = [Float](repeating: 0, count: n)
+    var alpha: [UInt8]? = nil
+    if hasAlpha {
+      var a = [UInt8](repeating: 0, count: n)
+      for i in 0..<n {
+        let av = rgba[i * 4 + 3]
+        a[i] = av
+        if av > 0 {
+          let k = 1 / Float(av)  // 去预乘
+          r[i] = min(1, Float(rgba[i * 4]) * k)
+          g[i] = min(1, Float(rgba[i * 4 + 1]) * k)
+          b[i] = min(1, Float(rgba[i * 4 + 2]) * k)
+        }
+      }
+      fillTransparent(&r, &g, &b, alpha: a, w: w, h: h)
+      alpha = a
+    } else {
+      let k: Float = 1 / 255
+      for i in 0..<n {
+        r[i] = Float(rgba[i * 4]) * k
+        g[i] = Float(rgba[i * 4 + 1]) * k
+        b[i] = Float(rgba[i * 4 + 2]) * k
+      }
+    }
+    return Source(width: w, height: h, planes: [r, g, b], alpha: alpha)
+  }
+
+  /// push-pull:逐级 2×2 合并(按 alpha 加权),全透明像素取「往上第一级有颜色的那一格」
+  /// 的平均色。只改全透明像素,半透明处原色不动。
+  private static func fillTransparent(
+    _ r: inout [Float], _ g: inout [Float], _ b: inout [Float],
+    alpha: [UInt8], w: Int, h: Int
+  ) {
+    // levels[k] = (宽, 高, 预乘 r/g/b 之和, 权重之和)
+    var levels: [(w: Int, h: Int, r: [Float], g: [Float], b: [Float], a: [Float])] = []
+    var lw = w, lh = h
+    var lr = [Float](repeating: 0, count: w * h), lg = lr, lb = lr, la = lr
+    for i in 0..<(w * h) {
+      let a = Float(alpha[i]) / 255
+      lr[i] = r[i] * a; lg[i] = g[i] * a; lb[i] = b[i] * a; la[i] = a
+    }
+    levels.append((lw, lh, lr, lg, lb, la))
+    while lw > 1 || lh > 1 {
+      let nw = (lw + 1) / 2, nh = (lh + 1) / 2
+      var nr = [Float](repeating: 0, count: nw * nh), ng = nr, nb = nr, na = nr
+      let p = levels[levels.count - 1]
+      for y in 0..<lh {
+        for x in 0..<lw {
+          let si = y * lw + x, di = (y / 2) * nw + x / 2
+          nr[di] += p.r[si]; ng[di] += p.g[si]; nb[di] += p.b[si]; na[di] += p.a[si]
+        }
+      }
+      levels.append((nw, nh, nr, ng, nb, na))
+      lw = nw; lh = nh
+    }
+    for y in 0..<h {
+      for x in 0..<w where alpha[y * w + x] == 0 {
+        var k = 1
+        while k < levels.count {
+          let l = levels[k]
+          let i = (y >> k) * l.w + (x >> k)
+          if l.a[i] > 0 {
+            r[y * w + x] = l.r[i] / l.a[i]
+            g[y * w + x] = l.g[i] / l.a[i]
+            b[y * w + x] = l.b[i] / l.a[i]
+            break
+          }
+          k += 1
+        }
+      }
+    }
+  }
+
+  /// 上一遍的结果当下一遍的输入(多遍放大时)。结果里的颜色已是补过的,不用再 push-pull。
+  private static func source(from f: Frame, alpha: Bool) -> Source {
+    let n = f.width * f.height
+    var r = [Float](repeating: 0, count: n), g = r, b = r
+    var a: [UInt8]? = alpha ? [UInt8](repeating: 0, count: n) : nil
+    let k: Float = 1 / 255
+    for i in 0..<n {
+      r[i] = Float(f.px[i * 4]) * k
+      g[i] = Float(f.px[i * 4 + 1]) * k
+      b[i] = Float(f.px[i * 4 + 2]) * k
+      a?[i] = f.px[i * 4 + 3]
+    }
+    return Source(width: f.width, height: f.height, planes: [r, g, b], alpha: a)
+  }
+
+  /// 用 vImage 把源图整张插值放大垫进结果(RGB 给预览垫底;A 就是最终的 alpha)。
+  private static func prefill(_ out: Frame, from src: Source) throws {
+    let w = src.width, h = src.height
+    var rgba = [UInt8](repeating: 255, count: w * h * 4)
+    for i in 0..<(w * h) {
+      rgba[i * 4] = byte(src.planes[0][i])
+      rgba[i * 4 + 1] = byte(src.planes[1][i])
+      rgba[i * 4 + 2] = byte(src.planes[2][i])
+      if let a = src.alpha { rgba[i * 4 + 3] = a[i] }
+    }
+    let err: vImage_Error = rgba.withUnsafeMutableBytes { sp in
+      var s = vImage_Buffer(data: sp.baseAddress, height: vImagePixelCount(h),
+                            width: vImagePixelCount(w), rowBytes: w * 4)
+      var d = vImage_Buffer(data: out.px, height: vImagePixelCount(out.height),
+                            width: vImagePixelCount(out.width), rowBytes: out.width * 4)
+      return vImageScale_ARGB8888(&s, &d, nil, vImage_Flags(kvImageHighQualityResampling))
+    }
+    guard err == kvImageNoError else { throw CocoaError(.coderInvalidValue) }
+  }
+
+  /// 结果整体缩放(跑过头的倍率缩回去)。
+  private static func resize(_ f: Frame, width: Int, height: Int) throws -> Frame {
+    let out = Frame(width: width, height: height)
+    var s = vImage_Buffer(data: f.px, height: vImagePixelCount(f.height),
+                          width: vImagePixelCount(f.width), rowBytes: f.width * 4)
+    var d = vImage_Buffer(data: out.px, height: vImagePixelCount(height),
+                          width: vImagePixelCount(width), rowBytes: width * 4)
+    let err = vImageScale_ARGB8888(&s, &d, nil, vImage_Flags(kvImageHighQualityResampling))
+    guard err == kvImageNoError else { throw CocoaError(.coderInvalidValue) }
+    return out
+  }
+
+  /// 直接引用结果缓冲(不拷贝)。调用方保证 [f] 活得比返回的 CGImage 久、期间不改写 ——
+  /// 这里只在串行队列上同步用完即弃。
+  private static func cgImage(_ f: Frame, alpha: Bool) -> CGImage? {
+    guard let provider = CGDataProvider(
+      dataInfo: nil, data: f.px, size: f.width * f.height * 4, releaseData: { _, _, _ in })
+    else { return nil }
+    let info: CGImageAlphaInfo = alpha ? .last : .noneSkipLast
+    return CGImage(
+      width: f.width, height: f.height, bitsPerComponent: 8, bitsPerPixel: 32,
+      bytesPerRow: f.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGBitmapInfo(rawValue: info.rawValue),
+      provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+  }
+
+  private static func encodePNG(_ f: Frame, alpha: Bool) -> Data? {
+    guard let img = cgImage(f, alpha: alpha) else { return nil }
+    let out = NSMutableData()
+    guard let dest = CGImageDestinationCreateWithData(
+      out as CFMutableData, UTType.png.identifier as CFString, 1, nil)
+    else { return nil }
+    CGImageDestinationAddImage(dest, img, nil)
+    return CGImageDestinationFinalize(dest) ? out as Data : nil
+  }
+
+  /// 进行中的缩小预览(JPEG):跑完的块是清晰的,没跑到的是垫底的插值图。
+  private static func preview(_ f: Frame, maxSide: Int) -> Data? {
+    guard let full = cgImage(f, alpha: false) else { return nil }
+    let k = min(1, Double(maxSide) / Double(max(f.width, f.height)))
+    let pw = max(1, Int(Double(f.width) * k)), ph = max(1, Int(Double(f.height) * k))
+    guard let ctx = CGContext(
+      data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+    else { return nil }
+    ctx.interpolationQuality = .medium
+    ctx.draw(full, in: CGRect(x: 0, y: 0, width: pw, height: ph))
+    guard let small = ctx.makeImage() else { return nil }
+    let out = NSMutableData()
+    guard let dest = CGImageDestinationCreateWithData(
+      out as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil)
+    else { return nil }
+    CGImageDestinationAddImage(
+      dest, small, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
+    return CGImageDestinationFinalize(dest) ? out as Data : nil
   }
 }

@@ -29,6 +29,8 @@ import '../../core/util/image_ops.dart';
 import '../../core/util/transparency.dart';
 import '../gallery/gallery_state.dart';
 import '../gallery/upscale_model.dart' show enhanceMaxTargetSize;
+import '../gallery/upscale_local.dart';
+import '../gallery/upscale_model_store.dart';
 import '../gallery/upscale_nai.dart';
 import '../gallery/models.dart' show ResultBadge;
 import '../inpaint/inpaint_ops.dart';
@@ -452,8 +454,11 @@ class GenerationNotifier extends Notifier<GenPool> {
     run.abort.abort();
   }
 
-  /// 图库 NAI 超分:和出图一样挂任务卡、接管画布(源图作预览,只有阶段文案),
-  /// 池空时切到图库。成图入库;失败同出图。取消:等位时直接撤;请求已发出则丢弃结果。
+  /// 图库超分:和出图一样挂任务卡、接管画布,池空时切到图库。成图入库;失败同出图。
+  ///
+  /// [local] 为空走 NAI V5(源图作预览,只有阶段文案;取消:等位时直接撤,请求已发出
+  /// 则丢弃结果)。非空走本地超分:按块报进度,预览随块一块块变清晰;取消在下一块
+  /// 之前生效。
   Future<void> upscale({
     required Uint8List source,
     required int width,
@@ -462,6 +467,7 @@ class GenerationNotifier extends Notifier<GenPool> {
     int seed = 0,
     GenerateState? input,
     bool Function()? canSelect,
+    ({LocalUpscaleModel model, int scale})? local,
   }) async {
     if (state.jobs.length >= kMaxPoolJobs) {
       ref.read(genNoticeProvider.notifier).show(l10nNow.poolFull(kMaxPoolJobs));
@@ -476,7 +482,9 @@ class GenerationNotifier extends Notifier<GenPool> {
       height: height,
       seq: _seq,
       preview: source,
-      note: l10nNow.preparingEllipsis,
+      note: local == null
+          ? l10nNow.preparingEllipsis
+          : l10nNow.localUpscaleLoading(local.model.label, local.scale),
     );
     final firstOfBatch = state.jobs.isEmpty;
     final abort = GenAbort();
@@ -492,14 +500,34 @@ class GenerationNotifier extends Notifier<GenPool> {
     }
     final bg = BackgroundTask.begin('upscale');
     try {
-      final r = await upscaleNai(
-        ref,
-        await ensurePng(source),
-        width: width,
-        height: height,
-        abort: abort,
-        onStage: (s) => _patch(job.id, (j) => j.copyWith(note: s)),
-      );
+      final png = await ensurePng(source);
+      if (abort.aborted) return;
+      final r = local == null
+          ? await upscaleNai(
+              ref,
+              png,
+              width: width,
+              height: height,
+              abort: abort,
+              onStage: (s) => _patch(job.id, (j) => j.copyWith(note: s)),
+            )
+          : await upscaleLocal(
+              png,
+              model: local.model,
+              scale: local.scale,
+              modelPath: await _ensureUpscaleModel(job.id, local, abort),
+              abort: abort,
+              onProgress: (done, total, preview) => _patch(
+                job.id,
+                (j) => j.copyWith(
+                  stage: GenJobStage.running,
+                  step: done,
+                  total: total,
+                  preview: preview,
+                  clearNote: true,
+                ),
+              ),
+            );
       if (abort.aborted) return;
       _patch(job.id, (j) => j.copyWith(stage: GenJobStage.saving));
       await ref
@@ -514,9 +542,14 @@ class GenerationNotifier extends Notifier<GenPool> {
             badge: ResultBadge.upscaled,
             input: input,
           );
-      unawaited(ref.read(anlasProvider.notifier).refresh());
+      // 本地超分不花点数,不用刷余额
+      if (local == null) unawaited(ref.read(anlasProvider.notifier).refresh());
     } catch (e) {
-      if (abort.aborted) return;
+      if (abort.aborted ||
+          e is LocalUpscaleCancelled ||
+          e is UpscaleModelDownloadCancelled) {
+        return;
+      }
       final msg = l10nNow.upscaleFailed('$e');
       _remove(job.id);
       if (state.jobs.isEmpty) {
@@ -529,6 +562,43 @@ class GenerationNotifier extends Notifier<GenPool> {
       _remove(job.id);
       bg.end();
     }
+  }
+
+  /// 本地超分的模型第一次用时现下(用户选的按需下载),下载进度借准备阶段那根条
+  /// ([GenJob.prepPct])显示,文案说清在下哪个、下了多少。已下好的直接返回路径。
+  Future<String> _ensureUpscaleModel(
+    String jobId,
+    ({LocalUpscaleModel model, int scale}) local,
+    GenAbort abort,
+  ) async {
+    final store = ref.read(upscaleModelStoreProvider);
+    final file = local.model.fileFor(local.scale);
+    final have = await store.installedPath(file);
+    if (have != null) return have;
+    final path = await store.ensure(
+      file,
+      abort: abort,
+      onProgress: (got, total) => _patch(
+        jobId,
+        (j) => j.copyWith(
+          prepPct: total > 0 ? (got * 100 ~/ total).clamp(0, 100) : -1,
+          note: l10nNow.upscaleModelDownloading(
+            local.model.label,
+            (got / (1 << 20)).toStringAsFixed(1),
+            (total / (1 << 20)).toStringAsFixed(1),
+          ),
+        ),
+      ),
+    );
+    ref.invalidate(upscaleModelsInstalledProvider);
+    _patch(
+      jobId,
+      (j) => j.copyWith(
+        prepPct: -1,
+        note: l10nNow.localUpscaleLoading(local.model.label, local.scale),
+      ),
+    );
+    return path;
   }
 
   /// 用户取消一条:摘掉它(不弹错误)。池子空了才撤通知 —— 还有别的在跑时

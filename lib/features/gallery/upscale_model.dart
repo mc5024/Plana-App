@@ -8,10 +8,19 @@ import '../../core/store/prefs_store.dart';
 import '../generate/models.dart' show EnhanceScale, Img2ImgUpscale, isNai5Model;
 export '../generate/models.dart' show EnhanceScale;
 import '../../l10n/l10n.dart';
+import 'upscale_local.dart';
+export 'upscale_local.dart' show LocalUpscaleModel;
 
-/// 放大方式。全部走 NAI 远程、全部扣点 —— 本地 ncnn-vulkan 超分已于
-/// 2026-08-24 整条砍掉(连 18MB 的 Real-ESRGAN native 一起),不再有离线档。
+/// 放大方式。
+///
+/// 早先 Android 版的本地 ncnn-vulkan 超分已于 2026-08-24 整条砍掉;iOS 上的
+/// [local] 是另起的一条:Core ML 跑在神经网络引擎上,模型随包,不碰 NAI。
 enum UpscaleMethod {
+  /// 本地超分(waifu2x / Real-CUGAN / Real-ESRGAN,2× / 4×,免费)。只有 iOS 有,
+  /// 见 [localUpscaleSupported]。模型与倍率见 [UpscaleSettings.localModel] /
+  /// [UpscaleSettings.localScale]。
+  local(badge: '2~4x', factor: 0),
+
   /// NAI V5 扩散超分(image 子域,固定 2×,**输入尺寸无白名单**,按源图 1–4 点)。
   ///
   /// 旧的传统 4× 超分(api 子域、只收三种固定尺寸、固定 7 点)官方已下线,
@@ -26,6 +35,7 @@ enum UpscaleMethod {
   const UpscaleMethod({required this.badge, required this.factor});
 
   String get label => switch (this) {
+    local => l10nNow.localUpscale,
     naiV5 => l10nNow.upscaleV5,
     redraw => l10nNow.redrawUpscale,
   };
@@ -33,7 +43,8 @@ enum UpscaleMethod {
   /// 角标里的倍率文案。
   final String badge;
 
-  /// 固定倍率;0 = 由别处决定([redraw] 走 [EnhanceScale])。
+  /// 固定倍率;0 = 由别处决定([redraw] 走 [EnhanceScale],[local] 走
+  /// [UpscaleSettings.localScale])。
   final int factor;
 }
 
@@ -218,28 +229,42 @@ int magnitudeIndexOf(double strength, double noise) {
 
 /// 放大面板的全部选择。一次性持久化,下次打开原样恢复。
 ///
-/// [method] 决定走哪条支路,其余三个只对重绘放大有意义。合成一个对象存是因为
-/// 它们本来就是「上次怎么放大的」这一件事 —— 拆成四个 provider 只会让读写点散开。
+/// [method] 决定走哪条支路;[localModel] / [localScale] 只对本地超分有意义,
+/// 其余三个只对重绘放大有意义。合成一个对象存是因为它们本来就是「上次怎么放大的」
+/// 这一件事 —— 拆成一堆 provider 只会让读写点散开。
+///
+/// 没存过时默认本地超分 + waifu2x 2×:免费、最忠实原图,对本来就干净的 AI 图最稳。
+/// 存过的老偏好照旧(没有 `localModel` 键的 json 只是补上默认值,方式不变)。
 class UpscaleSettings {
   const UpscaleSettings({
-    this.method = UpscaleMethod.naiV5,
+    this.method = UpscaleMethod.local,
+    this.localModel = LocalUpscaleModel.waifu2x,
+    this.localScale = 2,
     this.enhanceScale = EnhanceScale.x15,
     this.strength = kRedrawStrength,
     this.noise = kRedrawNoise,
   });
 
   final UpscaleMethod method;
+  final LocalUpscaleModel localModel;
+
+  /// 2 或 4(见 [kLocalUpscaleScales])。
+  final int localScale;
   final EnhanceScale enhanceScale;
   final double strength;
   final double noise;
 
   UpscaleSettings copyWith({
     UpscaleMethod? method,
+    LocalUpscaleModel? localModel,
+    int? localScale,
     EnhanceScale? enhanceScale,
     double? strength,
     double? noise,
   }) => UpscaleSettings(
     method: method ?? this.method,
+    localModel: localModel ?? this.localModel,
+    localScale: localScale ?? this.localScale,
     enhanceScale: enhanceScale ?? this.enhanceScale,
     strength: strength ?? this.strength,
     noise: noise ?? this.noise,
@@ -250,21 +275,33 @@ class UpscaleSettings {
 
   Map<String, dynamic> toJson() => {
     'method': method.name,
+    'localModel': localModel.name,
+    'localScale': localScale,
     'enhanceScale': enhanceScale.name,
     'strength': strength,
     'noise': noise,
   };
 
   factory UpscaleSettings.fromJson(Map<String, dynamic> j) {
-    // `redraw15x` 是重绘那一档改成可选倍率之前的名字,存量偏好照样认。
-    // `localFast` / `localQuality`(砍掉的本地超分)与 `nai`(官方已下线的
-    // 传统 4×)都没有对应档位了,由下面的 orElse 落到 V5 超分。
-    final m = j['method'] == 'redraw15x' ? 'redraw' : j['method'];
+    // 存量值改名:`redraw15x` 是重绘那一档改成可选倍率之前的名字;
+    // `localFast` / `localQuality` 是 2026-08 下线的旧版本地超分,现在本地超分
+    // 回来了,落到它。`nai`(官方已下线的传统 4×)没有对应档位,由 orElse 落到 V5 超分。
+    final m = switch (j['method']) {
+      'redraw15x' => 'redraw',
+      'localFast' || 'localQuality' => 'local',
+      final v => v,
+    };
+    final scale = (j['localScale'] as num?)?.toInt();
     return UpscaleSettings(
       method: UpscaleMethod.values.firstWhere(
         (e) => e.name == m,
         orElse: () => UpscaleMethod.naiV5,
       ),
+      localModel: LocalUpscaleModel.values.firstWhere(
+        (e) => e.name == j['localModel'],
+        orElse: () => LocalUpscaleModel.waifu2x,
+      ),
+      localScale: kLocalUpscaleScales.contains(scale) ? scale! : 2,
       enhanceScale: EnhanceScale.values.firstWhere(
         (e) => e.name == j['enhanceScale'],
         orElse: () => EnhanceScale.x15,

@@ -2547,7 +2547,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get catVibeEnc => 'Vibe 编码缓存';
 
   @override
-  String get catModels => '超分模型(遗留)';
+  String get catModels => '超分模型';
 
   @override
   String get catTagPrev => '灵感预览图';
@@ -2631,7 +2631,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String deleteUpscaleModelsBody(String size) {
-    return '本地超分功能已下线,这 $size 模型文件已经用不上了,删掉不会少任何功能。';
+    return '这 $size 是本地超分下载的模型(含旧版留下的遗留文件)。删掉后下次用到时会重新下载。';
   }
 
   @override
@@ -5919,4 +5919,72 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get versionSkippedNote => '这个版本跳过了，启动时不会再弹';
+
+  @override
+  String get localUpscale => '本地超分';
+
+  @override
+  String get naiUpscale => 'NAI 超分';
+
+  @override
+  String get localUpscaleWaifu2xBlurb => '最忠实原图,几乎不添东西;干净的 AI 图首选';
+
+  @override
+  String get localUpscaleCuganBlurb => '线条自然,二次元综合最均衡';
+
+  @override
+  String get localUpscaleEsrganBlurb => '最锐、去噪去压缩块最狠,细纹理会被抹平';
+
+  @override
+  String get localUpscaleTwoPasses => '4× 是 2× 连跑两遍';
+
+  @override
+  String get localUpscaleDownFrom4x => '2× 由 4× 结果高质量缩小';
+
+  @override
+  String get localUpscaleNoOutput => '本地超分没有产出图片';
+
+  @override
+  String localUpscaleLoading(String label, int scale) {
+    return '载入 $label $scale× 模型…';
+  }
+
+  @override
+  String localUpscaleStart(String label, int w, int h) {
+    return '开始本地超分 $w×$h · $label';
+  }
+
+  @override
+  String get localUpscaleNote => '在本机神经网络引擎上跑 · 免费 · 不占 NAI 并发';
+
+  @override
+  String localUpscaleTooLarge(int w, int h) {
+    return '结果 $w×$h 超出本机上限,换小一档倍率';
+  }
+
+  @override
+  String upscaleModelFirstDownload(String size) {
+    return '首次使用需下载模型 $size';
+  }
+
+  @override
+  String upscaleModelDownloading(String label, String got, String total) {
+    return '下载 $label 模型 $got / $total MB';
+  }
+
+  @override
+  String upscaleModelHttpError(int code) {
+    return '模型下载失败(HTTP $code)';
+  }
+
+  @override
+  String get upscaleModelStalled => '模型下载卡住了,检查网络后再试';
+
+  @override
+  String upscaleModelNetworkError(String error) {
+    return '模型下载失败: $error';
+  }
+
+  @override
+  String get upscaleModelCorrupt => '下载的模型校验不通过,请重试';
 }

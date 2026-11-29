@@ -4579,7 +4579,7 @@ abstract class AppLocalizations {
   /// No description provided for @catModels.
   ///
   /// In zh, this message translates to:
-  /// **'超分模型(遗留)'**
+  /// **'超分模型'**
   String get catModels;
 
   /// No description provided for @catTagPrev.
@@ -4717,7 +4717,7 @@ abstract class AppLocalizations {
   /// No description provided for @deleteUpscaleModelsBody.
   ///
   /// In zh, this message translates to:
-  /// **'本地超分功能已下线,这 {size} 模型文件已经用不上了,删掉不会少任何功能。'**
+  /// **'这 {size} 是本地超分下载的模型(含旧版留下的遗留文件)。删掉后下次用到时会重新下载。'**
   String deleteUpscaleModelsBody(String size);
 
   /// No description provided for @rescan.
@@ -10407,6 +10407,114 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'这个版本跳过了，启动时不会再弹'**
   String get versionSkippedNote;
+
+  /// No description provided for @localUpscale.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地超分'**
+  String get localUpscale;
+
+  /// No description provided for @naiUpscale.
+  ///
+  /// In zh, this message translates to:
+  /// **'NAI 超分'**
+  String get naiUpscale;
+
+  /// No description provided for @localUpscaleWaifu2xBlurb.
+  ///
+  /// In zh, this message translates to:
+  /// **'最忠实原图,几乎不添东西;干净的 AI 图首选'**
+  String get localUpscaleWaifu2xBlurb;
+
+  /// No description provided for @localUpscaleCuganBlurb.
+  ///
+  /// In zh, this message translates to:
+  /// **'线条自然,二次元综合最均衡'**
+  String get localUpscaleCuganBlurb;
+
+  /// No description provided for @localUpscaleEsrganBlurb.
+  ///
+  /// In zh, this message translates to:
+  /// **'最锐、去噪去压缩块最狠,细纹理会被抹平'**
+  String get localUpscaleEsrganBlurb;
+
+  /// No description provided for @localUpscaleTwoPasses.
+  ///
+  /// In zh, this message translates to:
+  /// **'4× 是 2× 连跑两遍'**
+  String get localUpscaleTwoPasses;
+
+  /// No description provided for @localUpscaleDownFrom4x.
+  ///
+  /// In zh, this message translates to:
+  /// **'2× 由 4× 结果高质量缩小'**
+  String get localUpscaleDownFrom4x;
+
+  /// No description provided for @localUpscaleNoOutput.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地超分没有产出图片'**
+  String get localUpscaleNoOutput;
+
+  /// No description provided for @localUpscaleLoading.
+  ///
+  /// In zh, this message translates to:
+  /// **'载入 {label} {scale}× 模型…'**
+  String localUpscaleLoading(String label, int scale);
+
+  /// No description provided for @localUpscaleStart.
+  ///
+  /// In zh, this message translates to:
+  /// **'开始本地超分 {w}×{h} · {label}'**
+  String localUpscaleStart(String label, int w, int h);
+
+  /// No description provided for @localUpscaleNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'在本机神经网络引擎上跑 · 免费 · 不占 NAI 并发'**
+  String get localUpscaleNote;
+
+  /// No description provided for @localUpscaleTooLarge.
+  ///
+  /// In zh, this message translates to:
+  /// **'结果 {w}×{h} 超出本机上限,换小一档倍率'**
+  String localUpscaleTooLarge(int w, int h);
+
+  /// No description provided for @upscaleModelFirstDownload.
+  ///
+  /// In zh, this message translates to:
+  /// **'首次使用需下载模型 {size}'**
+  String upscaleModelFirstDownload(String size);
+
+  /// No description provided for @upscaleModelDownloading.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载 {label} 模型 {got} / {total} MB'**
+  String upscaleModelDownloading(String label, String got, String total);
+
+  /// No description provided for @upscaleModelHttpError.
+  ///
+  /// In zh, this message translates to:
+  /// **'模型下载失败(HTTP {code})'**
+  String upscaleModelHttpError(int code);
+
+  /// No description provided for @upscaleModelStalled.
+  ///
+  /// In zh, this message translates to:
+  /// **'模型下载卡住了,检查网络后再试'**
+  String get upscaleModelStalled;
+
+  /// No description provided for @upscaleModelNetworkError.
+  ///
+  /// In zh, this message translates to:
+  /// **'模型下载失败: {error}'**
+  String upscaleModelNetworkError(String error);
+
+  /// No description provided for @upscaleModelCorrupt.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载的模型校验不通过,请重试'**
+  String get upscaleModelCorrupt;
 }
 
 class _AppLocalizationsDelegate

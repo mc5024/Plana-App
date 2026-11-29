@@ -2766,7 +2766,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get catVibeEnc => 'Vibe Encoding Cache';
 
   @override
-  String get catModels => 'Upscale Models (legacy)';
+  String get catModels => 'Upscale Models';
 
   @override
   String get catTagPrev => 'Inspiration Previews';
@@ -2853,7 +2853,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String deleteUpscaleModelsBody(String size) {
-    return 'Local upscaling has been retired; these $size of model files are no longer used, and deleting them removes nothing.';
+    return 'These $size are models downloaded for on-device upscaling (plus leftovers from the old version). They will be downloaded again the next time you use them.';
   }
 
   @override
@@ -6454,4 +6454,78 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get versionSkippedNote => 'Skipped, so it won\'t pop up on launch';
+
+  @override
+  String get localUpscale => 'On-device';
+
+  @override
+  String get naiUpscale => 'NAI upscale';
+
+  @override
+  String get localUpscaleWaifu2xBlurb =>
+      'Most faithful, adds almost nothing; best for clean AI images';
+
+  @override
+  String get localUpscaleCuganBlurb =>
+      'Natural lines, the best all-rounder for anime art';
+
+  @override
+  String get localUpscaleEsrganBlurb =>
+      'Sharpest, strongest denoise and deblock; fine texture gets smoothed';
+
+  @override
+  String get localUpscaleTwoPasses => '4× is two 2× passes';
+
+  @override
+  String get localUpscaleDownFrom4x => '2× is the 4× result scaled down';
+
+  @override
+  String get localUpscaleNoOutput => 'On-device upscale produced no image';
+
+  @override
+  String localUpscaleLoading(String label, int scale) {
+    return 'Loading $label $scale× model…';
+  }
+
+  @override
+  String localUpscaleStart(String label, int w, int h) {
+    return 'On-device upscale started $w×$h · $label';
+  }
+
+  @override
+  String get localUpscaleNote =>
+      'Runs on this device\'s Neural Engine · free · no NAI slot used';
+
+  @override
+  String localUpscaleTooLarge(int w, int h) {
+    return 'Result $w×$h is too large for this device; pick a smaller scale';
+  }
+
+  @override
+  String upscaleModelFirstDownload(String size) {
+    return 'First use downloads the model ($size)';
+  }
+
+  @override
+  String upscaleModelDownloading(String label, String got, String total) {
+    return 'Downloading $label model $got / $total MB';
+  }
+
+  @override
+  String upscaleModelHttpError(int code) {
+    return 'Model download failed (HTTP $code)';
+  }
+
+  @override
+  String get upscaleModelStalled =>
+      'Model download stalled; check your network and retry';
+
+  @override
+  String upscaleModelNetworkError(String error) {
+    return 'Model download failed: $error';
+  }
+
+  @override
+  String get upscaleModelCorrupt =>
+      'The downloaded model failed verification; please retry';
 }
