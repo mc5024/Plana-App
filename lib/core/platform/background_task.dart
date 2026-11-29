@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../util/log.dart';
+import 'continued_work.dart';
 import 'platform_support.dart';
 
 /// iOS 后台收尾时间。
@@ -64,13 +65,17 @@ class BackgroundTask {
 
 /// iOS:App 不在前台时等它回来再往下走。
 ///
-/// 循环 / 队列派下一张之前调:后台派出去的新请求活不过系统挂起,白扣一张的点,
-/// 失败还会让循环 / 队列就此停掉。在跑的那几张由 [BackgroundTask] 负责收尾,
+/// 循环 / 队列 / AI 连出派下一张之前调:后台派出去的新请求活不过系统挂起,白扣一张
+/// 的点,失败还会让循环 / 队列就此停掉。在跑的那几张由 [BackgroundTask] 负责收尾,
 /// 这里只拦「再开新的」。[cancelled] 返回 true(用户点了停止)就不再等。
+///
+/// 系统的持续处理任务在担保时(iOS 26+,见 [ContinuedWork])进程不会被挂起,
+/// 后台照样放行。
 Future<void> untilForeground({bool Function()? cancelled}) async {
   if (!isIOSPlatform) return;
   final binding = WidgetsBinding.instance;
   bool here() {
+    if (ContinuedWork.instance.keepsRunning) return true;
     final s = binding.lifecycleState;
     return s == null || s == AppLifecycleState.resumed;
   }

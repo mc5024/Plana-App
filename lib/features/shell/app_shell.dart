@@ -22,6 +22,7 @@ import '../assistant/assistant_page.dart';
 import '../cloud_sync/cloud_sync_progress.dart' show CloudSyncTabIcon;
 import '../gallery/gallery_page.dart';
 import '../gallery/gallery_state.dart';
+import '../gallery/tablet_gallery_tab.dart';
 import '../gallery/albums/album_models.dart';
 import '../gallery/albums/album_state.dart';
 import '../generate/generate_page.dart';
@@ -82,7 +83,8 @@ class _AppShellState extends ConsumerState<AppShell>
 
   static const _tabletPages = [
     _TabletWorkspace(),
-    GalleryPage(tabletMode: true),
+    // 图库页默认整页瀑布流,点一张进大图(大图就是工作台右边那份画布)
+    TabletGalleryTab(),
     AssistantPage(),
     InspirationPage(),
     ProfilePage(),
@@ -350,7 +352,7 @@ class _AppShellState extends ConsumerState<AppShell>
           ref
               .read(galleryResultPreviewProvider.notifier)
               .show(next.imageId, target);
-          ref.read(shellIndexProvider.notifier).select(kTabGallery);
+          ref.read(shellIndexProvider.notifier).revealGallery();
         },
       );
       ref.read(gallerySavedNoticeProvider.notifier).clear();
