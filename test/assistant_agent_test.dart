@@ -2,7 +2,9 @@
 // 连续出图、编辑范围、联网搜索。闸都在本机,这里逐条钉住。
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:markdown/markdown.dart' as md;
 
 import 'package:plana_app/features/assistant/application/proposal_service.dart';
 import 'package:plana_app/features/assistant/domain/agent_result.dart';
@@ -16,6 +18,8 @@ import 'package:plana_app/features/assistant/runtime/prompt_assets.dart';
 import 'package:plana_app/features/assistant/tools/tool_registry.dart';
 import 'package:plana_app/features/assistant/tools/tool_settings.dart';
 import 'package:plana_app/features/assistant/tools/web_search.dart';
+import 'package:plana_app/features/assistant/widgets/markdown_view.dart';
+import 'package:plana_app/features/assistant/widgets/reply_body.dart';
 import 'package:plana_app/features/generate/models.dart';
 import 'package:plana_app/features/generate/prompt_sections.dart';
 
@@ -329,6 +333,50 @@ void main() {
         ).usable,
         isTrue,
       );
+    });
+  });
+
+  group('Markdown 渲染', () {
+    test('流到一半的代码围栏先补上收尾', () {
+      expect(closeOpenFence('看:\n```text\n1girl'), '看:\n```text\n1girl\n```');
+      expect(closeOpenFence('```\na\n```'), '```\na\n```');
+      expect(closeOpenFence('没有围栏'), '没有围栏');
+    });
+
+    test('GFM:表格、任务列表、删除线、提示块都认', () {
+      List<String> tags(List<md.Node> ns) => [
+        for (final n in ns)
+          if (n is md.Element) ...[n.tag, ...tags(n.children ?? const [])],
+      ];
+      final t = tags(
+        parseMarkdown(
+          '| a | b |\n|---|---|\n| 1 | 2 |\n\n- [x] done\n\n~~x~~\n\n> [!NOTE]\n> hi',
+        ),
+      );
+      expect(t, containsAll(['table', 'th', 'td', 'input', 'del', 'div']));
+    });
+
+    testWidgets('代码块、表格、列表画出来,没收尾的围栏也按代码显示', (t) async {
+      await t.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ReplyBody(
+                '# 标题\n\n- 一\n- 二\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\n1girl, solo',
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(CodeBlock), findsOneWidget);
+      expect(find.byType(Table), findsOneWidget);
+      expect(find.textContaining('1girl, solo'), findsOneWidget);
+      expect(find.textContaining('```'), findsNothing);
+    });
+
+    testWidgets('纯文本直接一个 Text', (t) async {
+      await t.pumpWidget(const MaterialApp(home: ReplyBody('好的,这就画')));
+      expect(find.text('好的,这就画'), findsOneWidget);
     });
   });
 }

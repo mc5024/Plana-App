@@ -1201,6 +1201,8 @@ class AssistantController extends Notifier<AssistantState> {
 
     put(progress);
     final inline = assistantSettingsOf(ref).inlineImage;
+    // 这一批真挂上对话的张数(没认出图库条目的那张不算)
+    var attached = 0;
     try {
       outer:
       for (final f in frames) {
@@ -1233,7 +1235,7 @@ class AssistantController extends Notifier<AssistantState> {
           }
           // 这一批出好的都能在对话里翻着看,不只最新那一张
           if (imageId != null) {
-            _attachImage(msgId, imageId, batch: progress.done);
+            _attachImage(msgId, imageId, batch: ++attached);
           }
         }
       }

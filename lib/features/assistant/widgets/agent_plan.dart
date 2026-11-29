@@ -65,9 +65,14 @@ class AgentPlan extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   AnimatedSwitcher(
-                    duration: Motion.medium,
+                    duration: Motion.slow,
                     reverseDuration: Motion.quick,
-                    switchInCurve: Motion.emphasized,
+                    // 旧卡先淡走,新标签等它差不多走完再浮上来:两样不叠在一起糊成一团
+                    switchInCurve: const Interval(
+                      .3,
+                      1,
+                      curve: Motion.emphasized,
+                    ),
                     switchOutCurve: Curves.easeIn,
                     transitionBuilder: FadeRise.transition(dy: .12),
                     layoutBuilder: (current, previous) => Stack(
@@ -299,6 +304,9 @@ class _BatchBar extends ConsumerWidget {
                             },
                       style: TextButton.styleFrom(
                         minimumSize: const Size(0, 30),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        visualDensity: VisualDensity.compact,
                         foregroundColor: scheme.onSurfaceVariant,
                       ),
                       child: Text(l.agentBatchStop),
@@ -306,7 +314,7 @@ class _BatchBar extends ConsumerWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               // 每出完一张,进度条顺着弹簧曲线滑到新位置,不一格一格地跳
               TweenAnimationBuilder<double>(
                 tween: Tween(end: p.total == 0 ? 0 : p.done / p.total),

@@ -5,8 +5,8 @@
 /// tag 还得长按整条回复、再自己删掉首尾的符号。**只改显示,不动预设** ——
 /// 预设 bot 那边也在用,那边的聊天软件自己会渲染 markdown。
 ///
-/// **只认反引号。** 粗体、列表这些不处理:模型偶尔会写,没渲染也只是多几个星号;
-/// 反引号不一样,它包着的恰恰是用户要拿走的那段。
+/// 现在整段按 GitHub 风格 Markdown 渲染([MarkdownView]):标题、列表、表格、引用都画出来,
+/// 反引号包着的照旧点一下就复制 —— 它包着的恰恰是用户要拿走的那段。
 library;
 
 import 'package:flutter/material.dart';
@@ -16,6 +16,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../generate/widgets/common.dart' show hintSnack;
 import '../domain/conversation.dart' show DrawProposal, promptTextOf;
 import '../../../l10n/l10n.dart';
+import 'markdown_view.dart';
 
 /// 复制到剪贴板并给一句回执。
 Future<void> copyText(BuildContext context, String text) async {
@@ -103,23 +104,9 @@ class ReplyBody extends StatelessWidget {
       fontSize: fontSize,
       height: 1.6,
     );
-    // 绝大多数回复一个反引号都没有:原样一个 Text,别为最常见的情况多搭几层
-    if (!text.contains('`')) return Text(text, style: style);
-
-    final segs = splitCodeFences(text);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var i = 0; i < segs.length; i++) ...[
-          if (i > 0) const SizedBox(height: 8),
-          if (segs[i].block)
-            CodeBlock(segs[i].text, size: fontSize - 1)
-          else
-            _Prose(segs[i].text, style: style),
-        ],
-      ],
-    );
+    // 完整的 GitHub 风格 Markdown(见 MarkdownView);没有一个像 Markdown 的字符时
+    // 那边直接给一个 Text,最常见的情况不多搭层
+    return MarkdownView(text, style: style);
   }
 }
 
@@ -217,57 +204,6 @@ class CodeBlock extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// 普通文字,里面的行内代码画成小底色块,同样点一下复制。
-class _Prose extends StatelessWidget {
-  const _Prose(this.text, {required this.style});
-
-  final String text;
-  final TextStyle style;
-
-  @override
-  Widget build(BuildContext context) {
-    final parts = splitInlineCode(text);
-    if (parts.every((p) => !p.code)) return Text(text, style: style);
-    final scheme = context.scheme;
-    return Text.rich(
-      TextSpan(
-        style: style,
-        children: [
-          for (final p in parts)
-            if (!p.code)
-              TextSpan(text: p.text)
-            else
-              WidgetSpan(
-                alignment: PlaceholderAlignment.middle,
-                child: Material(
-                  color: scheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(5),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => copyText(context, p.text),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1,
-                      ),
-                      child: Text(
-                        p.text,
-                        style: mono(
-                          context,
-                          size: (style.fontSize ?? 14) - 1.5,
-                          weight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-        ],
       ),
     );
   }

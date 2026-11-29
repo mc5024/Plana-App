@@ -98,57 +98,46 @@ class _ScopeCard extends ConsumerWidget {
       (AgentField.batch, l.agentScopeBatch, l.agentScopeBatchNote),
     ];
     final scheme = context.scheme;
-    return SettingsCard(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Row(
-            children: [
-              Icon(Icons.tune, size: 20, color: scheme.primary),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l.agentScopeTitle,
-                      style: context.texts.bodyLarge!.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+    return _CardShell(
+      enabled: true,
+      header: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+        child: Row(
+          children: [
+            Icon(Icons.tune, size: 20, color: scheme.primary),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l.agentScopeTitle,
+                    style: context.texts.bodyLarge!.copyWith(
+                      fontWeight: FontWeight.w700,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      l.agentScopeNote,
-                      style: context.texts.labelSmall!.copyWith(
-                        color: scheme.outline,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          child: Material(
-            color: scheme.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(12),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                for (final (f, title, note) in rows)
-                  _SubRow(
-                    title: title,
-                    note: note,
-                    value: settings.fieldOn(f),
-                    enabled: true,
-                    onChanged: (v) => n.setField(f, v),
                   ),
-              ],
+                  const SizedBox(height: 2),
+                  Text(
+                    l.agentScopeNote,
+                    style: context.texts.labelSmall!.copyWith(
+                      color: scheme.outline,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
+          ],
         ),
+      ),
+      options: [
+        for (final (f, title, note) in rows)
+          _SubRow(
+            title: title,
+            note: note,
+            value: settings.fieldOn(f),
+            enabled: true,
+            onChanged: (v) => n.setField(f, v),
+          ),
       ],
     );
   }
