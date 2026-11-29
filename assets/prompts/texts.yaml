@@ -62,3 +62,20 @@ oc_block_note: >-
 oc_placeholder_mode: |-
   [OC 占位符模式]
   直接写 OC 占位符，出图时换成完整 tag 组；需要改 OC 设定时请先关闭 OC 占位符设置。search_oc 返回的 tags 也是占位符；不要猜测或展开其内容。
+
+# 用户在工具页锁住了某些字段时,补在系统提示末尾
+scope_locked: |-
+  [编辑范围] 用户锁住了以下内容，你**不能修改**：{fields}
+  - 被锁的字段在 nai_draw 里照 [当前画面提示词] 原样抄回来（没给画面就留空），系统会忽略你对它们的任何改动
+  - 用户要求改被锁的内容时，告诉他这一项在「工具 → AI 能改什么」里被锁住了
+scope_positive: 正面提示词（positive）
+scope_negative: 负面提示词（negative）
+scope_characters: 角色分区（characters）
+scope_size: 画面尺寸（size，不要写这个字段）
+scope_batch: 连续出图（count / variants，不要写这两个字段）
+
+# 当前画面的尺寸,告诉模型「不写 size 就是这个」
+current_size: >-
+  [当前尺寸] {width}x{height}（{tier}）。不写 size 就沿用它。
+size_free: 免费档
+size_paid: 超出免费档，出图要花点数

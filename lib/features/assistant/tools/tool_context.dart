@@ -2,6 +2,7 @@ import '../runtime/placeholders.dart';
 import '../runtime/prompt_assets.dart';
 import 'my_library.dart';
 import 'tool_settings.dart';
+import 'web_search.dart' show WebAccess;
 
 /// 离线词库里的一条。[category] 是 Danbooru 类目(0 一般 / 1 画师 / 3 作品 / 4 角色 / 5 meta)。
 typedef TagRecord = ({String tag, String zh, int count, int category});
@@ -50,6 +51,7 @@ class ToolContext {
     this.remembered = const {},
     this.offline,
     this.online,
+    this.web,
     ArtistPlan? artistPlan,
     OcPlan? ocPlan,
   }) : artistPlan = artistPlan ?? ArtistPlan(),
@@ -76,4 +78,7 @@ class ToolContext {
 
   /// 联网的标签服务;null = 没有后端地址。
   final OnlineTags? online;
+
+  /// 搜网页 / 读网页;null = 没配好。
+  final WebAccess? web;
 }

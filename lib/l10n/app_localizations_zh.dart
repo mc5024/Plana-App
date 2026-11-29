@@ -5695,4 +5695,108 @@ class AppLocalizationsZh extends AppLocalizations {
   String clearPreciseRefBodyN(int n) {
     return '将删除库内 $n 张参考图,不影响系统相册。';
   }
+
+  @override
+  String get toolWebSearch => '网络搜索';
+
+  @override
+  String get toolReadWebpage => '读网页';
+
+  @override
+  String get agentScopeTitle => 'AI 能改什么';
+
+  @override
+  String get agentScopeNote => '关掉的内容 AI 只看不改，导入和生成时照创作页原样';
+
+  @override
+  String get agentScopePositive => '正面提示词';
+
+  @override
+  String get agentScopeNegative => '负面提示词';
+
+  @override
+  String get agentScopeCharacters => '角色分区';
+
+  @override
+  String get agentScopeSize => '画面尺寸';
+
+  @override
+  String get agentScopeSizeNote => '免费档内 AI 自己定，更大的尺寸要你点允许';
+
+  @override
+  String get agentScopeBatch => '连续出图';
+
+  @override
+  String get agentScopeBatchNote => 'AI 可以一次排好多张或多个变体，要花点数时先问你';
+
+  @override
+  String get webSearchSource => '搜索源';
+
+  @override
+  String get webSearchFreeNote => '免密钥，偶尔会被限流';
+
+  @override
+  String get webSearchKey => 'API Key';
+
+  @override
+  String get webSearchBase => '实例地址';
+
+  @override
+  String get webSearchNotReady => '还没填好，AI 暂时搜不了';
+
+  @override
+  String get approvalTitle => '要花点数，先问问你';
+
+  @override
+  String get approvalAllow => '允许';
+
+  @override
+  String get approvalFree => '只用免费的';
+
+  @override
+  String approvalDeclined(String size) {
+    return '已改用免费尺寸 $size';
+  }
+
+  @override
+  String get approvalDeclinedPlain => '没有花点数';
+
+  @override
+  String get approvalApproved => '已允许';
+
+  @override
+  String approvalCost(int n) {
+    return '共约 $n 点';
+  }
+
+  @override
+  String approvalSize(String size) {
+    return '尺寸 $size，超出免费档';
+  }
+
+  @override
+  String approvalBatch(int n) {
+    return '连续出 $n 张';
+  }
+
+  @override
+  String agentBatchRun(int n) {
+    return '连续生成 $n 张';
+  }
+
+  @override
+  String agentBatchProgress(int done, int total) {
+    return '连续出图 $done/$total';
+  }
+
+  @override
+  String get agentBatchStop => '停下';
+
+  @override
+  String get agentBatchStopping => '出完这张就停';
+
+  @override
+  String agentBatchFrames(int frames, int count) {
+    return '$frames 个画面 × $count 张';
+  }
 }

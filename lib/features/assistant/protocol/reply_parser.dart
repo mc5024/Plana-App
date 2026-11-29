@@ -8,6 +8,7 @@ import 'dart:convert';
 
 import '../../generate/char_position.dart' show formatFreeformPosition;
 import '../domain/agent_event.dart' show AgentDelta;
+import '../domain/agent_scope.dart' show kMaxAgentBatch, parseDrawSize;
 import '../llm/llm_provider.dart' show LlmText;
 import '../runtime/prompt_assets.dart';
 import 'fenced_protocol.dart' show toolFence;
@@ -207,8 +208,9 @@ String? _objectAt(String s, int start) {
 Map<String, dynamic> checkDraw(
   Map<String, dynamic> spec,
   PromptTexts texts,
-  List<String> repairs,
-) {
+  List<String> repairs, {
+  bool variant = false,
+}) {
   final fixed = Map<String, dynamic>.of(spec);
 
   final pos = _tagString(spec['positive']);
@@ -295,7 +297,88 @@ Map<String, dynamic> checkDraw(
     chars = cleaned;
   }
   if (chars != null) fixed['characters'] = chars;
+  _checkExtras(fixed, texts, repairs, variant: variant);
   return fixed;
+}
+
+/// 尺寸、连出张数、变体:写歪了能认的规整掉,认不出的扔掉 —— 这几样缺了照样能出图,
+/// 不值得为它让模型重写。变体缺的字段从本体补齐,再按出图块校验一遍。
+void _checkExtras(
+  Map<String, dynamic> fixed,
+  PromptTexts texts,
+  List<String> repairs, {
+  required bool variant,
+}) {
+  final hadSize =
+      fixed.containsKey('size') ||
+      fixed.containsKey('width') ||
+      fixed.containsKey('height');
+  final size = parseDrawSize(
+    fixed['size'],
+    width: fixed['width'],
+    height: fixed['height'],
+  );
+  fixed
+    ..remove('size')
+    ..remove('width')
+    ..remove('height');
+  // 变体不各自定尺寸:一批图一个尺寸,授权也只问一次
+  if (!variant && size != null) {
+    fixed['size'] = '${size.$1}x${size.$2}';
+  } else if (hadSize) {
+    repairs.add(variant ? '变体里的 size 已忽略' : 'size 认不出,已忽略');
+  }
+
+  final count = fixed.remove('count');
+  if (!variant && count != null) {
+    final n = switch (count) {
+      num() => count.toInt(),
+      String() => int.tryParse(count.trim()),
+      _ => null,
+    };
+    if (n == null || n < 1) {
+      repairs.add('count 认不出,已按 1 张');
+    } else {
+      if (n > kMaxAgentBatch) repairs.add('count $n 超过上限,已夹到 $kMaxAgentBatch');
+      if (n > 1) fixed['count'] = n.clamp(1, kMaxAgentBatch);
+    }
+  }
+
+  final raw = fixed.remove('variants');
+  if (variant || raw == null) {
+    if (raw != null) repairs.add('变体里又写了 variants,已忽略');
+    return;
+  }
+  if (raw is! List) {
+    repairs.add('variants 不是数组,已忽略');
+    return;
+  }
+  final out = <Map<String, dynamic>>[];
+  for (final (i, v) in raw.indexed) {
+    // 只写了一串正向的变体:当它只换正向
+    final m = switch (v) {
+      final Map<String, dynamic> m => m,
+      final String p when p.trim().isNotEmpty => {'positive': p},
+      _ => null,
+    };
+    if (m == null) {
+      repairs.add('variants[$i] 不是对象,已跳过');
+      continue;
+    }
+    final merged = {
+      'positive': fixed['positive'],
+      'negative': fixed['negative'] ?? '',
+      'characters': fixed['characters'] ?? const <Object?>[],
+      ...m,
+    };
+    try {
+      out.add(checkDraw(merged, texts, repairs, variant: true));
+    } on OutputFailure {
+      repairs.add('variants[$i] 写坏了,已跳过');
+    }
+    if (out.length >= kMaxAgentBatch) break;
+  }
+  if (out.isNotEmpty) fixed['variants'] = out;
 }
 
 /// tag 字段 → 字符串,数组拼成逗号分隔;别的类型返回 null。

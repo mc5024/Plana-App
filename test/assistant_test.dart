@@ -15,6 +15,7 @@ import 'package:plana_app/features/assistant/domain/agent_event.dart';
 import 'package:plana_app/core/store/app_stores.dart';
 import 'package:plana_app/features/assistant/agent_model.dart';
 import 'package:plana_app/features/assistant/agent_trace.dart';
+
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -2028,19 +2029,20 @@ void main() {
     });
 
     test('工具轮数用完还在调:不执行,回灌让它直接收尾', () async {
+      const rounds = AgentTurnRequest.kDefaultToolRounds;
       final model = <String>[];
       final mock = MockClient((req) async {
         model.add(req.body);
         return modelSays(
-          model.length <= 4
+          model.length <= rounds + 1
               ? '```tool_call\n{"name": "lookup_tag", "arguments": {"query": "q${model.length}"}}\n```'
               : '好',
         );
       });
       final events = await run(mock);
-      expect(model, hasLength(5));
-      expect(model[4], contains('工具调用次数已经用完'));
-      expect(events.whereType<AgentToolCall>(), hasLength(3));
+      expect(model, hasLength(rounds + 2));
+      expect(model[rounds + 1], contains('工具调用次数已经用完'));
+      expect(events.whereType<AgentToolCall>(), hasLength(rounds));
       expect(events.whereType<AgentDone>().single.result.replyText, '好');
     });
 
@@ -2813,9 +2815,9 @@ void main() {
       (role: 'assistant', content: '好的', images: const []),
       (role: 'user', content: text, images: images),
     ];
-    Map<String, dynamic> body(AgentApiFormat f, List<LlmMessage> m) => _llm(
-      f,
-    ).requestBody(LlmRequest(system: 'sys', messages: m), stream: false);
+    Map<String, dynamic> body(AgentApiFormat f, List<LlmMessage> m) =>
+        _llm(f)
+            .requestBody(LlmRequest(system: 'sys', messages: m), stream: false);
 
     test('OpenAI:content 换成分段,图在前,data URL', () {
       final m =
@@ -2974,7 +2976,14 @@ void main() {
       }
       expect(
         [for (final t in enabledTools(s)) t.name],
-        ['search_artist', 'search_oc', 'search_character', 'lookup_tag'],
+        [
+          'search_artist',
+          'search_oc',
+          'search_character',
+          'lookup_tag',
+          'web_search',
+          'read_webpage',
+        ],
       );
     });
 
@@ -2982,7 +2991,13 @@ void main() {
       const s = ToolSettings(disabledTools: {'search_oc'});
       expect(
         [for (final t in enabledTools(s)) t.name],
-        ['search_artist', 'search_character', 'lookup_tag'],
+        [
+          'search_artist',
+          'search_character',
+          'lookup_tag',
+          'web_search',
+          'read_webpage',
+        ],
       );
     });
 
@@ -3604,9 +3619,8 @@ void main() {
       expect(back.introDone, isTrue);
       // 引导改过版,走过旧版的也得再看一次
       expect(
-        const AssistantSettings(
-          introVersion: kAssistantIntroVersion - 1,
-        ).introDone,
+        const AssistantSettings(introVersion: kAssistantIntroVersion - 1)
+            .introDone,
         isFalse,
       );
     });
@@ -3696,9 +3710,8 @@ void main() {
         AssistantSettings.historyTurnsMin,
       );
       expect(
-        AssistantSettings.fromJson(const {
-          'historyTurns': double.infinity,
-        }).historyTurns,
+        AssistantSettings.fromJson(const {'historyTurns': double.infinity})
+            .historyTurns,
         AssistantSettings.historyTurnsDefault,
       );
     });
@@ -3746,9 +3759,8 @@ void main() {
         ['不画'],
       );
       expect(
-        AssistantSettings.fromJson(const {
-          'refusalKeywords': <String>[],
-        }).refusalKeywords,
+        AssistantSettings.fromJson(const {'refusalKeywords': <String>[]})
+            .refusalKeywords,
         isEmpty,
       );
     });

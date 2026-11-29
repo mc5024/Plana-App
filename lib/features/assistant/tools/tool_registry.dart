@@ -4,6 +4,7 @@ import 'character_tool.dart';
 import 'oc_tool.dart';
 import 'tag_tool.dart';
 import 'tool_settings.dart';
+import 'web_tool.dart';
 
 /// 内置工具。顺序就是预取资料块的排列顺序,也是工具页的顺序。
 const kAgentTools = <AgentTool>[
@@ -11,6 +12,8 @@ const kAgentTools = <AgentTool>[
   SearchOcTool(),
   SearchCharacterTool(),
   LookupTagTool(),
+  WebSearchTool(),
+  ReadWebpageTool(),
 ];
 
 /// 这一轮能用的工具:开着的那些。

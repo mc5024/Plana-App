@@ -16,13 +16,15 @@ import '../../generate/prompt_sections.dart'
     show SectionImport, importPromptsInto, joinSections;
 import '../../inspiration/tag_models.dart';
 import '../assistant_settings.dart';
+import '../domain/agent_scope.dart' show AgentField;
 import '../domain/conversation.dart';
 import '../domain/turn_request.dart';
 
 /// 一份提议**拿去生成**时发出的状态。纯函数,不碰任何 provider。
 ///
 /// 沿用创作页的只有参数、Vibe 和主提示词分区:正向、负向按 [mode] 写进主提示词
-/// (与导入同一个 [importPromptsInto]);角色分区只认 AI 这份;模型、尺寸、采样、种子照创作页。
+/// (与导入同一个 [importPromptsInto]);角色分区只认 AI 这份;模型、采样、种子照创作页,
+/// 尺寸用 AI 定的([DrawProposal.effectiveSize],没定照创作页)。用户锁住的字段([AgentField])照创作页不动。
 /// 四个图像模块里只留 Vibe:角色参考、图生图、重绘是冲着某张具体的图配的,套到 AI 写的
 /// 新画面上只会拧在一起。坐标开关跟着 AI 的角色分区走。
 GenerateState proposalSendState(
@@ -31,31 +33,72 @@ GenerateState proposalSendState(
   SectionImport mode, {
   required String Function() newId,
 }) {
-  final built = buildAgentCharacters(
-    [
-      for (final c in r.characters)
-        (
-          name: c.name,
-          positive: c.positive,
-          negative: c.negative,
-          position: c.position,
-        ),
-    ],
-    model: canvas.params.model,
-    newId: newId,
-  );
-  return importPromptsInto(
-    canvas,
-    r.positive,
-    r.negative,
-    mode,
-    newId: newId,
-  ).copyWith(
-    characters: built.chars,
-    charRefs: const [],
-    img2img: null,
-    inpaint: null,
-    params: canvas.params.copyWith(useCoords: built.placed),
+  var s = scopedImport(canvas, r, mode, newId: newId);
+  if (!r.isLocked(AgentField.characters)) {
+    final built = buildAgentCharacters(
+      [
+        for (final c in r.characters)
+          (
+            name: c.name,
+            positive: c.positive,
+            negative: c.negative,
+            position: c.position,
+          ),
+      ],
+      model: canvas.params.model,
+      newId: newId,
+    );
+    s = s.copyWith(
+      characters: built.chars,
+      params: s.params.copyWith(useCoords: built.placed),
+    );
+  }
+  s = s.copyWith(charRefs: const [], img2img: null, inpaint: null);
+  if (r.effectiveSize case (final w, final h)) {
+    s = s.copyWith(
+      params: s.params.copyWith(width: w, height: h),
+    );
+  }
+  return s;
+}
+
+/// 正负向按编辑范围写进 [s]:锁着的那一侧照创作页原样,两侧都锁就不动。
+///
+/// 锁着的一侧要喂给 [importPromptsInto] 一个「写进去等于没动」的值,按写法不同:
+/// 整列清掉时是现在拼好的整串(分区里的词并进主体,不丢),只换主体时是主体本身,
+/// 新建分区时是空串(新那格这一侧空着)。
+GenerateState scopedImport(
+  GenerateState s,
+  DrawProposal r,
+  SectionImport mode, {
+  required String Function() newId,
+}) {
+  final p = scopedPrompts(s, r, mode);
+  if (p == null) return s;
+  return importPromptsInto(s, p.positive, p.negative, mode, newId: newId);
+}
+
+/// 见 [scopedImport];两侧都锁返回 null。
+({String positive, String negative})? scopedPrompts(
+  GenerateState s,
+  DrawProposal r,
+  SectionImport mode,
+) {
+  final pos = !r.isLocked(AgentField.positive);
+  final neg = !r.isLocked(AgentField.negative);
+  if (!pos && !neg) return null;
+  String keep({required bool positive}) => switch (mode) {
+    SectionImport.clear => joinSections(
+      s.sections,
+      positive ? s.prompt : s.negativePrompt,
+      positive: positive,
+    ),
+    SectionImport.main => positive ? s.prompt : s.negativePrompt,
+    SectionImport.newSection => '',
+  };
+  return (
+    positive: pos ? r.positive : keep(positive: true),
+    negative: neg ? r.negative : keep(positive: false),
   );
 }
 
@@ -140,7 +183,7 @@ class ProposalService {
   }
 
   /// 这条提议**如果拿去生成**会发出什么 —— 不改任何状态。
-  /// 尺寸 / 采样 / Vibe / LoRA 沿用创作页,AI 只负责画面内容。
+  /// 采样 / Vibe / LoRA 沿用创作页;尺寸 AI 定了就用它的(收费档要授权过)。
   GenerateState sendState(DrawProposal r) {
     var seq = 0;
     final sent = proposalSendState(
@@ -161,31 +204,48 @@ class ProposalService {
   AssistantChange importProposal(DrawProposal r) {
     final before = snapshot();
     final gen = ref.read(generateProvider.notifier);
-    gen.importPrompts(r.positive, r.negative, assistantSettingsOf(ref).importTo);
-    final placed = gen.applyAgentCharacters([
-      for (final c in r.characters)
-        (
-          name: c.name,
-          positive: c.positive,
-          negative: c.negative,
-          position: c.position,
-        ),
-    ]);
-    // 坐标开关跟着 AI 这份走:摆了位就开,没摆就关
-    gen.setUseCoords(placed);
+    final mode = assistantSettingsOf(ref).importTo;
+    if (scopedPrompts(ref.read(generateProvider), r, mode) case final p?) {
+      gen.importPrompts(p.positive, p.negative, mode);
+    }
+    if (!r.isLocked(AgentField.characters)) {
+      final placed = gen.applyAgentCharacters([
+        for (final c in r.characters)
+          (
+            name: c.name,
+            positive: c.positive,
+            negative: c.negative,
+            position: c.position,
+          ),
+      ]);
+      // 坐标开关跟着 AI 这份走:摆了位就开,没摆就关
+      gen.setUseCoords(placed);
+    }
+    (int, int)? sizeBefore, sizeAfter;
+    if (r.effectiveSize case (final w, final h)) {
+      final p = ref.read(generateProvider).params;
+      if (p.width != w || p.height != h) {
+        sizeBefore = (p.width, p.height);
+        sizeAfter = (w, h);
+        gen.setSize(w, h);
+      }
+    }
     return AssistantChange(
       before: before,
       after: snapshot(),
       canvasId: ref.read(canvasWorkspaceProvider).activeId,
+      sizeBefore: sizeBefore,
+      sizeAfter: sizeAfter,
     );
   }
 
   /// 导入的那张画布与写回时是否还一致。false = 用户之后自己又改过。
   /// 那张画布已经删了就无从比较,按一致算。
-  bool inSync(AssistantChange c) => snapshotOf(c.canvasId)?.sameAs(c.after) ?? true;
+  bool inSync(AssistantChange c) =>
+      snapshotOf(c.canvasId)?.sameAs(c.after) ?? true;
 
   /// 把 [AssistantChange.before] 整份恢复到导入的那张画布上;画布删了就什么都不做。
-  /// 尺寸 / 采样 / Vibe 一概不碰。
+  /// 采样 / Vibe 一概不碰;尺寸只在还是 AI 改成的那个时退回去。
   void revert(AssistantChange c) {
     final target = c.canvasId;
     final w = ref.read(canvasWorkspaceProvider);
@@ -195,6 +255,13 @@ class ProposalService {
       if (c.before.sections != null) gen.replaceSections(c.before.sections!);
       gen.replaceCharacters(c.before.characters);
       gen.setUseCoords(c.before.useCoords);
+      // 尺寸还是 AI 改成的那个才退回去:用户之后自己调过就留着他的
+      final p = ref.read(generateProvider).params;
+      if ((c.sizeBefore, c.sizeAfter)
+          case ((final bw, final bh), (final aw, final ah))
+          when p.width == aw && p.height == ah) {
+        gen.setSize(bw, bh);
+      }
     } else if (w.find(target) != null) {
       final b = c.before;
       ref
@@ -217,20 +284,21 @@ class ProposalService {
     }
   }
 
-  /// 拿 [sent] 出一张图。[inline] = 图显示在对话里、不切去图库,这时返回这一单入库的
-  /// 图库条目 id(没出成返回 null)。
-  Future<String?> generate(
+  /// 拿 [sent] 出一张图。[inline] = 图显示在对话里、不切去图库,这时 id 是这一单入库的
+  /// 图库条目 id(没出成是 null)。[ok] = 这一单出成了。
+  Future<({bool ok, String? id})> generate(
     GenerateState sent, {
     required bool inline,
     void Function(String jobId)? onJob,
   }) async {
     // 出图前记下库里最新那张,回来一比就知道这一单产出的是哪张
     final before = ref.read(galleryProvider).results.firstOrNull?.id;
-    final ok = await ref
+    final outcome = await ref
         .read(generationProvider.notifier)
         .generate(using: sent, stay: inline, onJob: onJob);
-    if (!inline || ok != GenOutcome.ok) return null;
+    final ok = outcome == GenOutcome.ok;
+    if (!inline || !ok) return (ok: ok, id: null);
     final now = ref.read(galleryProvider).results.firstOrNull?.id;
-    return now == null || now == before ? null : now;
+    return (ok: ok, id: now == null || now == before ? null : now);
   }
 }

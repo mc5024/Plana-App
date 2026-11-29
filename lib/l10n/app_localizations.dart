@@ -10011,6 +10011,186 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'将删除库内 {n} 张参考图,不影响系统相册。'**
   String clearPreciseRefBodyN(int n);
+
+  /// No description provided for @toolWebSearch.
+  ///
+  /// In zh, this message translates to:
+  /// **'网络搜索'**
+  String get toolWebSearch;
+
+  /// No description provided for @toolReadWebpage.
+  ///
+  /// In zh, this message translates to:
+  /// **'读网页'**
+  String get toolReadWebpage;
+
+  /// No description provided for @agentScopeTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'AI 能改什么'**
+  String get agentScopeTitle;
+
+  /// No description provided for @agentScopeNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'关掉的内容 AI 只看不改，导入和生成时照创作页原样'**
+  String get agentScopeNote;
+
+  /// No description provided for @agentScopePositive.
+  ///
+  /// In zh, this message translates to:
+  /// **'正面提示词'**
+  String get agentScopePositive;
+
+  /// No description provided for @agentScopeNegative.
+  ///
+  /// In zh, this message translates to:
+  /// **'负面提示词'**
+  String get agentScopeNegative;
+
+  /// No description provided for @agentScopeCharacters.
+  ///
+  /// In zh, this message translates to:
+  /// **'角色分区'**
+  String get agentScopeCharacters;
+
+  /// No description provided for @agentScopeSize.
+  ///
+  /// In zh, this message translates to:
+  /// **'画面尺寸'**
+  String get agentScopeSize;
+
+  /// No description provided for @agentScopeSizeNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'免费档内 AI 自己定，更大的尺寸要你点允许'**
+  String get agentScopeSizeNote;
+
+  /// No description provided for @agentScopeBatch.
+  ///
+  /// In zh, this message translates to:
+  /// **'连续出图'**
+  String get agentScopeBatch;
+
+  /// No description provided for @agentScopeBatchNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'AI 可以一次排好多张或多个变体，要花点数时先问你'**
+  String get agentScopeBatchNote;
+
+  /// No description provided for @webSearchSource.
+  ///
+  /// In zh, this message translates to:
+  /// **'搜索源'**
+  String get webSearchSource;
+
+  /// No description provided for @webSearchFreeNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'免密钥，偶尔会被限流'**
+  String get webSearchFreeNote;
+
+  /// No description provided for @webSearchKey.
+  ///
+  /// In zh, this message translates to:
+  /// **'API Key'**
+  String get webSearchKey;
+
+  /// No description provided for @webSearchBase.
+  ///
+  /// In zh, this message translates to:
+  /// **'实例地址'**
+  String get webSearchBase;
+
+  /// No description provided for @webSearchNotReady.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没填好，AI 暂时搜不了'**
+  String get webSearchNotReady;
+
+  /// No description provided for @approvalTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'要花点数，先问问你'**
+  String get approvalTitle;
+
+  /// No description provided for @approvalAllow.
+  ///
+  /// In zh, this message translates to:
+  /// **'允许'**
+  String get approvalAllow;
+
+  /// No description provided for @approvalFree.
+  ///
+  /// In zh, this message translates to:
+  /// **'只用免费的'**
+  String get approvalFree;
+
+  /// No description provided for @approvalDeclined.
+  ///
+  /// In zh, this message translates to:
+  /// **'已改用免费尺寸 {size}'**
+  String approvalDeclined(String size);
+
+  /// No description provided for @approvalDeclinedPlain.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有花点数'**
+  String get approvalDeclinedPlain;
+
+  /// No description provided for @approvalApproved.
+  ///
+  /// In zh, this message translates to:
+  /// **'已允许'**
+  String get approvalApproved;
+
+  /// No description provided for @approvalCost.
+  ///
+  /// In zh, this message translates to:
+  /// **'共约 {n} 点'**
+  String approvalCost(int n);
+
+  /// No description provided for @approvalSize.
+  ///
+  /// In zh, this message translates to:
+  /// **'尺寸 {size}，超出免费档'**
+  String approvalSize(String size);
+
+  /// No description provided for @approvalBatch.
+  ///
+  /// In zh, this message translates to:
+  /// **'连续出 {n} 张'**
+  String approvalBatch(int n);
+
+  /// No description provided for @agentBatchRun.
+  ///
+  /// In zh, this message translates to:
+  /// **'连续生成 {n} 张'**
+  String agentBatchRun(int n);
+
+  /// No description provided for @agentBatchProgress.
+  ///
+  /// In zh, this message translates to:
+  /// **'连续出图 {done}/{total}'**
+  String agentBatchProgress(int done, int total);
+
+  /// No description provided for @agentBatchStop.
+  ///
+  /// In zh, this message translates to:
+  /// **'停下'**
+  String get agentBatchStop;
+
+  /// No description provided for @agentBatchStopping.
+  ///
+  /// In zh, this message translates to:
+  /// **'出完这张就停'**
+  String get agentBatchStopping;
+
+  /// No description provided for @agentBatchFrames.
+  ///
+  /// In zh, this message translates to:
+  /// **'{frames} 个画面 × {count} 张'**
+  String agentBatchFrames(int frames, int count);
 }
 
 class _AppLocalizationsDelegate

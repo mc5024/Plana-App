@@ -6,6 +6,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' show max;
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
@@ -16,6 +17,7 @@ import '../../../core/app_info.dart' show kAppVersion;
 import '../../../core/auth/bot_session_store.dart';
 import '../../../core/live_progress/live_progress.dart';
 import '../../../core/net/backend_config.dart';
+import '../../../core/net/anlas_provider.dart';
 import '../../../core/platform/background_task.dart';
 import '../../../core/store/app_stores.dart';
 import '../../../core/store/gen_settings.dart' show genSettingsProvider;
@@ -24,6 +26,7 @@ import '../../../l10n/l10n.dart';
 import '../../gallery/albums/album_state.dart' show gallerySaveTargetProvider;
 import '../../gallery/gallery_state.dart' show galleryProvider;
 import '../../generate/canvas_state.dart';
+import '../../generate/cost.dart' show estimateCost;
 import '../../generate/generate_state.dart';
 import '../../generate/models.dart' show GenerateState, imageSizeOf;
 import '../../inspiration/public_tags.dart'
@@ -37,6 +40,7 @@ import '../assistant_settings.dart';
 import '../custom_endpoint.dart' show CustomEndpoint, customEndpointsProvider;
 import '../domain/agent_event.dart';
 import '../domain/agent_result.dart';
+import '../domain/agent_scope.dart';
 import '../domain/conversation.dart';
 import '../domain/image_gen.dart';
 import '../domain/image_model.dart';
@@ -52,6 +56,7 @@ import '../tools/offline_tags.dart';
 import '../tools/online_tags.dart';
 import '../tools/tool_registry.dart';
 import '../tools/tool_settings.dart';
+import '../tools/web_search.dart';
 import 'proposal_service.dart';
 import 'session_repository.dart';
 import 'trace_recorder.dart';
@@ -94,7 +99,11 @@ class AssistantState {
     this.imageRuns = const {},
     this.imageErrors = const {},
     this.mode = AssistantMode.normal,
+    this.batches = const {},
   });
+
+  /// 正在连续出图的消息:消息 id → 进度。不落盘。
+  final Map<String, BatchProgress> batches;
 
   /// 当前这段对话。
   final List<AssistantMsg> msgs;
@@ -153,6 +162,7 @@ class AssistantState {
     Set<String>? imageRuns,
     Map<String, String>? imageErrors,
     AssistantMode? mode,
+    Map<String, BatchProgress>? batches,
   }) => AssistantState(
     msgs: msgs ?? this.msgs,
     sessions: sessions ?? this.sessions,
@@ -167,7 +177,33 @@ class AssistantState {
     imageRuns: imageRuns ?? this.imageRuns,
     imageErrors: imageErrors ?? this.imageErrors,
     mode: mode ?? this.mode,
+    batches: batches ?? this.batches,
   );
+}
+
+/// 一批连续出图走到哪了。
+class BatchProgress {
+  const BatchProgress({
+    required this.total,
+    this.done = 0,
+    this.stopping = false,
+    this.failed = false,
+  });
+
+  final int total;
+  final int done;
+
+  /// 用户按了停:手上那张出完就收。
+  final bool stopping;
+  final bool failed;
+
+  BatchProgress copyWith({int? done, bool? stopping, bool? failed}) =>
+      BatchProgress(
+        total: total,
+        done: done ?? this.done,
+        stopping: stopping ?? this.stopping,
+        failed: failed ?? this.failed,
+      );
 }
 
 final assistantProvider = NotifierProvider<AssistantController, AssistantState>(
@@ -461,9 +497,21 @@ class AssistantController extends Notifier<AssistantState> {
     // 历史必须在把这条 user 消息追进去之前取
     final history = _history();
 
-    // 画布是空的就当没勾 —— 记在消息上的也是这个结果
+    ToolSettings toolSettings;
+    try {
+      toolSettings = await ref.read(toolSettingsProvider.future);
+    } catch (_) {
+      toolSettings = const ToolSettings();
+    }
+    // 画布是空的就当没勾 —— 记在消息上的也是这个结果。锁了提示词的某一样时
+    // 画布自动带上:AI 得看见它不能改的是什么,才能原样留着
     final g = ref.read(generateProvider);
-    final canvas = withCanvas && canvasHasContent(g);
+    final lockedPrompt = const [
+      AgentField.positive,
+      AgentField.negative,
+      AgentField.characters,
+    ].any(toolSettings.lockedFields.contains);
+    final canvas = (withCanvas || lockedPrompt) && canvasHasContent(g);
     // 回复回来时人可能已经切去别的画布,自动导入 / 出图只对发问时这张生效
     final sourceCanvasId = ref.read(canvasWorkspaceProvider).activeId;
     final picked = state.mode;
@@ -503,6 +551,11 @@ class AssistantController extends Notifier<AssistantState> {
       LiveProgress.instance.beginAssistant();
     }
     final imageModel = agentImageModel(g.params.model);
+    WebAccess? web;
+    try {
+      final cfg = await ref.read(webSearchConfigProvider.future);
+      if (cfg.usable) web = HttpWebAccess(cfg);
+    } catch (_) {}
     final runtime = agentRuntimeFor(
       endpoint: endpoint,
       backendBase: base,
@@ -516,24 +569,18 @@ class AssistantController extends Notifier<AssistantState> {
               ref.read(tagCompletionProvider),
               sessionId: sid,
             ),
+      web: web,
     );
     // 记录跟着这条提问一起开:下面还要等灵感库、规则,这期间按了停止也得收尾
     final trace = _traces.begin(route: runtime.route, userText: trimmed);
 
     final lib = await _webLibrary();
-    ToolSettings toolSettings;
-    try {
-      toolSettings = await ref.read(toolSettingsProvider.future);
-    } catch (_) {
-      toolSettings = const ToolSettings();
-    }
 
     final family = rulesFamilyOf(imageModel);
     List<PresetRule>? custom;
     try {
-      custom = (await ref.read(
-        rulesLibraryProvider.future,
-      )).customRulesFor(family);
+      custom = (await ref.read(rulesLibraryProvider.future))
+          .customRulesFor(family);
     } catch (_) {
       custom = null;
     }
@@ -560,6 +607,8 @@ class AssistantController extends Notifier<AssistantState> {
       'no_draw': noDraw,
       'tools': [for (final t in enabledTools(toolSettings)) t.name],
       'oc_placeholders': toolSettings.ocPlaceholders,
+      if (toolSettings.lockedFields.isNotEmpty)
+        'locked': [for (final f in toolSettings.lockedFields) f.name],
       'history_turns': settings.historyTurns,
       'retries': settings.retries,
       'retry_strip_image': settings.retryStripImage,
@@ -589,6 +638,9 @@ class AssistantController extends Notifier<AssistantState> {
       rerolls: settings.rerolls,
       refusalKeywords: settings.refusalKeywords,
       prefixPrompt: settings.prefixPrompt,
+      locked: toolSettings.lockedFields,
+      canvasWidth: g.params.width,
+      canvasHeight: g.params.height,
     );
     // 上面几处 await 期间可能已经点了停止,或者又发了一条:这一轮作废。
     // runtime 只有 listen 才发请求,在这儿拦住就不花钱。
@@ -634,7 +686,15 @@ class AssistantController extends Notifier<AssistantState> {
                   persist: false,
                 );
               case AgentDone(:final result):
-                _finish(result, tools, canvas, picked, noDraw, sourceCanvasId);
+                _finish(
+                  result,
+                  tools,
+                  canvas,
+                  picked,
+                  noDraw,
+                  sourceCanvasId,
+                  toolSettings.lockedFields,
+                );
             }
           },
           onError: (Object e) {
@@ -707,6 +767,77 @@ class AssistantController extends Notifier<AssistantState> {
     );
   }
 
+  /// 一轮产出 → 提议:画师负面补进去,锁着的字段记下来,要花点数的标成等用户点头。
+  DrawProposal _proposalOf(AgentResult r, Set<AgentField> locked) {
+    final artists = _libArtists();
+    DrawProposal withNeg(DrawProposal p) =>
+        p.copyWith(negative: withArtistNegatives(p, artists));
+    final size = locked.contains(AgentField.size)
+        ? null
+        : parseDrawSize(r.size);
+    final batch = !locked.contains(AgentField.batch);
+    var p = withNeg(
+      DrawProposal(
+        positive: r.positive,
+        negative: r.negative,
+        characters: r.characters,
+        width: size?.$1 ?? 0,
+        height: size?.$2 ?? 0,
+        count: batch ? r.count.clamp(1, kMaxAgentBatch) : 1,
+        variants: [
+          if (batch)
+            for (final v in r.variants.take(kMaxAgentBatch))
+              withNeg(
+                DrawProposal(
+                  positive: v.positive,
+                  negative: v.negative,
+                  characters: v.characters,
+                ),
+              ),
+        ],
+        locked: locked,
+      ),
+    );
+    // 总张数夹在上限内:变体多了就少抽几次
+    if (p.total > kMaxAgentBatch) {
+      p = DrawProposal(
+        positive: p.positive,
+        negative: p.negative,
+        characters: p.characters,
+        width: p.width,
+        height: p.height,
+        count: max(1, kMaxAgentBatch ~/ p.frames.length),
+        variants: p.variants,
+        locked: p.locked,
+      );
+    }
+    return _needsApproval(p) ? p.copyWith(approval: Approval.pending) : p;
+  }
+
+  /// 要不要先问用户:尺寸超出免费档,或者按允许后的尺寸连出要扣点。
+  bool _needsApproval(DrawProposal p) =>
+      (p.paidSize && !p.isLocked(AgentField.size)) ||
+      (p.isBatch && planCost(p.copyWith(approval: Approval.approved)) > 0);
+
+  /// 一份提议照现在的样子(尺寸按 [DrawProposal.effectiveSize])全部出完要多少点:
+  /// 连出就是每个画面 × 张数,不连出就是一张。
+  int planCost(DrawProposal p) {
+    final isOpus = ref.read(anlasProvider).asData?.value?.isOpus ?? false;
+    final v5Charged = ref.read(v5ChargedProvider);
+    final each = p.isBatch ? p.count : 1;
+    var sum = 0;
+    for (final f in p.isBatch ? p.frames : [p]) {
+      sum +=
+          estimateCost(
+            _proposals.sendState(f),
+            isOpus: isOpus,
+            v5Charged: v5Charged,
+          ) *
+          each;
+    }
+    return sum;
+  }
+
   /// 补负面用的画师串条目:画风库。
   List<TagEntry> _libArtists() => [
     for (final e in ref.read(tagLibraryProvider).value?.entries ?? const [])
@@ -720,23 +851,11 @@ class AssistantController extends Notifier<AssistantState> {
     AssistantMode mode,
     bool noDraw,
     String sourceCanvasId,
+    Set<AgentField> locked,
   ) {
     LiveProgress.instance.endAssistant(success: true, keep: !_appForeground);
     // 产出先当成一份「提议」挂在这条消息上,用户在结果卡上点「导入」才落地。
-    final proposal = r.hasDraw
-        ? DrawProposal(
-            positive: r.positive,
-            negative: r.negative,
-            characters: r.characters,
-          )
-        : null;
-    final draw = proposal == null
-        ? null
-        : DrawProposal(
-            positive: proposal.positive,
-            negative: withArtistNegatives(proposal, _libArtists()),
-            characters: proposal.characters,
-          );
+    final draw = r.hasDraw ? _proposalOf(r, locked) : null;
     final text = r.replyText.trim().isNotEmpty
         ? r.replyText.trim()
         : (draw != null
@@ -997,12 +1116,167 @@ class AssistantController extends Notifier<AssistantState> {
   }
 
   /// 「自动写入创作页」/「出词后自动生成」两个开关的落点:先导入再出图。
-  /// 发问之后切去了别的画布,两样都不自动做。
+  /// 发问之后切去了别的画布,两样都不自动做。要花点数的先停在授权卡上,点了再接着走。
   void _autoAfterDraw(String msgId, String sourceCanvasId) {
     if (ref.read(canvasWorkspaceProvider).activeId != sourceCanvasId) return;
     final settings = assistantSettingsOf(ref);
     if (settings.autoImport) applyProposal(msgId);
-    if (settings.autoGenerate) unawaited(generateFrom(msgId));
+    if (_msg(msgId)?.draw?.approval.waiting ?? true) return;
+    _autoGenerate(msgId);
+  }
+
+  /// 授权之后 / 不用授权时的自动出图。
+  ///
+  /// 连出是 AI 照用户的话定的:免费的直接开始,要扣点的只在用户点了「允许」后开始。
+  /// 单张照旧看「出词后自动生成」。
+  void _autoGenerate(String msgId) {
+    final d = _msg(msgId)?.draw;
+    if (d == null) return;
+    if (d.isBatch) {
+      if (d.approval == Approval.approved || planCost(d) == 0) {
+        unawaited(runBatch(msgId));
+      }
+      return;
+    }
+    if (assistantSettingsOf(ref).autoGenerate) unawaited(generateFrom(msgId));
+  }
+
+  /// 授权卡上的两颗按钮。[allow] = 允许花点数;否则尺寸按免费档、要扣点的连出不自动开始。
+  ///
+  /// 已经导入了的,允许之后创作页的尺寸跟着换成 AI 要的那个(撤销照样退得回去)。
+  void decide(String msgId, {required bool allow}) {
+    final i = state.msgs.indexWhere((m) => m.id == msgId);
+    if (i < 0) return;
+    final msg = state.msgs[i];
+    final d = msg.draw;
+    if (d == null || !d.approval.waiting) return;
+    final next = d.copyWith(
+      approval: allow ? Approval.approved : Approval.declined,
+    );
+    var change = msg.change;
+    final c = change;
+    final w = ref.read(canvasWorkspaceProvider);
+    if (c != null &&
+        !c.undone &&
+        (c.canvasId == null || c.canvasId == w.activeId)) {
+      if (next.effectiveSize case (final nw, final nh)) {
+        final p = ref.read(generateProvider).params;
+        if (p.width != nw || p.height != nh) {
+          ref.read(generateProvider.notifier).setSize(nw, nh);
+          change = AssistantChange(
+            before: c.before,
+            after: c.after,
+            canvasId: c.canvasId,
+            sizeBefore: c.sizeBefore ?? (p.width, p.height),
+            sizeAfter: (nw, nh),
+          );
+        }
+      }
+    }
+    final msgs = [...state.msgs];
+    msgs[i] = msg.copyWith(draw: next, change: change);
+    _set(state.copyWith(msgs: msgs));
+    _autoGenerate(msgId);
+  }
+
+  /// 连续出图:把一份提议的每个画面按张数一张张出完。出到一半失败或被停下就收手,
+  /// 已经出好的照挂在这条消息上。同一条消息同时只跑一批。
+  Future<void> runBatch(String msgId) async {
+    final d = _msg(msgId)?.draw;
+    if (d == null || _msg(msgId)!.promptAsText) return;
+    if (state.batches.containsKey(msgId)) return;
+    final frames = d.frames;
+    final total = d.isBatch ? d.total : 1;
+    final each = d.isBatch ? d.count : 1;
+    var progress = BatchProgress(total: total);
+    void put(BatchProgress? p) {
+      final next = {...state.batches};
+      if (p == null) {
+        next.remove(msgId);
+      } else {
+        next[msgId] = p;
+      }
+      _set(state.copyWith(batches: next), persist: false);
+    }
+
+    put(progress);
+    final inline = assistantSettingsOf(ref).inlineImage;
+    try {
+      outer:
+      for (final f in frames) {
+        final sent = _proposals.sendState(f);
+        for (var k = 0; k < each; k++) {
+          if (state.batches[msgId]?.stopping ?? true) break outer;
+          final ({bool ok, String? id}) r;
+          try {
+            r = await _proposals.generate(
+              sent,
+              inline: inline,
+              onJob: inline ? (jobId) => _trackJob(msgId, jobId) : null,
+            );
+          } finally {
+            _trackJob(msgId, null);
+          }
+          // 失败 / 被取消就收手:挂机连着失败没有意义,也不替用户决定重试(同循环生成)
+          if (!r.ok) {
+            progress = progress.copyWith(failed: true);
+            break outer;
+          }
+          final imageId = r.id;
+          progress = progress.copyWith(done: progress.done + 1);
+          if (state.batches.containsKey(msgId)) {
+            put(
+              progress.copyWith(
+                stopping: state.batches[msgId]?.stopping ?? false,
+              ),
+            );
+          }
+          // 这一批出好的都能在对话里翻着看,不只最新那一张
+          if (imageId != null) {
+            _attachImage(msgId, imageId, batch: progress.done);
+          }
+        }
+      }
+    } finally {
+      put(null);
+    }
+  }
+
+  /// 停下这一批:手上那张出完就不再续。
+  void stopBatch(String msgId) {
+    final p = state.batches[msgId];
+    if (p == null || p.stopping) return;
+    _set(
+      state.copyWith(
+        batches: {...state.batches, msgId: p.copyWith(stopping: true)},
+      ),
+      persist: false,
+    );
+  }
+
+  /// 换对话时:所有在跑的批次手上那张出完就停。
+  void _stopBatches() {
+    if (state.batches.isEmpty) return;
+    _set(
+      state.copyWith(
+        batches: {
+          for (final e in state.batches.entries)
+            e.key: e.value.copyWith(stopping: true),
+        },
+      ),
+      persist: false,
+    );
+  }
+
+  void _attachImage(String msgId, String imageId, {int batch = 1}) {
+    final i = state.msgs.indexWhere((m) => m.id == msgId);
+    if (i < 0) return; // 出图这段时间里被截断/归档了
+    final msgs = [...state.msgs];
+    msgs[i] = msgs[i].copyWith(
+      imageIds: [...msgs[i].imageIds, imageId],
+      imageBatch: batch,
+    );
+    _set(state.copyWith(msgs: msgs));
   }
 
   /// 拿某条消息的提议出一张图。结果卡上的「生成」和自动生成都走这里。
@@ -1014,21 +1288,17 @@ class AssistantController extends Notifier<AssistantState> {
     final inline = assistantSettingsOf(ref).inlineImage;
     final String? imageId;
     try {
-      imageId = await _proposals.generate(
+      imageId = (await _proposals.generate(
         sent,
         inline: inline,
         // 只有内联显示才跟单:不然页面已经切去图库看进度了
         onJob: inline ? (jobId) => _trackJob(msgId, jobId) : null,
-      );
+      )).id;
     } finally {
       _trackJob(msgId, null);
     }
     if (imageId == null) return;
-    final i = state.msgs.indexWhere((m) => m.id == msgId);
-    if (i < 0) return; // 出图这段时间里被截断/归档了
-    final msgs = [...state.msgs];
-    msgs[i] = msgs[i].copyWith(imageIds: [...msgs[i].imageIds, imageId]);
-    _set(state.copyWith(msgs: msgs));
+    _attachImage(msgId, imageId);
   }
 
   /// 记 / 清「这条消息正在出哪一单」。
@@ -1180,6 +1450,7 @@ class AssistantController extends Notifier<AssistantState> {
   /// 「新对话」:当前这段存进历史,清空,模式回到「无」。返回是否真的归档了(空对话不入库)。
   bool archiveCurrent() {
     _traces.clear();
+    _stopBatches();
     final cur = state.msgs;
     if (!cur.any((m) => m.role == MsgRole.user)) {
       if (cur.isNotEmpty || state.mode != AssistantMode.normal) {
@@ -1214,6 +1485,7 @@ class AssistantController extends Notifier<AssistantState> {
     if (i < 0) return;
     final target = state.sessions[i];
     _traces.clear();
+    _stopBatches();
     final rest = [...state.sessions]..removeAt(i);
     final cur = state.msgs;
     if (cur.any((m) => m.role == MsgRole.user)) {

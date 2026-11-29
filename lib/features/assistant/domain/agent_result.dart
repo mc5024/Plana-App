@@ -46,6 +46,9 @@ class AgentResult {
     this.negative = '',
     this.characters = const [],
     this.resources = const {},
+    this.size = '',
+    this.count = 1,
+    this.variants = const [],
   });
 
   /// 发给用户的正文。
@@ -61,6 +64,15 @@ class AgentResult {
   /// 沿用中的资源账本(画师串 / OC):`{kind: {名字: 内容}}`。挂到这一轮的 AI 消息上,
   /// 下一轮原样带回去。
   final Map<String, Map<String, String>> resources;
+
+  /// AI 定的尺寸 `"宽x高"`;空 = 没定。
+  final String size;
+
+  /// 每个画面连出几张。
+  final int count;
+
+  /// 连续出图的变体,各自是完整的一份画面(只用 positive / negative / characters)。
+  final List<AgentResult> variants;
 
   bool get hasDraw => positive.trim().isNotEmpty || characters.isNotEmpty;
 }

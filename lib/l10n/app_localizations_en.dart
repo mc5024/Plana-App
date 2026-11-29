@@ -6222,4 +6222,111 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return 'Deletes $_temp0 in the library. Your photo library is not affected.';
   }
+
+  @override
+  String get toolWebSearch => 'Web Search';
+
+  @override
+  String get toolReadWebpage => 'Read Webpage';
+
+  @override
+  String get agentScopeTitle => 'What AI Can Change';
+
+  @override
+  String get agentScopeNote =>
+      'AI can read but not change what\'s off; import and generate keep your canvas as is';
+
+  @override
+  String get agentScopePositive => 'Positive Prompt';
+
+  @override
+  String get agentScopeNegative => 'Negative Prompt';
+
+  @override
+  String get agentScopeCharacters => 'Character Prompts';
+
+  @override
+  String get agentScopeSize => 'Image Size';
+
+  @override
+  String get agentScopeSizeNote =>
+      'AI picks within the free tier; larger sizes need your OK';
+
+  @override
+  String get agentScopeBatch => 'Batch Generation';
+
+  @override
+  String get agentScopeBatchNote =>
+      'AI can queue several images or variants; asks first if it costs Anlas';
+
+  @override
+  String get webSearchSource => 'Search Provider';
+
+  @override
+  String get webSearchFreeNote => 'No key needed, may be rate limited';
+
+  @override
+  String get webSearchKey => 'API Key';
+
+  @override
+  String get webSearchBase => 'Instance URL';
+
+  @override
+  String get webSearchNotReady => 'Not set up yet, AI can\'t search';
+
+  @override
+  String get approvalTitle => 'This costs Anlas, your call';
+
+  @override
+  String get approvalAllow => 'Allow';
+
+  @override
+  String get approvalFree => 'Free Only';
+
+  @override
+  String approvalDeclined(String size) {
+    return 'Switched to free size $size';
+  }
+
+  @override
+  String get approvalDeclinedPlain => 'No Anlas spent';
+
+  @override
+  String get approvalApproved => 'Allowed';
+
+  @override
+  String approvalCost(int n) {
+    return 'About $n Anlas';
+  }
+
+  @override
+  String approvalSize(String size) {
+    return 'Size $size, above the free tier';
+  }
+
+  @override
+  String approvalBatch(int n) {
+    return 'Batch of $n';
+  }
+
+  @override
+  String agentBatchRun(int n) {
+    return 'Generate $n';
+  }
+
+  @override
+  String agentBatchProgress(int done, int total) {
+    return 'Batch $done/$total';
+  }
+
+  @override
+  String get agentBatchStop => 'Stop';
+
+  @override
+  String get agentBatchStopping => 'Stopping after this one';
+
+  @override
+  String agentBatchFrames(int frames, int count) {
+    return '$frames frames × $count';
+  }
 }

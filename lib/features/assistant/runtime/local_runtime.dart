@@ -15,6 +15,7 @@ import '../../../l10n/l10n.dart';
 import '../agent_trace.dart';
 import '../domain/agent_event.dart';
 import '../domain/agent_result.dart';
+import '../domain/agent_scope.dart';
 import '../domain/turn_request.dart';
 import '../llm/llm_image.dart';
 import '../llm/llm_provider.dart';
@@ -27,15 +28,13 @@ import '../tools/agent_tool.dart';
 import '../tools/my_library.dart';
 import '../tools/tool_context.dart';
 import '../tools/tool_registry.dart';
+import '../tools/web_search.dart' show WebAccess;
 import 'agent_runtime.dart';
 import 'ledger.dart';
 import 'placeholders.dart';
 import 'prompt_assets.dart';
 import 'prompt_composer.dart';
 import 'refusal.dart';
-
-/// 一次尝试里最多几轮工具调用。模型连查三轮还定不下来,多半是在原地打转。
-const _maxToolRounds = 3;
 
 /// 一次尝试里回灌让模型重写的次数上限(出图块写坏、工具轮数用完还在调)。
 const _maxFixes = 2;
@@ -46,6 +45,7 @@ class LocalAgentRuntime implements AgentRuntime {
     this.route = AgentTrace.routeCustom,
     this.offline,
     this.online,
+    this.web,
     this.tools = kAgentTools,
     this.protocol = const FencedToolProtocol(),
   });
@@ -60,6 +60,9 @@ class LocalAgentRuntime implements AgentRuntime {
 
   /// 联网的标签服务;null = 没有后端地址。
   final OnlineTags? online;
+
+  /// 搜网页 / 读网页;null = 没配好。
+  final WebAccess? web;
 
   /// 全部工具;这一轮用哪些看工具设置。
   final List<AgentTool> tools;
@@ -86,6 +89,7 @@ class LocalAgentRuntime implements AgentRuntime {
         remembered: remembered,
         offline: offline,
         online: online,
+        web: web,
       );
 
       // 各工具的预取彼此不相干,和附图压缩一起并着做
@@ -112,7 +116,10 @@ class LocalAgentRuntime implements AgentRuntime {
         toolLayer: active.isEmpty ? '' : await protocol.conventions(),
         outputFormat: await outputFormatText(),
         toolList: await protocol.toolList(active),
-        notes: [for (final t in active) await t.systemNote(ctx)],
+        notes: [
+          for (final t in active) await t.systemNote(ctx),
+          ...scopeNotes(req, texts),
+        ],
       );
       final artistTokens = ctx.artistPlan.tokens;
       final ocTokens = ctx.ocPlan.tokens;
@@ -335,7 +342,7 @@ class _Turn {
           ? const ParsedToolCalls([])
           : protocol.parse(raw);
       if (!calls.isEmpty) {
-        if (rounds < _maxToolRounds) {
+        if (rounds < req.maxToolRounds) {
           rounds++;
           thoughts.add(think);
           msgs.add((role: 'assistant', content: raw, images: const []));
@@ -502,6 +509,26 @@ class _Turn {
   }
 }
 
+/// 编辑范围与当前尺寸的说明,补在系统提示末尾。真正的拦截在写回那头(见
+/// `proposalSendState`),这里只是让模型别白写。
+List<String> scopeNotes(AgentTurnRequest req, PromptTexts texts) {
+  final locked = [
+    for (final f in AgentField.values)
+      if (req.locked.contains(f)) texts.get('scope_${f.name}'),
+  ];
+  final w = req.canvasWidth, h = req.canvasHeight;
+  return [
+    if (locked.isNotEmpty)
+      texts.get('scope_locked', {'fields': locked.join('、')}),
+    if (w > 0 && h > 0 && !req.locked.contains(AgentField.size))
+      texts.get('current_size', {
+        'width': '$w',
+        'height': '$h',
+        'tier': texts.get(isFreeSize(w, h) ? 'size_free' : 'size_paid'),
+      }),
+  ];
+}
+
 /// 同工具同参数的认法:参数按键排好再编码,键序不同也算同一次。
 String _signature(ToolCall c) => '${c.name}:${jsonEncode(_sorted(c.args))}';
 
@@ -540,11 +567,27 @@ AgentResult _resultOf(
     reasoning: reasoning,
     positive: d['positive']?.toString() ?? '',
     negative: d['negative']?.toString() ?? '',
-    characters: [
-      for (final c in (d['characters'] as List? ?? const []))
-        if (c is Map<String, dynamic>) AgentCharacter.fromJson(c),
-    ],
+    characters: _charactersOf(d),
     // 并好的账本原样带出去。不能回空:下一轮拿最新那条 AI 消息的账本发,回空等于冲掉记着的画风
     resources: resources,
+    size: d['size']?.toString() ?? '',
+    count: switch (d['count']) {
+      final num n => n.toInt(),
+      _ => 1,
+    },
+    variants: [
+      for (final v in (d['variants'] as List? ?? const []))
+        if (v is Map<String, dynamic>)
+          AgentResult(
+            positive: v['positive']?.toString() ?? '',
+            negative: v['negative']?.toString() ?? '',
+            characters: _charactersOf(v),
+          ),
+    ],
   );
 }
+
+List<AgentCharacter> _charactersOf(Map<String, dynamic> d) => [
+  for (final c in (d['characters'] as List? ?? const []))
+    if (c is Map<String, dynamic>) AgentCharacter.fromJson(c),
+];
