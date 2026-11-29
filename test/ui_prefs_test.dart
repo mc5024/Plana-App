@@ -111,12 +111,22 @@ void main() {
       jsonDecode(jsonEncode(p.toJson())) as Map<String, dynamic>,
     );
     expect(
-      [back.cardLibrary, back.cardFixedTags, back.cardUnderscore, back.cardAddSection],
+      [
+        back.cardLibrary,
+        back.cardFixedTags,
+        back.cardUnderscore,
+        back.cardAddSection,
+      ],
       [false, true, false, false],
     );
     final empty = UiPrefs.fromJson({'cardLibrary': 'x', 'cardAddSection': 1});
     expect(
-      [empty.cardLibrary, empty.cardFixedTags, empty.cardUnderscore, empty.cardAddSection],
+      [
+        empty.cardLibrary,
+        empty.cardFixedTags,
+        empty.cardUnderscore,
+        empty.cardAddSection,
+      ],
       [true, true, true, true],
     );
   });

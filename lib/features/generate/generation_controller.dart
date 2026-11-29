@@ -1,8 +1,10 @@
 import '../../core/util/log.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
+
 import '../gallery/albums/album_models.dart';
 import '../gallery/albums/album_state.dart';
 
@@ -910,11 +912,7 @@ class GenerationNotifier extends Notifier<GenPool> {
         // 3. 角色参考:contain 处理底图(无编码调用,载荷层按模型 gate)
         final charRefs = await _processCharRefs(s);
         // 4. 拼载荷 + 流式生成
-        final preset = _applyPreset(
-          s,
-          await run.presets,
-          fixedTags: fixedTags,
-        );
+        final preset = _applyPreset(s, await run.presets, fixedTags: fixedTags);
         built = buildNaiPayload(
           preset.state,
           presetId: preset.presetId,
@@ -1353,11 +1351,7 @@ class GenerationNotifier extends Notifier<GenPool> {
         final charRefs = await _processCharRefs(s, serverFit: caps.charRefFit);
         final prepared = await _prepareVibes(s);
         final styleRefs = await _processKreaStyleRefs(s);
-        final preset = _applyPreset(
-          s,
-          await run.presets,
-          fixedTags: fixedTags,
-        );
+        final preset = _applyPreset(s, await run.presets, fixedTags: fixedTags);
         final params = buildBotParams(
           preset.state,
           seed: seed,

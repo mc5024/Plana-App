@@ -45,9 +45,7 @@ final _wallAlbum = find.byKey(const ValueKey('gallery-wall-album'));
 final _showWall = find.byKey(const ValueKey('gallery-show-wall'));
 
 void main() {
-  testWidgets('横屏平板图库页:默认瀑布流 → 点图进大图 → 回瀑布流;别处跳过来直接进大图', (
-    tester,
-  ) async {
+  testWidgets('横屏平板图库页:默认瀑布流 → 点图进大图 → 回瀑布流;别处跳过来直接进大图', (tester) async {
     tester.view.physicalSize = const Size(1366, 1024);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);

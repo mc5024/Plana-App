@@ -157,9 +157,7 @@ class _TabletGalleryTabState extends ConsumerState<TabletGalleryTab>
       controller: _scroll,
       onOpen: _openImage,
       onOpenPanel: _openPanel,
-      onResume: view.selectedId == null
-          ? null
-          : () => _go(true, animate: true),
+      onResume: view.selectedId == null ? null : () => _go(true, animate: true),
     );
     final reduced = Motion.reduced(context);
     return AnimatedBuilder(
@@ -269,9 +267,8 @@ class _GalleryWallState extends ConsumerState<_GalleryWall>
   double _width = 0;
 
   /// 没捏过就按页宽定:一列约 240pt,13 寸横屏六列、11 寸五列。
-  int get _cols => _saved > 0
-      ? _saved
-      : ((_width - _pad * 2) / 240).round().clamp(3, 7);
+  int get _cols =>
+      _saved > 0 ? _saved : ((_width - _pad * 2) / 240).round().clamp(3, 7);
 
   int? _toCols;
   late final AnimationController _morph =
@@ -359,11 +356,8 @@ class _GalleryWallState extends ConsumerState<_GalleryWall>
       final pos = c.position;
       final content = pos.maxScrollExtent + pos.viewportDimension;
       if (content <= 0) return;
-      final want =
-          ((_anchorOff + _focalY) * content / _anchorContent - _focalY).clamp(
-            0.0,
-            pos.maxScrollExtent,
-          );
+      final want = ((_anchorOff + _focalY) * content / _anchorContent - _focalY)
+          .clamp(0.0, pos.maxScrollExtent);
       if ((want - pos.pixels).abs() > 1.5) c.jumpTo(want);
     });
   }
@@ -527,7 +521,10 @@ class _GalleryWallState extends ConsumerState<_GalleryWall>
                       slivers: [
                         for (final g in groups) ...[
                           SliverToBoxAdapter(
-                            child: _DayHeader(label: g.label, n: g.items.length),
+                            child: _DayHeader(
+                              label: g.label,
+                              n: g.items.length,
+                            ),
                           ),
                           SliverPadding(
                             padding: const EdgeInsets.symmetric(

@@ -90,11 +90,8 @@ class GridMorphDelegate extends SliverGridDelegate {
   final double t;
 
   @override
-  SliverGridLayout getLayout(SliverConstraints constraints) => _MorphLayout(
-    from.getLayout(constraints),
-    to.getLayout(constraints),
-    t,
-  );
+  SliverGridLayout getLayout(SliverConstraints constraints) =>
+      _MorphLayout(from.getLayout(constraints), to.getLayout(constraints), t);
 
   /// 过渡中每一帧 t 都在变,一律重排。
   @override
