@@ -15,6 +15,7 @@ class EditorSettings {
     this.enableTagPanel = true,
     this.autoComma = true,
     this.entitySuggest = true,
+    this.onlineTagSearch = true,
     this.weightStep = 0.1,
     this.fontSize = 16,
     this.chipFontSize = 16,
@@ -59,6 +60,10 @@ class EditorSettings {
 
   /// 补全结果里是否出现实体建议(画师 / 角色 / OC / 作品),关=只留标签。
   final bool entitySuggest;
+
+  /// 打中文时同时问在线语义搜索(DanbooruSearch,慢了或问不到用后端的代理),
+  /// 回来后并进本地词库的结果。关=中文只用本地词库,哪个都不问。
+  final bool onlineTagSearch;
 
   /// 词条栏 +/− 每步的数值调整量,见 [weightStepMin] / [weightStepMax]。
   final double weightStep;
@@ -106,6 +111,7 @@ class EditorSettings {
     bool? enableTagPanel,
     bool? autoComma,
     bool? entitySuggest,
+    bool? onlineTagSearch,
     double? weightStep,
     double? fontSize,
     double? chipFontSize,
@@ -122,6 +128,7 @@ class EditorSettings {
     enableTagPanel: enableTagPanel ?? this.enableTagPanel,
     autoComma: autoComma ?? this.autoComma,
     entitySuggest: entitySuggest ?? this.entitySuggest,
+    onlineTagSearch: onlineTagSearch ?? this.onlineTagSearch,
     weightStep: weightStep ?? this.weightStep,
     fontSize: fontSize ?? this.fontSize,
     chipFontSize: chipFontSize ?? this.chipFontSize,
@@ -149,6 +156,7 @@ class EditorSettings {
     enableTagPanel: j['enableTagPanel'] as bool? ?? true,
     autoComma: j['autoComma'] as bool? ?? true,
     entitySuggest: j['entitySuggest'] as bool? ?? true,
+    onlineTagSearch: j['onlineTagSearch'] as bool? ?? true,
     weightStep: _range(
       (j['weightStep'] as num?)?.toDouble(),
       weightStepMin,
@@ -192,6 +200,7 @@ class EditorSettings {
     'enableTagPanel': enableTagPanel,
     'autoComma': autoComma,
     'entitySuggest': entitySuggest,
+    'onlineTagSearch': onlineTagSearch,
     'weightStep': weightStep,
     'fontSize': fontSize,
     'chipFontSize': chipFontSize,
@@ -212,6 +221,7 @@ class EditorSettings {
       other.enableTagPanel == enableTagPanel &&
       other.autoComma == autoComma &&
       other.entitySuggest == entitySuggest &&
+      other.onlineTagSearch == onlineTagSearch &&
       other.weightStep == weightStep &&
       other.fontSize == fontSize &&
       other.chipFontSize == chipFontSize &&
@@ -230,6 +240,7 @@ class EditorSettings {
     enableTagPanel,
     autoComma,
     entitySuggest,
+    onlineTagSearch,
     weightStep,
     fontSize,
     chipFontSize,

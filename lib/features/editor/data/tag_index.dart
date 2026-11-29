@@ -17,10 +17,16 @@ import 'suggestions.dart';
 /// 格式(小端,偏移都从文件头算起):
 /// ```
 /// 头部   magic 'PTIX' | 版本 | 条目段 | 条目数 | 键段 | 哈希表 | 槽数 | 文件总长
+///        | 中文段 | 中文记录数 | 拼音表 | 拼音字数
 /// 条目段 按热度降序:u16+标签 | u16+首段译名 | u32 热度 | u8 类目 | u16+别名(逗号连,
 ///        含 `/lh` 这类快捷别名)
 /// 键段   u16+键 | u32 注音条目 | u16 译名字节数 | u32 帖子数条目 | u32 角色条目
 /// 哈希表 u32 × 槽数(2 的幂),存键记录偏移,0 为空;FNV-1a + 线性探测
+/// 中文段 按热度降序,只收有中文叫法的条目:u32 条目 | u8 类目 | u8 首段译名带不带汉字
+///        | u8 叫法数 | 叫法 × (u8+串)。叫法 = 译名的其余几段 + 同义词表([kTagZhTsv]);
+///        首段译名不重复存,直接读条目里那份
+/// 拼音表 按码位升序:u16 汉字 | u8+常用读音(逗号连,无声调,ü 写 v)。只收
+///        中文段里画师以外用得到的字([kPinyinTsv] 的子集)
 /// ```
 /// 三种口径共用一张表:同一个串可能既是注音键又是清洗键,记录里哪个口径的条目
 /// 偏移为 0,就是这个口径下没有它。
@@ -30,9 +36,31 @@ const kTagIndexAsset = 'assets/danbooru.tagidx';
 /// `tag<TAB>post_count<TAB>中文<TAB>alias1,alias2<TAB>category`,已按热度降序。
 const kTagTsv = 'assets/danbooru.tsv';
 
+/// 中文同义词表(不进包),由 `tool/import_zh_synonyms.dart` 从 DanbooruSearch 导入。
+/// 行格式:`tag<TAB>叫法1,叫法2`(`white_hair	银发`)。
+const kTagZhTsv = 'assets/danbooru_zh.tsv';
+
+/// 汉字常用读音表(不进包),由 `tool/gen_zh_pinyin.py` 从 pypinyin 生成。
+/// 行格式:`字<TAB>读音1,读音2`(`长	chang,zhang`),`#` 开头是注释。
+const kPinyinTsv = 'assets/zh_pinyin.tsv';
+
 const _magic = 0x58495450; // 'PTIX'
-const _version = 2;
-const _headerSize = 32;
+const _version = 3;
+const _headerSize = 48;
+
+/// 汉字(CJK 统一表意文字基本区 + 扩展 A)。
+bool _isHan(int cp) => cp >= 0x3400 && cp <= 0x9FFF;
+
+bool _hasHan(String s) {
+  for (final r in s.runes) {
+    if (_isHan(r)) return true;
+  }
+  return false;
+}
+
+/// 拼音查询:去掉空格与隔音符(输入法的 `yin'fa`、`yin fa`)后只剩小写字母。
+final _rePinyinSep = RegExp(r"[\s']+");
+final _rePinyin = RegExp(r'^[a-z]+$');
 
 /// 清洗结果与「下划线换空格」对不上的标签:带括号、方括号、花括号或冒号的。
 final _reOddTag = RegExp(r'[()\[\]{}:]');
@@ -123,6 +151,9 @@ typedef TagRow = ({
   String tag,
   int count,
   String? zh,
+
+  /// 译名除首段以外的几段(`高分辨率/高清` 的「高清」),只参与中文联想。
+  List<String> zhMore,
   List<String> aliases,
   List<String> shortcuts,
   int category,
@@ -135,7 +166,10 @@ typedef TagRow = ({
 /// 三张表同一条规矩:**正名优先,撞车先到先得** —— 词库按热度降序,
 /// 赢的是更热门的那行。
 class TagIndexSpec {
-  TagIndexSpec.fromTsv(String raw) : rows = _parse(raw) {
+  /// [zh] 是同义词表([kTagZhTsv])、[pinyin] 是读音表([kPinyinTsv])的原文,
+  /// 不给就没有中文同义词 / 拼音联想(单测里的小词库用得着)。
+  TagIndexSpec.fromTsv(String raw, {String zh = '', String pinyin = ''})
+    : rows = _parse(raw) {
     // 注音 / 热度。键跟反查那头同走 [metaKey]:下划线归空格、大小写与连续空白归一。
     for (var i = 0; i < rows.length; i++) {
       metaRow.putIfAbsent(metaKey(rows[i].tag.replaceAll('_', ' ')), () => i);
@@ -171,9 +205,58 @@ class TagIndexSpec {
         if (r.isChar) charRow.putIfAbsent(cleanPromptToken(a), () => i);
       }
     }
+    _readZh(zh, pinyin);
   }
 
   final List<TagRow> rows;
+
+  /// 条目下标 → 同义词表里的中文叫法。见 [kTagZhTsv]。
+  final zhSynonyms = <int, List<String>>{};
+
+  /// 汉字码位 → 常用读音。见 [kPinyinTsv]。
+  final pinyin = <int, List<String>>{};
+
+  void _readZh(String zh, String py) {
+    if (zh.isNotEmpty) {
+      final rowOf = <String, int>{};
+      for (var i = 0; i < rows.length; i++) {
+        rowOf.putIfAbsent(rows[i].tag, () => i);
+      }
+      for (final line in const LineSplitter().convert(zh)) {
+        final t = line.indexOf('\t');
+        if (t <= 0) continue;
+        final i = rowOf[line.substring(0, t).trim().toLowerCase()];
+        if (i == null) continue;
+        final names = [
+          for (final s in line.substring(t + 1).split(','))
+            if (s.trim().isNotEmpty) s.trim(),
+        ];
+        if (names.isNotEmpty) (zhSynonyms[i] ??= []).addAll(names);
+      }
+    }
+    for (final line in const LineSplitter().convert(py)) {
+      if (line.isEmpty || line.startsWith('#')) continue;
+      final t = line.indexOf('\t');
+      if (t <= 0) continue;
+      final cp = line.runes.first;
+      if (!_isHan(cp)) continue;
+      final rs = [
+        for (final r in line.substring(t + 1).split(','))
+          if (_rePinyin.hasMatch(r.trim())) r.trim(),
+      ];
+      if (rs.isNotEmpty) pinyin[cp] = rs;
+    }
+  }
+
+  /// 条目 [i] 在中文段里的叫法(首段译名以外)。去重、去掉与首段相同的、不带汉字的。
+  List<String> zhNamesOf(int i) {
+    final r = rows[i];
+    final seen = <String>{if (r.zh != null) r.zh!};
+    return [
+      for (final s in [...r.zhMore, ...?zhSynonyms[i]])
+        if (_hasHan(s) && utf8.encode(s).length <= 0xFF && seen.add(s)) s,
+    ];
+  }
 
   /// [metaKey] 口径 → 条目下标。注音层 / 词条栏的同步反查。
   final metaRow = <String, int>{};
@@ -214,13 +297,18 @@ class TagIndexSpec {
       // 第 5 列 category 是 Danbooru 类目(0 一般 / 1 画师 / 3 作品 / 4 角色 /
       // 5 meta);少数保留的旧行留空 = 未定类,按 0 算
       final category = f.length > 4 ? int.tryParse(f[4]) ?? 0 : 0;
+      final zhRaw = (f.length > 2 && f[2].isNotEmpty) ? f[2] : null;
+      final zh = firstTransSegment(zhRaw, tag: f[0]);
       rows.add((
         tag: f[0].trim().toLowerCase(),
         count: count,
-        zh: firstTransSegment(
-          (f.length > 2 && f[2].isNotEmpty) ? f[2] : null,
-          tag: f[0],
-        ),
+        zh: zh,
+        zhMore: zhRaw == null
+            ? const []
+            : [
+                for (final s in _transSegments(zhRaw, tag: f[0]))
+                  if (s != zh) s,
+              ],
         aliases: [
           for (final s in all)
             if (!s.startsWith('/')) s,
@@ -293,6 +381,41 @@ class TagIndexSpec {
       w.u32(v);
     }
 
+    // 中文段:行序同条目段(热度降序),中文联想同档先扫到的就是更热门的
+    final zhOff = w.length;
+    var zhCount = 0;
+    final hanUsed = <int>{};
+    for (var i = 0; i < rows.length; i++) {
+      final r = rows[i];
+      final primary = r.zh != null && _hasHan(r.zh!);
+      final names = zhNamesOf(i);
+      if (!primary && names.isEmpty) continue;
+      w
+        ..u32(rowAt[i])
+        ..u8(r.category)
+        ..u8(primary ? 1 : 0)
+        ..u8(names.length);
+      for (final s in names) {
+        w.str8(s);
+      }
+      zhCount++;
+      // 画师不参与拼音联想(四万多个音译名,`yf` 一打全是人名),它们的字不必收
+      if (r.category == 1) continue;
+      for (final s in [if (primary) r.zh!, ...names]) {
+        for (final cp in s.runes) {
+          if (pinyin.containsKey(cp)) hanUsed.add(cp);
+        }
+      }
+    }
+
+    final pyOff = w.length;
+    final han = hanUsed.toList()..sort();
+    for (final cp in han) {
+      w
+        ..u16(cp)
+        ..str8(pinyin[cp]!.join(','));
+    }
+
     w
       ..setU32(0, _magic)
       ..setU32(4, _version)
@@ -301,9 +424,36 @@ class TagIndexSpec {
       ..setU32(16, keysOff)
       ..setU32(20, tableOff)
       ..setU32(24, slots)
-      ..setU32(28, w.length);
+      ..setU32(28, w.length)
+      ..setU32(32, zhOff)
+      ..setU32(36, zhCount)
+      ..setU32(40, pyOff)
+      ..setU32(44, han.length);
     return w.take();
   }
+}
+
+/// 译名切成几段,切法同 [firstTransSegment](只在括号外切,标签自带斜杠时斜杠不算)。
+List<String> _transSegments(String zh, {required String tag}) {
+  final sep = tag.contains('/') ? ',，、;；|｜' : ',，、/;；|｜';
+  const open = '(（[［【';
+  const close = ')）]］】';
+  final out = <String>[];
+  var depth = 0;
+  var start = 0;
+  for (var i = 0; i <= zh.length; i++) {
+    final end = i == zh.length;
+    if (!end && open.contains(zh[i])) {
+      depth++;
+    } else if (!end && close.contains(zh[i])) {
+      if (depth > 0) depth--;
+    } else if (end || (depth == 0 && sep.contains(zh[i]))) {
+      final seg = zh.substring(start, i).trim();
+      if (seg.isNotEmpty) out.add(seg);
+      start = i + 1;
+    }
+  }
+  return out;
 }
 
 /// 词库一行的只读视图,见 [TagIndex.rows]。
@@ -344,6 +494,10 @@ class TagIndex implements OfflineTagMeta {
     _entryCount = _u32(12);
     _tableOff = _u32(20);
     _mask = _u32(24) - 1;
+    _zhOff = _u32(32);
+    _zhCount = _u32(36);
+    _pyOff = _u32(40);
+    _pyCount = _u32(44);
   }
 
   final ByteData _d;
@@ -352,6 +506,22 @@ class TagIndex implements OfflineTagMeta {
   late final int _entryCount;
   late final int _tableOff;
   late final int _mask;
+  late final int _zhOff;
+  late final int _zhCount;
+  late final int _pyOff;
+  late final int _pyCount;
+
+  /// 拼音表,第一次拼音联想时才读成 Map(几千个字,几毫秒)。
+  late final Map<int, List<String>> _pinyin = () {
+    final m = <int, List<String>>{};
+    var p = _pyOff;
+    for (var i = 0; i < _pyCount; i++) {
+      final len = _b[p + 2];
+      m[_u16(p)] = _str(p + 3, len).split(',');
+      p += 3 + len;
+    }
+    return m;
+  }();
 
   @override
   String? transOf(String key) {
@@ -469,6 +639,210 @@ class TagIndex implements OfflineTagMeta {
     return [
       for (final row in tiers.reversed.expand((t) => t).take(limit)) _hit(row),
     ];
+  }
+
+  /// 中文联想:按词库的中文叫法(首段译名 + 其余几段 + 同义词表)查,
+  /// 结果是英文标签。按命中强度分档,档高的排前、同档按热度:
+  ///   5 与首段译名完全相同             `猫耳` → cat ears
+  ///   4 与某个同义叫法完全相同          `银发` → white hair、grey hair
+  ///   3 首段译名以输入开头             `猫耳` → cat ear headphones
+  ///   2 某个同义叫法以输入开头
+  ///   1 首段译名含输入                 `银发` → silver hair-chan (ramchi)
+  ///   0 某个同义叫法含输入
+  /// [lead] 是 5–2 档(字面就对得上),[rest] 是只沾了子串的 1、0 档 ——
+  /// 在线语义搜索的结果插在两者之间。ASCII 字母不分大小写(`q版` 认「Q版初音」)。
+  ({List<TagHit> lead, List<TagHit> rest}) searchZh(
+    String query, {
+    int limit = 15,
+  }) {
+    final q = Uint8List.fromList([
+      for (final c in utf8.encode(query.trim())) _lower(c),
+    ]);
+    if (q.isEmpty) return (lead: const [], rest: const []);
+    final tiers = List.generate(6, (_) => <int>[]);
+    var p = _zhOff;
+    for (var i = 0; i < _zhCount; i++) {
+      final row = _u32(p);
+      final primary = _b[p + 5] == 1;
+      final n = _b[p + 6];
+      var at = p + 7;
+      var best = -1;
+      if (primary) {
+        final zhAt = row + 2 + _u16(row);
+        best = _zhTier(zhAt + 2, _u16(zhAt), q, primary: true);
+      }
+      for (var k = 0; k < n; k++) {
+        final len = _b[at];
+        if (best < 4) {
+          final t = _zhTier(at + 1, len, q, primary: false);
+          if (t > best) best = t;
+        }
+        at += 1 + len;
+      }
+      p = at;
+      if (best < 0) continue;
+      if (tiers[best].length < limit) tiers[best].add(row);
+      if (tiers[5].length >= limit) break;
+    }
+    List<TagHit> take(Iterable<List<int>> ts) => [
+      for (final row in ts.expand((t) => t).take(limit)) _hit(row),
+    ];
+    return (
+      lead: take([tiers[5], tiers[4], tiers[3], tiers[2]]),
+      rest: take([tiers[1], tiers[0]]),
+    );
+  }
+
+  /// [at] 起 [len] 字节这个中文叫法的命中档(见 [searchZh]),没命中回 -1。
+  int _zhTier(int at, int len, Uint8List q, {required bool primary}) {
+    if (len < q.length) return -1;
+    if (_startsWithFold(at, q)) {
+      if (len == q.length) return primary ? 5 : 4;
+      return primary ? 3 : 2;
+    }
+    for (var i = 1; i + q.length <= len; i++) {
+      if (_startsWithFold(at + i, q)) return primary ? 1 : 0;
+    }
+    return -1;
+  }
+
+  bool _startsWithFold(int at, Uint8List q) {
+    for (var i = 0; i < q.length; i++) {
+      if (_lower(_b[at + i]) != q[i]) return false;
+    }
+    return true;
+  }
+
+  static int _lower(int c) => c >= 0x41 && c <= 0x5A ? c | 0x20 : c;
+
+  /// 拼音联想:全拼、首字母、混着打都认(`yinfa` / `yf` / `yinf` → 银发)。
+  /// 每个字可以只打读音的开头几个字母,依次往后拼;字母数字连着的一段算一个字
+  /// (`qbcy` → Q版初音)。首段译名与同义叫法同等对待 —— 拼音本来就一音多字,
+  /// 分得再细也不如热度可靠(`yf` 的「音符」「腰封」不该排在「银发」前面)。
+  /// [whole] 是拼完正好用完某个叫法的字,[prefix] 是叫法以它开头,各按热度降序。
+  /// 画师不参与(四万多个音译名,两个字母一打全是人名);查询要是 ≥2 个字母,
+  /// 空格与隔音符先去掉(输入法组字时是 `yin'fa` / `yin fa`)。
+  ({List<TagHit> whole, List<TagHit> prefix}) searchPinyin(
+    String query, {
+    int limit = 15,
+  }) {
+    final q = query.trim().toLowerCase().replaceAll(_rePinyinSep, '');
+    if (q.length < 2 || !_rePinyin.hasMatch(q)) {
+      return (whole: const [], prefix: const []);
+    }
+    final c0 = q.codeUnitAt(0);
+    final tiers = List.generate(2, (_) => <int>[]);
+    var p = _zhOff;
+    for (var i = 0; i < _zhCount; i++) {
+      final row = _u32(p);
+      final artist = _b[p + 4] == 1;
+      final primary = _b[p + 5] == 1;
+      final n = _b[p + 6];
+      var at = p + 7;
+      var best = -1;
+      if (!artist && primary) {
+        final zhAt = row + 2 + _u16(row);
+        best = _pyMatchName(zhAt + 2, _u16(zhAt), q, c0) - 1;
+      }
+      for (var k = 0; k < n; k++) {
+        final len = _b[at];
+        if (!artist && best < 1) {
+          final t = _pyMatchName(at + 1, len, q, c0) - 1;
+          if (t > best) best = t;
+        }
+        at += 1 + len;
+      }
+      p = at;
+      if (best < 0) continue;
+      if (tiers[best].length < limit) tiers[best].add(row);
+      if (tiers[1].length >= limit) break;
+    }
+    return (
+      whole: [for (final row in tiers[1]) _hit(row)],
+      prefix: [
+        for (final row in tiers[0].take(limit - tiers[1].length)) _hit(row),
+      ],
+    );
+  }
+
+  /// [at] 起 [len] 字节这个名字与拼音 [q] 的匹配:2 = 拼完正好用完名字的字,
+  /// 1 = 名字以它开头,0 = 对不上。[c0] 是 [q] 的首字母,先拿第一个字筛掉绝大多数。
+  int _pyMatchName(int at, int len, String q, int c0) {
+    final first = _pyUnits(at, len, firstOnly: true);
+    if (first.isEmpty || !first.first.any((s) => s.codeUnitAt(0) == c0)) {
+      return 0;
+    }
+    return _pyMatch(q, 0, _pyUnits(at, len), 0);
+  }
+
+  /// 名字 → 拼音单元:一个汉字一个单元(可能有几种读音),连着的字母数字算一个
+  /// 单元(小写);空格、括号、标点、假名和查不到读音的字跳过。
+  List<List<String>> _pyUnits(int at, int len, {bool firstOnly = false}) {
+    final out = <List<String>>[];
+    final end = at + len;
+    var i = at;
+    final run = StringBuffer();
+    void flush() {
+      if (run.isNotEmpty) {
+        out.add([run.toString()]);
+        run.clear();
+      }
+    }
+
+    while (i < end) {
+      final b0 = _b[i];
+      if (b0 < 0x80) {
+        final c = _lower(b0);
+        if ((c >= 0x61 && c <= 0x7A) || (c >= 0x30 && c <= 0x39)) {
+          run.writeCharCode(c);
+        } else {
+          flush();
+          if (firstOnly && out.isNotEmpty) return out;
+        }
+        i++;
+        continue;
+      }
+      flush();
+      if (firstOnly && out.isNotEmpty) return out;
+      if (b0 >= 0xE0 && b0 < 0xF0 && i + 2 < end) {
+        final cp =
+            ((b0 & 0x0F) << 12) |
+            ((_b[i + 1] & 0x3F) << 6) |
+            (_b[i + 2] & 0x3F);
+        final rs = _pinyin[cp];
+        if (rs != null) {
+          out.add(rs);
+          if (firstOnly) return out;
+        }
+        i += 3;
+      } else {
+        i += b0 >= 0xF0 ? 4 : (b0 >= 0xE0 ? 3 : 2);
+      }
+    }
+    flush();
+    return out;
+  }
+
+  /// 从 [q] 的第 [qi] 个字母、[units] 的第 [ui] 个单元起往后拼。每个单元可以只取
+  /// 某个读音的开头若干字母。回 2 = 拼完 [q] 单元也正好用完,1 = 拼完还剩单元,0 = 拼不上。
+  static int _pyMatch(String q, int qi, List<List<String>> units, int ui) {
+    if (qi == q.length) return ui == units.length ? 2 : 1;
+    if (ui == units.length) return 0;
+    var best = 0;
+    for (final s in units[ui]) {
+      for (
+        var k = 0;
+        k < s.length &&
+            qi + k < q.length &&
+            q.codeUnitAt(qi + k) == s.codeUnitAt(k);
+      ) {
+        k++;
+        final r = _pyMatch(q, qi + k, units, ui + 1);
+        if (r == 2) return 2;
+        if (r > best) best = r;
+      }
+    }
+    return best;
   }
 
   /// [at] 起 [len] 字节这个名字(标签名或别名)的命中档,没命中回 -1。档位见 [search]。
@@ -688,6 +1062,12 @@ class _Writer {
   void str16(String s) {
     final b = utf8.encode(s);
     u16(b.length);
+    bytes(b);
+  }
+
+  void str8(String s) {
+    final b = utf8.encode(s);
+    u8(b.length);
     bytes(b);
   }
 

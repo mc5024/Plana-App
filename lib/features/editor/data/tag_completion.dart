@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -8,8 +9,11 @@ import '../../../core/net/backend_config.dart';
 import '../../../core/net/backend_http.dart';
 import '../../inspiration/tag_library.dart';
 import '../../inspiration/tag_models.dart';
+import '../editor_settings.dart';
 import 'artist_oc_library.dart';
+import 'danbooru_search.dart';
 import 'local_tag_db.dart';
+import 'tag_index.dart' show TagHit;
 import 'suggestions.dart';
 import '../../../l10n/l10n.dart';
 
@@ -52,11 +56,14 @@ class WikiPreview {
   );
 }
 
-/// 标签补全引擎。以离线词库 [LocalTagDb](assets/danbooru.tsv)为准,后端只做兜底:
-///  - 英文查离线词库(含拼写纠错),还是一条没有才问后端 `/autocomplete`;
-///  - 中文过后端 `/tags/search` 语义搜词;
+/// 标签补全引擎。以离线词库 [LocalTagDb](assets/danbooru.tsv)为准,网络只做增强与兜底:
+///  - 英文查离线词库(含拼写纠错),像拼音的(`yf`、`yinfa`)同时按拼音 / 首字母
+///    查中文叫法;还是一条没有才问后端 `/autocomplete`;
+///  - 中文先查离线词库的中文叫法(译名 + DanbooruSearch 的同义词,见 [TagIndex.searchZh]),
+///    马上出;再问在线语义搜索 —— DanbooruSearch 官方实例([DanbooruSearchApi]),
+///    慢了或问不到用后端 `/tags/search`(同一套引擎的代理)—— 回来后并进去;
 ///  - 画风与 OC 仅来自本机灵感库,不拉取公共库。
-/// 后端的几路一律静默:连不上、出错都退回本地能给的,不弹错。
+/// 网络的几路一律静默:连不上、出错都退回本地能给的,不弹错。
 /// query→result 结果缓存;顺带回填注音/热度缓存([cacheTagMeta]),供词下注音层与词条栏反查。
 class TagCompletion {
   TagCompletion({
@@ -65,6 +72,8 @@ class TagCompletion {
     this.artistOcLib = const ArtistOcLibrary(),
     this.localArtists,
     this.localOcs,
+    this.semanticSearch = true,
+    this.danbooruSearch,
     http.Client? client,
   }) : _client = client ?? backendHttpClient();
 
@@ -83,10 +92,29 @@ class TagCompletion {
   /// 本机灵感库的角色(OC)条目。
   final Future<List<TagEntry>>? localOcs;
 
+  /// 中文要不要问在线语义搜索(DanbooruSearch / 后端 `/api/tags/search`);
+  /// false = 中文只用本地词库。见设置「在线语义联想」。
+  final bool semanticSearch;
+
+  /// 直接问 DanbooruSearch 官方实例时用的配置(Key 可空);null = 不直接问,
+  /// 只走后端那个代理。见 [DanbooruSearchApi]。
+  final DanbooruSearchConfig? danbooruSearch;
+
   final http.Client _client;
+
+  late final DanbooruSearchApi? _ds = danbooruSearch == null
+      ? null
+      : DanbooruSearchApi(danbooruSearch!, _client);
 
   static const _timeout = Duration(seconds: 12);
   static const _limit = 12;
+
+  /// 中文本地联想每段(字面命中 / 子串命中)最多几条。中文一个词往往对着好几个
+  /// 标签(「猫耳」有发箍、兜帽、耳机……),分类弹层里也装得下。
+  static const _zhLimit = 24;
+
+  /// DanbooruSearch 这么久还没回,就同时问后端,谁先回用谁。
+  static const _hedge = Duration(milliseconds: 1500);
 
   // 查询缓存(键=查询串)。超过阈值整表清空,防长会话无界增长——
   // 清空只损失命中率,下次查询重新拉取。
@@ -109,23 +137,51 @@ class TagCompletion {
   static String _unders(String s) => s.trim().replaceAll(' ', '_');
 
   /// 查询当前词的补全。失败静默返回空结果(与 web 一致,不弹错)。
-  Future<SuggestResult> query(String raw) async {
+  Future<SuggestResult> query(String raw) => watch(raw).last;
+
+  /// 同 [query],但分批给:中文先给本地词库的(几毫秒),在线语义搜索回来后
+  /// 再给合并后的。英文、命中缓存、查不了的只给一次。至少给一次。
+  Stream<SuggestResult> watch(String raw) async* {
     final q = raw.trim();
     final cjk = _cjk(q);
-    if (cjk ? q.isEmpty : q.length < 2) return const SuggestResult();
+    if (cjk ? q.isEmpty : q.length < 2) {
+      yield const SuggestResult();
+      return;
+    }
 
     final key = q.toLowerCase();
     final hit = _cache[key];
-    if (hit != null) return hit;
+    if (hit != null) {
+      yield hit;
+      return;
+    }
 
-    SuggestResult res;
+    var res = const SuggestResult();
+    var cache = true;
     try {
-      res = await _complete(q, cjk);
+      if (cjk) {
+        final local = await localDb.searchZh(q, limit: _zhLimit);
+        final mine = _zhLocal(local);
+        if (mine.isNotEmpty) {
+          yield await _withEntities(q, _withTranslateRow(q, mine));
+        }
+        final remote = semanticSearch
+            ? await _onlineZh(q)
+            : const <Suggestion>[];
+        // 在线那路没问成就不进缓存:下次再打同一个词还会去问
+        cache = remote != null;
+        res = await _withEntities(
+          q,
+          _withTranslateRow(q, _mergeZh(local, remote ?? const [])),
+        );
+      } else {
+        res = await _withEntities(q, await _englishTags(q));
+      }
     } catch (_) {
       res = const SuggestResult();
     }
-    if (!res.isEmpty) _capped(_cache, key, res);
-    return res;
+    if (cache && !res.isEmpty) _capped(_cache, key, res);
+    yield res;
   }
 
   /// 关联共现标签(词条栏「关联」)。走后端 `/api/tags/related`
@@ -237,15 +293,14 @@ class TagCompletion {
     }
   }
 
-  // ---- 标签 + 画师/OC 库,并行合并 ----
+  // ---- 标签 + 画师/OC 库,合并 ----
   //
-  // 角色与作品按类目归组:英文是离线词库 / autocomplete 的 category 3/4,
-  // 中文是语义搜词的 Copyright/Character。
-  Future<SuggestResult> _complete(String q, bool cjk) async {
-    final tagsF = cjk ? _chineseTags(q) : _englishTags(q);
+  // 角色与作品按类目归组:离线词库 / autocomplete 是 category 3/4,
+  // 语义搜词是 Copyright/Character。
+  Future<SuggestResult> _withEntities(String q, List<Suggestion> tags) async {
     final artistsF = localArtists ?? Future.value(const <TagEntry>[]);
     final ocsF = localOcs ?? Future.value(const <TagEntry>[]);
-    final (tags, localArt, localOc) = await (tagsF, artistsF, ocsF).wait;
+    final (localArt, localOc) = await (artistsF, ocsF).wait;
     final (artists, ocs) = artistOcLib.search(
       q,
       localArtists: localArt,
@@ -299,57 +354,158 @@ class TagCompletion {
   }
 
   /// 英文:先查离线词库(匹配口径同后端补全,见 [LocalTagDb.search]),译名用词库的;
-  /// 一条都没有就按拼错纠一次(见 [LocalTagDb.correct])。还是没有(多半是词库之后的
-  /// 新标签)才问后端,问不到就空着。
+  /// 一条都没有就按拼错纠一次(见 [LocalTagDb.correct])。
+  ///
+  /// 英文没凑满时再按拼音 / 首字母查一遍中文叫法(见 [LocalTagDb.searchPinyin]):
+  /// 凑不满多半就是没有哪个常用英文词这么开头 —— `yf` 只沾得上 `yf-19`、
+  /// `user_yfvc3323` 这种冷门画师,打的人想要的是「银发」「音符」。这时两边按热度
+  /// 混排(英文完全同名的仍排第一),拼音只拼上开头的垫在最后。
+  ///
+  /// 都没有(多半是词库之后的新标签)才问后端,问不到就空着。
   Future<List<Suggestion>> _englishTags(String q) async {
     var hits = await localDb.search(q, limit: _limit);
     if (hits.isEmpty) hits = await localDb.correct(q, limit: _limit);
-    if (hits.isEmpty) {
+    final py = hits.length < _limit
+        ? await localDb.searchPinyin(q, limit: _limit)
+        : (whole: const <TagHit>[], prefix: const <TagHit>[]);
+    if (hits.isEmpty && py.whole.isEmpty && py.prefix.isEmpty) {
       try {
         return await _backendAutocomplete(q);
       } catch (_) {
         return const [];
       }
     }
-    return _rankEnglish([
-      for (final h in hits)
-        _tagSuggestion(_spaces(h.tag), h.count, h.category, trans: h.zh),
-    ], q);
+    Suggestion sug(TagHit h) =>
+        _tagSuggestion(_spaces(h.tag), h.count, h.category, trans: h.zh);
+    final en = [for (final h in hits) sug(h)];
+    if (py.whole.isEmpty && py.prefix.isEmpty) return _rankEnglish(en, q);
+
+    final ql = _spaces(q.toLowerCase());
+    final seen = <String>{};
+    final mixed =
+        [
+          for (final s in [...en, ...py.whole.map(sug)])
+            if (seen.add(s.text)) s,
+        ]..sort((a, b) {
+          final ae = a.text == ql, be = b.text == ql;
+          if (ae != be) return ae ? -1 : 1;
+          return b.count.compareTo(a.count);
+        });
+    return [
+      ...mixed,
+      for (final h in py.prefix)
+        if (seen.add(_spaces(h.tag))) sug(h),
+    ].take(_limit * 2).toList();
   }
 
-  /// 中文:语义搜词(`/api/tags/search`)。
+  /// 本地中文联想的结果(字面命中在前,子串命中在后)。
+  List<Suggestion> _zhLocal(({List<TagHit> lead, List<TagHit> rest}) local) =>
+      _mergeZh(local, const []);
+
+  /// 中文的几路合成一份:本地字面命中(「猫耳」= cat ears)最准,排最前;
+  /// 在线语义搜索按它自己的分数排在中间;本地只沾了子串的(「熊猫耳」)垫后。
+  /// 同名的保留先到的那条。
+  List<Suggestion> _mergeZh(
+    ({List<TagHit> lead, List<TagHit> rest}) local,
+    List<Suggestion> remote,
+  ) {
+    Suggestion sug(TagHit h) =>
+        _tagSuggestion(_spaces(h.tag), h.count, h.category, trans: h.zh);
+    final seen = <String>{};
+    return [
+      for (final s in [
+        ...local.lead.map(sug),
+        ...remote,
+        ...local.rest.map(sug),
+      ])
+        // 去重:上游同一次搜索里角色与作品分类可能给出同名条目
+        if (seen.add(s.text.toLowerCase())) s,
+    ];
+  }
+
+  /// 「翻译为英文」行:含中文逗号或 >3 个 CJK 字 → 顶部插一条整句翻译入口。
   ///
   /// 这里原先还并着一路「AI 推荐 / AI 直译」(中文查询 → LLM 猜 Danbooru 标签),
   /// 2026-08-24 停用、2026-08-28 删除:它打的是 `/api/translate/en2zh` —— 一个
   /// 收任意 messages 的通用 chat 代理,那个端点已被收编成固定格式的翻译接口。
   /// web 那半边(aiRecommendTags / aiDirectTranslate)同时删掉。
-  Future<List<Suggestion>> _chineseTags(String q) async {
-    final List<Suggestion> found;
-    try {
-      found = await _backendSearch(q);
-    } catch (_) {
-      return const []; // 连不上后端:中文只剩本地库的角色,翻译行也不出
-    }
-    final seen = <String>{};
-    final out = <Suggestion>[];
-    // 去重保留:上游同一次搜索里角色与作品分类可能给出同名条目。
-    for (final s in found) {
-      if (seen.add(s.text.toLowerCase())) out.add(s);
-    }
-    // 「翻译为英文」行:含中文逗号或 >3 个 CJK 字 → 顶部插一条整句翻译入口
+  List<Suggestion> _withTranslateRow(String q, List<Suggestion> tags) {
+    // 整句翻译走后端,没有后端就不出这一行
+    if (baseUrl.isEmpty) return tags;
     final cjkCount = q.runes.where((r) => r >= 0x4E00 && r <= 0x9FFF).length;
-    if (q.contains('，') || cjkCount > 3) {
-      out.insert(
-        0,
-        Suggestion(
-          text: q,
-          kind: SuggestionKind.tag,
-          trans: l10nNow.translateToEnglish,
-          natural: true,
-        ),
-      );
+    if (!q.contains('，') && cjkCount <= 3) return tags;
+    return [
+      Suggestion(
+        text: q,
+        kind: SuggestionKind.tag,
+        trans: l10nNow.translateToEnglish,
+        natural: true,
+      ),
+      ...tags,
+    ];
+  }
+
+  /// 中文的在线语义搜索:先问 DanbooruSearch,[_hedge] 内没回(或已经知道问不成)
+  /// 就同时问后端 `/api/tags/search`,谁先给出结果用谁。两边都问不到回 null。
+  ///
+  /// 后端那路原先每打一个中文词都会问,这里只在 DanbooruSearch 慢或挂了时才问,
+  /// 对后端只少不多。
+  Future<List<Suggestion>?> _onlineZh(String q) async {
+    Future<List<Suggestion>?> backend() async {
+      if (baseUrl.isEmpty) return null;
+      try {
+        return await _backendSearch(q);
+      } catch (_) {
+        return null;
+      }
     }
-    return out;
+
+    final ds = _ds;
+    if (ds == null) return backend();
+    final hf = ds
+        .search(q)
+        .then((rows) => rows == null ? null : _parseSemantic(rows));
+    // 先等 DanbooruSearch 一小会儿:回了结果 = List,回了「问不成」= false,
+    // 到点还没回 = null。计时器用完即取消(Future.delayed 取消不了,测试里会挂着)。
+    final wait = Completer<Object?>();
+    final timer = Timer(_hedge, () {
+      if (!wait.isCompleted) wait.complete(null);
+    });
+    unawaited(
+      hf.then(
+        (v) {
+          if (!wait.isCompleted) wait.complete(v ?? false);
+        },
+        onError: (Object _) {
+          if (!wait.isCompleted) wait.complete(false);
+        },
+      ),
+    );
+    final early = await wait.future;
+    timer.cancel();
+    if (early is List<Suggestion>) return early;
+    final be = backend();
+    if (early == false) return be; // DanbooruSearch 已经回了「问不成」
+    return _firstNonNull([hf, be]);
+  }
+
+  /// 几个 Future 里第一个给出非 null 的;全是 null(或出错)回 null。
+  static Future<T?> _firstNonNull<T>(List<Future<T?>> fs) {
+    final c = Completer<T?>();
+    var left = fs.length;
+    void done(T? v) {
+      if (c.isCompleted) return;
+      if (v != null) {
+        c.complete(v);
+      } else if (--left == 0) {
+        c.complete(null);
+      }
+    }
+
+    for (final f in fs) {
+      unawaited(f.then(done, onError: (Object _) => done(null)));
+    }
+    return c.future;
   }
 
   /// 「翻译为英文」:中文整句 → 流畅英文短句(非标签)。仅选中该行时调。
@@ -403,7 +559,7 @@ class TagCompletion {
     return (head.isEmpty || !_cjk(head)) ? null : head;
   }
 
-  Future<List<Suggestion>> _backendSearch(String q) async {
+  Future<List<Suggestion>?> _backendSearch(String q) async {
     final resp = await _retry(
       () => _client.post(
         Uri.parse('$baseUrl/api/tags/search'),
@@ -420,13 +576,21 @@ class TagCompletion {
         }),
       ),
     );
-    if (resp.statusCode != 200) return const [];
+    // 返回码不对 = 这一路没问成(null),与「问了但没有结果」(空表)分开
+    if (resp.statusCode != 200) return null;
     final body = jsonDecode(utf8.decode(resp.bodyBytes));
     final results = (body is Map) ? body['results'] : null;
-    if (results is! List) return const [];
+    if (results is! List) return null;
+    return _parseSemantic([
+      for (final r in results)
+        if (r is Map) r,
+    ]);
+  }
+
+  /// 语义搜词的结果(后端 `/api/tags/search` 与 DanbooruSearch `/api/search` 同形)→ 建议。
+  List<Suggestion> _parseSemantic(List<Map> results) {
     final out = <Suggestion>[];
     for (final r in results) {
-      if (r is! Map) continue;
       final tag = (r['tag'] as String?)?.trim();
       if (tag == null || tag.isEmpty) continue;
       final text = _spaces(tag);
@@ -441,14 +605,7 @@ class TagCompletion {
         'copyright' => SuggestionKind.work,
         _ => SuggestionKind.tag,
       };
-      out.add(
-        Suggestion(
-          text: text,
-          kind: kind,
-          trans: cn,
-          count: count,
-        ),
-      );
+      out.add(Suggestion(text: text, kind: kind, trans: cn, count: count));
     }
     return out;
   }
@@ -678,13 +835,21 @@ class TagCompletion {
   void dispose() => _client.close();
 }
 
-/// 按后端基址 + 会话构造补全引擎;任一变化即重建(缓存随之刷新)。
+/// 按后端基址 + 会话 + 在线搜索设置构造补全引擎;任一变化即重建(缓存随之刷新)。
 final tagCompletionProvider = Provider<TagCompletion>((ref) {
   final base = ref.watch(backendBaseProvider).value ?? '';
   final libFuture = ref.watch(tagLibraryProvider.future);
+  final semantic = ref.watch(
+    editorSettingsProvider.select((s) => s.value?.onlineTagSearch ?? true),
+  );
+  final ds =
+      ref.watch(danbooruSearchConfigProvider).value ??
+      const DanbooruSearchConfig();
   final tc = TagCompletion(
     baseUrl: base,
     localDb: ref.watch(localTagDbProvider),
+    semanticSearch: semantic,
+    danbooruSearch: semantic ? ds : null,
     artistOcLib: ref.watch(artistOcLibraryProvider),
     localArtists: libFuture.then(
       (lib) => lib.of(TagCategory.artist),

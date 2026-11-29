@@ -8,7 +8,11 @@ import 'package:plana_app/features/editor/data/tag_index.dart';
 
 /// 离线词库索引:进包的文件与 TSV 同步,读取端与建库口径逐键一致。
 void main() {
-  final spec = TagIndexSpec.fromTsv(File(kTagTsv).readAsStringSync());
+  final spec = TagIndexSpec.fromTsv(
+    File(kTagTsv).readAsStringSync(),
+    zh: File(kTagZhTsv).readAsStringSync(),
+    pinyin: File(kPinyinTsv).readAsStringSync(),
+  );
   final built = spec.encode();
   final idx = TagIndex(ByteData.sublistView(built));
 
