@@ -6587,4 +6587,53 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get loopIntroContinued =>
       'Generates image after image with the current settings; leave the seed empty for a random one each time. Stops on errors. Keeps going when you leave the app — progress shows on the Lock Screen and in the Dynamic Island, where you can also stop it.';
+
+  @override
+  String get imagePromptFound => 'Prompt found in image';
+
+  @override
+  String get imagePromptWhole => 'Whole prompt';
+
+  @override
+  String get imagePromptFromHistory => 'Gallery record';
+
+  @override
+  String get imagePromptTapHint => 'Tap a tag to leave it out';
+
+  @override
+  String imagePromptPresetStripped(String name) {
+    return 'Quality preset “$name” removed';
+  }
+
+  @override
+  String get imagePromptConverted => 'Weights converted to NAI syntax';
+
+  @override
+  String imagePromptWithNegative(int n) {
+    return 'Include negative · $n tags';
+  }
+
+  @override
+  String imagePromptFillN(int n) {
+    return 'Fill in $n tags';
+  }
+
+  @override
+  String get imagePromptAppend => 'Append';
+
+  @override
+  String imagePromptShowAll(int n) {
+    return 'Show all $n';
+  }
+
+  @override
+  String imagePromptFilled(int n) {
+    return 'Filled in $n tags from the image';
+  }
+
+  @override
+  String get imagePromptNone => 'This image has no prompt in it';
+
+  @override
+  String get imagePromptReadImage => 'From image';
 }

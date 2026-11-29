@@ -10599,6 +10599,84 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'按当前参数一张接一张地出图,种子留空就每张随机。中途出错会自动停下;切到后台也会接着出,进度显示在锁屏和灵动岛上,在那里也能停。'**
   String get loopIntroContinued;
+
+  /// No description provided for @imagePromptFound.
+  ///
+  /// In zh, this message translates to:
+  /// **'图里读到提示词'**
+  String get imagePromptFound;
+
+  /// No description provided for @imagePromptWhole.
+  ///
+  /// In zh, this message translates to:
+  /// **'整段'**
+  String get imagePromptWhole;
+
+  /// No description provided for @imagePromptFromHistory.
+  ///
+  /// In zh, this message translates to:
+  /// **'图库记录'**
+  String get imagePromptFromHistory;
+
+  /// No description provided for @imagePromptTapHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'点词可以去掉不要的'**
+  String get imagePromptTapHint;
+
+  /// No description provided for @imagePromptPresetStripped.
+  ///
+  /// In zh, this message translates to:
+  /// **'已去掉质量词「{name}」'**
+  String imagePromptPresetStripped(String name);
+
+  /// No description provided for @imagePromptConverted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已转成 NAI 权重写法'**
+  String get imagePromptConverted;
+
+  /// No description provided for @imagePromptWithNegative.
+  ///
+  /// In zh, this message translates to:
+  /// **'连负面一起 · {n} 个词'**
+  String imagePromptWithNegative(int n);
+
+  /// No description provided for @imagePromptFillN.
+  ///
+  /// In zh, this message translates to:
+  /// **'填入 {n} 个词'**
+  String imagePromptFillN(int n);
+
+  /// No description provided for @imagePromptAppend.
+  ///
+  /// In zh, this message translates to:
+  /// **'追加'**
+  String get imagePromptAppend;
+
+  /// No description provided for @imagePromptShowAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'展开全部 {n} 个'**
+  String imagePromptShowAll(int n);
+
+  /// No description provided for @imagePromptFilled.
+  ///
+  /// In zh, this message translates to:
+  /// **'已从图里填入 {n} 个词'**
+  String imagePromptFilled(int n);
+
+  /// No description provided for @imagePromptNone.
+  ///
+  /// In zh, this message translates to:
+  /// **'这张图没带提示词'**
+  String get imagePromptNone;
+
+  /// No description provided for @imagePromptReadImage.
+  ///
+  /// In zh, this message translates to:
+  /// **'读图'**
+  String get imagePromptReadImage;
 }
 
 class _AppLocalizationsDelegate

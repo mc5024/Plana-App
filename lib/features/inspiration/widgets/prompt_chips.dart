@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/editor_theme.dart' show EditorPalette;
+import '../../../core/util/haptics.dart';
 import '../../editor/data/tag_translation_service.dart';
 import '../../editor/editor_models.dart' show Tok, fmtMult, parseToks;
 
@@ -16,18 +17,38 @@ typedef PromptSection = ({String? label, String body});
 /// 译文与编辑器同一条链路:[parseToks] 解析时先吃共享缓存/离线词库,
 /// 缺的批量丢给 [TagTranslationService](增强补全模式才联网),到货即刷新。
 /// 调用方另有更合适的译名(法典源自带的对照表)时从 [preferredTrans] 垫在最前面。
+///
+/// 给了 [onToggle] 就能点:点一下把这枚划掉([off] 里的显示成删除线),再点回来。
+/// 灵感库「读图填词」用它挑要哪些词。
 class PromptChips extends ConsumerStatefulWidget {
   const PromptChips({
     super.key,
     required this.sections,
     this.preferredTrans,
     this.preferredTransLoading = false,
+    this.off = const {},
+    this.onToggle,
   });
 
-  PromptChips.single(String body, {Key? key})
-    : this(key: key, sections: [(label: null, body: body)]);
+  PromptChips.single(
+    String body, {
+    Key? key,
+    Set<int> off = const {},
+    ValueChanged<int>? onToggle,
+  }) : this(
+         key: key,
+         sections: [(label: null, body: body)],
+         off: off,
+         onToggle: onToggle,
+       );
 
   final List<PromptSection> sections;
+
+  /// 划掉的词:下标是它在 `parseToks(body)` 里的位置(= `topLevelUnits` 的下标)。
+  final Set<int> off;
+
+  /// 点了第几枚(同 [off] 的下标);null = 只读。只支持单段。
+  final ValueChanged<int>? onToggle;
 
   /// 先于 app 自有译名链路查的一层(入参是芯片上的名字),查不到才轮到共享
   /// 缓存 / 离线词库 / 后端。传方法 tear-off:同一对象的 tear-off 彼此 `==`,
@@ -48,7 +69,8 @@ class _PromptChipsState extends ConsumerState<PromptChips>
 
   /// 解析结果缓存:这棵子树可能被外层动画频繁重建,不能每次重新分词。
   /// `trans` 是最终显示的译名([PromptChips.preferredTrans] 优先,否则 `Tok.trans`)。
-  late List<({String? label, List<({Tok tok, String? trans})> toks})> _parsed;
+  late List<({String? label, List<({Tok tok, int index, String? trans})> toks})>
+  _parsed;
 
   /// 译文加载态的脉动:整片芯片共用一个 ticker,且只在**真有词在等**时才转
   /// (编辑器芯片流同款;没人等还空转 = 白烧一整屏的帧)。
@@ -112,9 +134,9 @@ class _PromptChipsState extends ConsumerState<PromptChips>
         (
           label: s.label,
           toks: [
-            for (final t in parseToks(s.body))
+            for (final (i, t) in parseToks(s.body).indexed)
               if (t.name.trim().isNotEmpty)
-                (tok: t, trans: pre?.call(t.name) ?? t.trans),
+                (tok: t, index: i, trans: pre?.call(t.name) ?? t.trans),
           ],
         ),
     ];
@@ -140,7 +162,7 @@ class _PromptChipsState extends ConsumerState<PromptChips>
       _requestMissing();
     }
     var anyPending = false;
-    bool pendingOf(({Tok tok, String? trans}) c) {
+    bool pendingOf(({Tok tok, int index, String? trans}) c) {
       final p =
           c.trans == null &&
           (widget.preferredTransLoading || svc.isPending(c.tok.name));
@@ -175,6 +197,13 @@ class _PromptChipsState extends ConsumerState<PromptChips>
                   trans: c.trans,
                   pending: pendingOf(c),
                   pulse: _pulse,
+                  struck: widget.off.contains(c.index),
+                  onTap: widget.onToggle == null
+                      ? null
+                      : () {
+                          Haptics.selection();
+                          widget.onToggle!(c.index);
+                        },
                 ),
             ],
           ),
@@ -186,16 +215,18 @@ class _PromptChipsState extends ConsumerState<PromptChips>
   }
 }
 
-/// 单颗只读词条芯片:配色对齐编辑器 _TagChip(权重底色/边框同一条曲线),
-/// 去掉交互态;名字超长软换行不省略 —— 这里是给人读全文的。
+/// 单颗词条芯片:配色对齐编辑器 _TagChip(权重底色/边框同一条曲线);
+/// 名字超长软换行不省略 —— 这里是给人读全文的。
 /// 译文行**恒占位**(编辑器同款):有没有译文都一样高,异步到货/答不出
-/// 都不跳版。
+/// 都不跳版。可点时([onTap])划掉 / 恢复带一段淡入淡出,不跳版。
 class _ReadTagChip extends StatelessWidget {
   const _ReadTagChip(
     this.tok, {
     required this.trans,
     required this.pending,
     required this.pulse,
+    this.struck = false,
+    this.onTap,
   });
 
   final Tok tok;
@@ -209,6 +240,11 @@ class _ReadTagChip extends StatelessWidget {
   /// 加载态共用的脉动(整片芯片一个 ticker,不是一颗一个)。
   final Animation<double> pulse;
 
+  /// 被用户划掉了(不要这枚)。
+  final bool struck;
+
+  final VoidCallback? onTap;
+
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
@@ -218,7 +254,7 @@ class _ReadTagChip extends StatelessWidget {
         ? EditorPalette.dark
         : EditorPalette.light;
     final mult = tok.effMult;
-    final off = tok.disabled;
+    final off = tok.disabled || struck;
     final up = mult > 1.0001, down = mult < 0.9999;
     var bg = scheme.surfaceContainerHigh;
     var border = scheme.outlineVariant;
@@ -231,8 +267,14 @@ class _ReadTagChip extends StatelessWidget {
         alpha: .45 + i * .35,
       );
     }
+    if (struck) {
+      bg = bg.withValues(alpha: bg.a * .45);
+      border = border.withValues(alpha: border.a * .5);
+    }
     final trans = this.trans;
-    return Container(
+    final chip = AnimatedContainer(
+      duration: Motion.fast,
+      curve: Motion.standard,
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: bg,
@@ -243,28 +285,36 @@ class _ReadTagChip extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text.rich(
-            TextSpan(
-              text: tok.name,
-              children: [
-                if ((up || down) && !off)
-                  TextSpan(
-                    text: ' ×${fmtMult(mult)}',
-                    style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-              ],
+          AnimatedDefaultTextStyle(
+            duration: Motion.fast,
+            curve: Motion.standard,
+            // 接着外层的默认字体走(原先是 Text.rich 自带 style 合并进来的)
+            style: DefaultTextStyle.of(context).style.merge(
+              TextStyle(
+                fontSize: 12,
+                height: 1.35,
+                fontWeight: FontWeight.w600,
+                color: off ? scheme.outline : scheme.onSurface,
+                decoration: off ? TextDecoration.lineThrough : null,
+                decorationColor: off ? scheme.outline : null,
+                decorationThickness: 2,
+              ),
             ),
-            style: TextStyle(
-              fontSize: 12,
-              height: 1.35,
-              fontWeight: FontWeight.w600,
-              color: off ? scheme.outline : scheme.onSurface,
-              decoration: off ? TextDecoration.lineThrough : null,
-              decorationThickness: 2,
+            child: Text.rich(
+              TextSpan(
+                text: tok.name,
+                children: [
+                  if ((up || down) && !off)
+                    TextSpan(
+                      text: ' ×${fmtMult(mult)}',
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
           // 恒占一行,空着/加载中/有字三态严格等高
@@ -283,7 +333,9 @@ class _ReadTagChip extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 10,
                         height: 1.3,
-                        color: scheme.onSurfaceVariant,
+                        color: struck
+                            ? scheme.outline
+                            : scheme.onSurfaceVariant,
                       ),
                     )
                   : pending
@@ -292,6 +344,17 @@ class _ReadTagChip extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+    final onTap = this.onTap;
+    if (onTap == null) return chip;
+    return Semantics(
+      button: true,
+      selected: !struck,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: chip,
       ),
     );
   }

@@ -10,22 +10,30 @@ import '../../core/ui/app_modals.dart';
 import '../../core/auth/bot_session_store.dart';
 import '../../core/net/backend_client.dart';
 import '../../core/net/remote_image.dart';
+import '../../core/store/app_stores.dart';
 import '../../core/store/ui_prefs.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/fade_rise.dart';
 import '../../core/util/nai_tokenizer.dart';
 import '../../core/util/image_pick.dart';
 import '../gallery/gallery_state.dart';
+import '../editor/editor_models.dart' show appendUnit;
 import '../gallery/widgets/gallery_grid_sheet.dart' show showGalleryPicker;
 import '../generate/generate_state.dart';
+import '../generate/prompt_presets.dart'
+    show PromptPreset, promptPresetsProvider;
 import '../generate/style_recipes.dart';
+import '../import/image_metadata.dart' show extractImageMetadata;
 import '../generate/widgets/common.dart'
     show ExpandBody, confirmDialog, hintSnack, measureText, sharedAxisRoute;
 import 'artist_models.dart';
+import 'image_prompt.dart';
 import 'public_tags.dart';
 import 'tag_library.dart';
 import 'tag_models.dart';
 import 'tag_preview_gen.dart';
+import 'widgets/image_prompt_card.dart';
 import 'widgets/tag_sheets.dart' show confirmDeleteTagEntries, pickTagSheet;
 import '../../l10n/l10n.dart';
 
@@ -127,6 +135,24 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
   int? _genIndex;
   (int, int)? _genProgress;
 
+  /// 「读图填词」:最近导进来的那张图里读到的词(见 [_readImagePrompt]);
+  /// null = 没读到 / 用户关掉了。
+  ImagePrompt? _imgPrompt;
+
+  /// 换图计数:晚到的旧结果作废;卡片按它换新,挑选状态不串到下一张图。
+  int _imgSeq = 0;
+
+  /// 刚从图里填进去的那一下:撤销用的原文 + 填进去之后的正向。用户再改
+  /// 输入框就不给撤销了(那时撤回去会吞掉手改的字)。
+  ({
+    String positive,
+    String negative,
+    bool showNegative,
+    String filled,
+    int count,
+  })?
+  _imgFilled;
+
   bool get _hasPreview => _def.hasPreview;
   bool get _canGenerate =>
       widget.cat == TagCategory.character || widget.cat == TagCategory.artist;
@@ -142,7 +168,13 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
     _showNegative = _negative.text.trim().isNotEmpty;
     // 必填联动进度环/校验态
     _name.addListener(() => setState(() {}));
-    _positive.addListener(() => setState(() {}));
+    _positive.addListener(
+      () => setState(() {
+        if (_imgFilled case final f? when f.filled != _positive.text) {
+          _imgFilled = null;
+        }
+      }),
+    );
   }
 
   @override
@@ -751,6 +783,7 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
         ..bytes = f.bytes
         ..ref = null;
     });
+    unawaited(_readImagePrompt(f.bytes));
   }
 
   Future<void> _pickFromHistory() async {
@@ -787,6 +820,220 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
         ..bytes = bytes
         ..ref = null;
     });
+    unawaited(_readImagePrompt(bytes, historyId: picked));
+  }
+
+  // ---- 读图填词 ----
+
+  /// 读导进来的那张图里带着的提示词。**只读图自己的信息**,不反推:
+  /// 图库里的图先看参数快照(那就是当时编辑器里的原文,不用剥预设),
+  /// 没有再读图里嵌的元数据(NovelAI / SD / ComfyUI)。读到就在提示词卡上
+  /// 浮出一张卡片,读不到给一句轻提示。
+  Future<void> _readImagePrompt(Uint8List bytes, {String? historyId}) async {
+    if (_locked) return;
+    final seq = ++_imgSeq;
+    if (_imgPrompt != null || _imgFilled != null) {
+      setState(() {
+        _imgPrompt = null;
+        _imgFilled = null;
+      });
+    }
+    ImagePrompt? found;
+    try {
+      if (historyId != null) {
+        final snap = await ref
+            .read(appStoresProvider)
+            .gallery
+            .readInput(historyId);
+        if (snap != null) {
+          found = imagePromptFromSnapshot(snap, cat: widget.cat);
+        }
+      }
+      if (found == null) {
+        final meta = await extractImageMetadata(bytes);
+        if (meta != null) {
+          var presets = const <PromptPreset>[];
+          try {
+            presets = (await ref.read(promptPresetsProvider.future)).presets;
+          } catch (_) {}
+          found = imagePromptFromMetadata(
+            meta,
+            cat: widget.cat,
+            presets: presets,
+          );
+        }
+      }
+    } catch (_) {}
+    if (!mounted || seq != _imgSeq) return;
+    if (found == null) {
+      hintSnack(
+        context,
+        context.l10n.imagePromptNone,
+        icon: Icons.info_outline,
+      );
+      return;
+    }
+    setState(() => _imgPrompt = found);
+  }
+
+  /// 卡片上点了填入 / 替换 / 追加。[negative] 为空时负面不动。
+  void _applyImagePrompt(
+    String positive,
+    String negative, {
+    required bool append,
+  }) {
+    final before = (
+      positive: _positive.text,
+      negative: _negative.text,
+      showNegative: _showNegative,
+    );
+    setState(() {
+      _positive.text = append ? appendUnit(_positive.text, positive) : positive;
+      if (negative.isNotEmpty) {
+        _negative.text = append
+            ? appendUnit(_negative.text, negative)
+            : negative;
+        _showNegative = true;
+      }
+      _imgFilled = (
+        positive: before.positive,
+        negative: before.negative,
+        showNegative: before.showNegative,
+        filled: _positive.text,
+        count: promptTagCount(positive),
+      );
+    });
+  }
+
+  /// 撤回刚才那次填入,卡片原样回来,可以重新挑。
+  void _undoImagePrompt() {
+    final f = _imgFilled;
+    if (f == null) return;
+    setState(() {
+      _imgFilled = null;
+      _positive.text = f.positive;
+      _negative.text = f.negative;
+      _showNegative = f.showNegative;
+    });
+  }
+
+  void _dismissImagePrompt() => setState(() {
+    _imgSeq++;
+    _imgPrompt = null;
+    _imgFilled = null;
+  });
+
+  /// 没有预览图的类别(其他 / 无图的自定义类)也能读一张图里的词:
+  /// 只读,不留图。
+  void _readImageMenu() {
+    showAppSheet<void>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.image_outlined),
+              title: Text(context.l10n.upload),
+              onTap: () async {
+                Navigator.pop(sheet);
+                final f = await pickImageFile(context);
+                if (f == null || !mounted) return;
+                unawaited(_readImagePrompt(f.bytes));
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: Text(context.l10n.pickFromGallery),
+              onTap: () async {
+                Navigator.pop(sheet);
+                await _readFromHistory();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 同 [_pickFromHistory],只读词、不放进预览。
+  Future<void> _readFromHistory() async {
+    if (ref.read(galleryProvider).results.isEmpty) {
+      hintSnack(
+        context,
+        context.l10n.galleryNoImages,
+        icon: Icons.photo_library_outlined,
+      );
+      return;
+    }
+    final picked = (await showGalleryPicker(context)).firstOrNull;
+    if (picked == null || !mounted) return;
+    final bytes =
+        ref
+            .read(galleryProvider)
+            .results
+            .where((r) => r.id == picked)
+            .firstOrNull
+            ?.bytes ??
+        await ref.read(galleryImageProvider(picked).future);
+    if (!mounted) return;
+    if (bytes == null) {
+      hintSnack(
+        context,
+        context.l10n.readImageFailed,
+        icon: Icons.error_outline,
+      );
+      return;
+    }
+    unawaited(_readImagePrompt(bytes, historyId: picked));
+  }
+
+  /// 卡片 / 填好之后那一行 / 什么都没有,三态之间淡入上浮、高度顺滑过渡。
+  Widget _imagePromptSlot() {
+    final p = _imgPrompt, f = _imgFilled;
+    final Widget child;
+    if (f != null) {
+      child = Padding(
+        key: ValueKey('filled$_imgSeq'),
+        padding: const EdgeInsets.only(top: 8),
+        child: ImagePromptFilledRow(
+          count: f.count,
+          onUndo: _undoImagePrompt,
+          onDismiss: _dismissImagePrompt,
+        ),
+      );
+    } else if (p != null) {
+      child = Padding(
+        key: ValueKey('card$_imgSeq'),
+        padding: const EdgeInsets.only(top: 8),
+        child: ImagePromptCard(
+          prompt: p,
+          hasExisting: _positive.text.trim().isNotEmpty,
+          onApply: _applyImagePrompt,
+          onDismiss: _dismissImagePrompt,
+        ),
+      );
+    } else {
+      child = const SizedBox(key: ValueKey('none'), width: double.infinity);
+    }
+    return AnimatedSize(
+      duration: Motion.reduced(context) ? Duration.zero : Motion.medium,
+      curve: Motion.emphasized,
+      alignment: Alignment.topCenter,
+      child: AnimatedSwitcher(
+        duration: Motion.medium,
+        reverseDuration: Motion.quick,
+        switchInCurve: Motion.emphasized,
+        switchOutCurve: Curves.easeIn,
+        transitionBuilder: FadeRise.transition(dy: .06),
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.topCenter,
+          children: [...previous, ?current],
+        ),
+        child: child,
+      ),
+    );
   }
 
   Future<void> _generateInto(List<int> indexes) async {
@@ -886,6 +1133,10 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
                   } else {
                     _slots[0].clear();
                   }
+                  // 图拿走了,读它得来的卡片也收起(已经填进去的字不动)
+                  _imgSeq++;
+                  _imgPrompt = null;
+                  _imgFilled = null;
                 });
               },
             ),
@@ -1358,6 +1609,12 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
               )
             else
               const Spacer(),
+            if (!_locked && !_hasPreview)
+              _miniAction(
+                Icons.image_search_outlined,
+                context.l10n.imagePromptReadImage,
+                _readImageMenu,
+              ),
             if (!_locked)
               _miniAction(
                 Icons.content_paste,
@@ -1366,6 +1623,7 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
               ),
           ],
         ),
+        if (!_locked) _imagePromptSlot(),
         const SizedBox(height: 8),
         TextField(
           controller: _positive,
@@ -1489,9 +1747,9 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
     trailing: _rowValue(
       _models.isEmpty
           ? kGenericModelLabel
-          : normalizeArtistModels(
-              _models.toList(),
-            ).map(artistModelShort).join(' · '),
+          : normalizeArtistModels(_models.toList())
+                .map(artistModelShort)
+                .join(' · '),
     ),
   );
 

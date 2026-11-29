@@ -2159,5 +2159,24 @@
   "bgTasksRunning": "{n} 项任务进行中",
   "@bgTasksRunning": {"placeholders": {"n": {"type": "int"}}},
   "bgWorkDone": "已完成",
-  "loopIntroContinued": "按当前参数一张接一张地出图,种子留空就每张随机。中途出错会自动停下;切到后台也会接着出,进度显示在锁屏和灵动岛上,在那里也能停。"
+  "loopIntroContinued": "按当前参数一张接一张地出图,种子留空就每张随机。中途出错会自动停下;切到后台也会接着出,进度显示在锁屏和灵动岛上,在那里也能停。",
+
+  "imagePromptFound": "图里读到提示词",
+  "imagePromptWhole": "整段",
+  "imagePromptFromHistory": "图库记录",
+  "imagePromptTapHint": "点词可以去掉不要的",
+  "imagePromptPresetStripped": "已去掉质量词「{name}」",
+  "@imagePromptPresetStripped": {"placeholders": {"name": {"type": "String"}}},
+  "imagePromptConverted": "已转成 NAI 权重写法",
+  "imagePromptWithNegative": "连负面一起 · {n} 个词",
+  "@imagePromptWithNegative": {"placeholders": {"n": {"type": "int"}}},
+  "imagePromptFillN": "填入 {n} 个词",
+  "@imagePromptFillN": {"placeholders": {"n": {"type": "int"}}},
+  "imagePromptAppend": "追加",
+  "imagePromptShowAll": "展开全部 {n} 个",
+  "@imagePromptShowAll": {"placeholders": {"n": {"type": "int"}}},
+  "imagePromptFilled": "已从图里填入 {n} 个词",
+  "@imagePromptFilled": {"placeholders": {"n": {"type": "int"}}},
+  "imagePromptNone": "这张图没带提示词",
+  "imagePromptReadImage": "读图"
 }

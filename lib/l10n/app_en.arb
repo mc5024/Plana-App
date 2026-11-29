@@ -1797,5 +1797,24 @@
   "bgPercent": "{pct}% done",
   "bgTasksRunning": "{n} tasks running",
   "bgWorkDone": "Done",
-  "loopIntroContinued": "Generates image after image with the current settings; leave the seed empty for a random one each time. Stops on errors. Keeps going when you leave the app — progress shows on the Lock Screen and in the Dynamic Island, where you can also stop it."
+  "loopIntroContinued": "Generates image after image with the current settings; leave the seed empty for a random one each time. Stops on errors. Keeps going when you leave the app — progress shows on the Lock Screen and in the Dynamic Island, where you can also stop it.",
+
+  "imagePromptFound": "Prompt found in image",
+  "imagePromptWhole": "Whole prompt",
+  "imagePromptFromHistory": "Gallery record",
+  "imagePromptTapHint": "Tap a tag to leave it out",
+  "imagePromptPresetStripped": "Quality preset “{name}” removed",
+  "@imagePromptPresetStripped": {"placeholders": {"name": {"type": "String"}}},
+  "imagePromptConverted": "Weights converted to NAI syntax",
+  "imagePromptWithNegative": "Include negative · {n} tags",
+  "@imagePromptWithNegative": {"placeholders": {"n": {"type": "int"}}},
+  "imagePromptFillN": "Fill in {n} tags",
+  "@imagePromptFillN": {"placeholders": {"n": {"type": "int"}}},
+  "imagePromptAppend": "Append",
+  "imagePromptShowAll": "Show all {n}",
+  "@imagePromptShowAll": {"placeholders": {"n": {"type": "int"}}},
+  "imagePromptFilled": "Filled in {n} tags from the image",
+  "@imagePromptFilled": {"placeholders": {"n": {"type": "int"}}},
+  "imagePromptNone": "This image has no prompt in it",
+  "imagePromptReadImage": "From image"
 }
