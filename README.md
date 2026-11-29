@@ -24,7 +24,8 @@
 - **提示词编辑器** 专为移动端设计的独占全屏编辑页,底部自动弹出补全候选;正文支持文本与芯片两种显示形态,
   权重面板提供权重增减与清除、复制、禁用、删除及 SD 语法转换
 
-- **标签补全与翻译** 支持中英文搜词与搜角色,候选附 Danbooru 摘要与别名,标签自动翻译
+- **标签补全与翻译** 支持中英文搜词与搜角色,输中文或拼音(`yinfa` / `yf`)也能联想出英文 tag,
+  本地词库离线秒出,再并进 DanbooruSearch 的在线语义搜索;候选附中文释义、热度、Danbooru 摘要与别名,标签自动翻译
 
 - **后台生成(Android)** 退至后台继续出图不中断,进度常驻通知栏,并适配灵动岛与状态栏胶囊(Android 16)
 
@@ -143,7 +144,8 @@ NAI 5 载荷契约、Argon2id 派生均由参考向量钉住,改动对不上即�
 |---|---|
 | [Danbooru](https://danbooru.donmai.us/) | 标签体系与别名数据 |
 | [Auto-NovelAI-Refactor](https://github.com/zhulinyv/Auto-NovelAI-Refactor) · zhulinyv | 离线补全词库(`assets/danbooru.tsv`,随包分发)的标签表、热度、类目与中文译名,取自其 `danbooru_tags_full_zh.csv`(GPL-3.0) |
-| [DanbooruSearchOnline](https://github.com/SuzumiyaAkizuki/DanbooruSearchOnline) · SuzumiyaAkizuki | 补全的在线中文搜词、译名与一句话简介 |
+| [DanbooruSearchOnline](https://github.com/SuzumiyaAkizuki/DanbooruSearchOnline) · SuzumiyaAkizuki | 补全的在线中文语义搜词(直接问其 [Hugging Face 实例](https://huggingface.co/spaces/SAkizuki/DanbooruSearch),后端代理兜底)、译名与一句话简介;离线词库的中文同义叫法(`assets/danbooru_zh.tsv`,随包分发)也取自其建库产物(GPL-3.0) |
+| [pypinyin](https://github.com/mozillazg/python-pinyin) · mozillazg | 拼音联想的汉字常用读音(`assets/zh_pinyin.tsv`,随包分发)(MIT) |
 | [quicktagcloud](https://novelai.quicktagcloud.com/) | 法典图鉴的全部数据(词条 / 画师串 / 合集 / 例图)。只读接入,数据不随包分发,本应用不修改也不发布法典内容,所有内容归原作者所有 |
 | [@huggingface/tokenizers](https://github.com/huggingface/tokenizers) | T5 分词器移植的参照实现 |
 | [nai5-prompting](https://github.com/Miint-Sunny/nai5-prompting) · Miint-Sunny | AI 助手预设的漫画部分(`assets/prompts/nai5.json`,随包分发)(GPL-3.0) |

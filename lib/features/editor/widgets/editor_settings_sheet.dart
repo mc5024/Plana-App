@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/setting_row.dart';
 import '../../../core/util/haptics.dart';
+import '../data/danbooru_search.dart';
 import '../editor_settings.dart';
 import '../prompt_blacklist.dart';
 import '../../../l10n/l10n.dart';
@@ -44,6 +46,9 @@ class EditorSettingsSheet extends ConsumerWidget {
     final scheme = context.scheme;
     final s = ref.watch(editorSettingsProvider).value ?? const EditorSettings();
     final notifier = ref.read(editorSettingsProvider.notifier);
+    final ds =
+        ref.watch(danbooruSearchConfigProvider).value ??
+        const DanbooruSearchConfig();
 
     return Material(
       color: scheme.surfaceContainer,
@@ -161,6 +166,24 @@ class EditorSettingsSheet extends ConsumerWidget {
                           notifier.patch((c) => c.copyWith(entitySuggest: v)),
                     ),
                     SettingRow(
+                      icon: Icons.travel_explore,
+                      title: '在线语义联想',
+                      desc:
+                          '打中文时再问 DanbooruSearch，回来后并进本地词库的结果；'
+                          '断网或限流时只用本地',
+                      value: s.onlineTagSearch,
+                      enabled: s.enableCompletion,
+                      onChanged: (v) =>
+                          notifier.patch((c) => c.copyWith(onlineTagSearch: v)),
+                    ),
+                    _ActionRow(
+                      icon: Icons.key_outlined,
+                      title: 'DanbooruSearch Key',
+                      desc: _dsDesc(ds),
+                      enabled: s.enableCompletion && s.onlineTagSearch,
+                      onTap: () => _editDanbooruSearch(context, ref, ds),
+                    ),
+                    SettingRow(
                       icon: Icons.auto_fix_high,
                       title: context.l10n.autoComma,
                       desc: context.l10n.autoCommaDesc,
@@ -258,6 +281,106 @@ class EditorSettingsSheet extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  /// Key 那一行的说明:填没填、最近一次没问成是为什么。
+  static String _dsDesc(DanbooruSearchConfig ds) {
+    final why = switch (DanbooruSearchApi.lastProblem) {
+      DanbooruSearchProblem.keyRejected => '；Key 被拒，检查 Key 与 Client',
+      DanbooruSearchProblem.quota => '；今日额度已用完，北京时间零点恢复',
+      _ => '',
+    };
+    return ds.hasKey ? '已填，用自己的额度$why' : '可不填，默认用公共试用池（全网共享额度）$why';
+  }
+
+  Future<void> _editDanbooruSearch(
+    BuildContext context,
+    WidgetRef ref,
+    DanbooruSearchConfig current,
+  ) async {
+    final key = TextEditingController(text: current.apiKey);
+    final client = TextEditingController(text: current.client);
+    final saved = await showAppDialog<DanbooruSearchConfig>(
+      context: context,
+      useRootNavigator: true,
+      builder: (ctx) => AlertDialog(
+        title: const Text('DanbooruSearch Key'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                '不填也能用：走对方的公共试用池，全网无 Key 调用每天共用 '
+                '15000 点，搜一次 3 点，忙时排在持 Key 请求后面。\n'
+                '自己申请一把（Hugging Face 账号登录，个人默认 3000 点/日）'
+                '更稳。Client 要和申请时登记的一字不差。',
+              ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  icon: const Icon(Icons.open_in_new, size: 16),
+                  label: const Text('去申请'),
+                  onPressed: () => launchUrl(
+                    Uri.parse(kDanbooruSearchApplyUrl),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                ),
+              ),
+              TextField(
+                controller: key,
+                autocorrect: false,
+                enableSuggestions: false,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  labelText: 'API Key',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: client,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  labelText: 'Client',
+                  hintText: kDanbooruSearchDefaultClient,
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          if (current.hasKey)
+            TextButton(
+              onPressed: () =>
+                  Navigator.of(ctx).pop(const DanbooruSearchConfig()),
+              child: const Text('清除'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(
+              DanbooruSearchConfig(
+                apiKey: key.text.trim(),
+                client: client.text.trim(),
+              ),
+            ),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    key.dispose();
+    client.dispose();
+    if (saved == null) return;
+    await ref.read(danbooruSearchConfigProvider.notifier).set(saved);
   }
 
   Future<void> _editPromptBlacklist(
@@ -403,6 +526,7 @@ class _ActionRow extends StatelessWidget {
     required this.title,
     required this.desc,
     required this.onTap,
+    this.enabled = true,
   });
 
   final IconData icon;
@@ -410,13 +534,18 @@ class _ActionRow extends StatelessWidget {
   final String desc;
   final VoidCallback onTap;
 
+  /// 跟着所属开关置灰(同 [SettingRow.enabled])。
+  final bool enabled;
+
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: () {
-        Haptics.selection();
-        onTap();
-      },
+    final row = InkWell(
+      onTap: enabled
+          ? () {
+              Haptics.selection();
+              onTap();
+            }
+          : null,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 10, 14, 10),
         child: Row(
@@ -431,6 +560,11 @@ class _ActionRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+    return AnimatedOpacity(
+      duration: Motion.fast,
+      opacity: enabled ? 1 : .42,
+      child: row,
     );
   }
 }

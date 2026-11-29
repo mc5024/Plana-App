@@ -70,11 +70,13 @@ SOFTWARE.
 
 ## 随包分发的数据文件
 
-`assets/` 下有四份**非本项目创作**的数据,随 APK 一同分发:
+`assets/` 下有五份**非本项目创作**的数据,随 APK 一同分发:
 
 | 文件 | 出处 | 许可 |
 |---|---|---|
 | `danbooru.tsv` | 标签表、热度、类目与中文译名取自 [zhulinyv/Auto-NovelAI-Refactor](https://github.com/zhulinyv/Auto-NovelAI-Refactor) 的 `assets/danbooru_tags_full_zh.csv`,上游已不收录的少量旧 tag 沿用其早先的 `danbooru_e621_merged_with_zh.csv`;标签体系与别名归 [Danbooru](https://danbooru.donmai.us/) | 上游项目为 **GPL-3.0**,与本项目同许可,再分发合规 |
+| `danbooru_zh.tsv`(编进 `danbooru.tagidx`) | 中文联想用的同义叫法(「银发」→ white_hair),取自 [SAkizuki/DanbooruSearch](https://huggingface.co/spaces/SAkizuki/DanbooruSearch) 的 `origin_database/tags_enhanced.csv` 的 `cn_name` 列,由 `tool/import_zh_synonyms.dart` 导入 | 上游项目为 **GPL-3.0**,与本项目同许可,再分发合规 |
+| `zh_pinyin.tsv`(编进 `danbooru.tagidx`) | 拼音联想用的汉字常用读音,由 `tool/gen_zh_pinyin.py` 从 [pypinyin](https://github.com/mozillazg/python-pinyin) 的字音与词组数据统计生成 | **MIT** |
 | `t5_tokenizer.json` | NovelAI 的 T5 分词器词表,字节级原样拷贝 | 版权归 Anlatan;本项目仅为 token 计数而调用,不作他用 |
 | `models/censor_n.mlpackage` | 自动打码的检测模型,[deepghs/anime_censor_detection](https://huggingface.co/deepghs/anime_censor_detection) 的 `censor_detect_v1.0_n`。本项目只做了格式转换(PyTorch 权重 → Core ML,FP16,见 `tool/coreml/convert_censor.py`),**权重未经再训练** | **MIT**(权重仓库)。另见下方关于 YOLOv8 的说明 |
 | `prompts/nai5.json` 的 `comic_composition` / `mode_comic` 两段 | AI 助手预设的漫画部分,取自 [Miint-Sunny/nai5-prompting](https://github.com/Miint-Sunny/nai5-prompting) | 上游项目为 **GPL-3.0**,与本项目同许可,再分发合规 |

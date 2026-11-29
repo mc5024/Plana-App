@@ -692,16 +692,18 @@ class _EditorPageState extends ConsumerState<EditorPage>
         _query = word;
         _loading = true;
       });
-      var res = await ref.read(tagCompletionProvider).query(word);
-      // 实体建议关闭:只留标签行(引擎缓存不区分设置,出口过滤)
-      if (!_settings.entitySuggest) res = SuggestResult(tags: res.tags);
-      // 被后续输入/移光标取代,或光标已移出该词 → 丢弃这次结果
-      if (!mounted || gen != _queryGen || _queryWord() != word) return;
-      setState(() {
-        _loading = false;
-        _result = res;
-      });
-      _feedSuggestTranslation(res);
+      // 中文分两批到:本地词库的先出,在线语义搜索回来后换成合并后的
+      await for (var res in ref.read(tagCompletionProvider).watch(word)) {
+        // 实体建议关闭:只留标签行(引擎缓存不区分设置,出口过滤)
+        if (!_settings.entitySuggest) res = SuggestResult(tags: res.tags);
+        // 被后续输入/移光标取代,或光标已移出该词 → 丢弃这次结果
+        if (!mounted || gen != _queryGen || _queryWord() != word) return;
+        setState(() {
+          _loading = false;
+          _result = res;
+        });
+        _feedSuggestTranslation(res);
+      }
     });
   }
 
