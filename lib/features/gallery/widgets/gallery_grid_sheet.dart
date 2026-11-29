@@ -46,6 +46,7 @@ import '../share_pipeline.dart';
 import 'album_name_sheet.dart';
 import 'gallery_date_sheet.dart';
 import 'justified_grid.dart';
+import 'masonry_result_grid.dart';
 import 'result_badge_chip.dart';
 import 'result_thumb.dart';
 import 'stack_card.dart';
@@ -1119,62 +1120,66 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   /// 长按菜单、拖选的 MetaData 反查)必须逐条一致,写两遍迟早走岔。
   ///
   /// 缩略图本体还各带 5(描边 2.5 + 让位 2.5)的内缩,所以图与图之间实际留白 =
-  /// 这里的 gap + 10。等高行排布,见 [JustifiedGridLayout]。
-  Widget _gridSliver(List<ResultImage> items, String? selectedId) =>
-      SliverPadding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-        sliver: SliverGrid(
-          gridDelegate: _zoomDelegate(
-            (cols) =>
-                JustifiedGridDelegate(items, cols: cols, gap: 6, inset: 10),
-          ),
-          delegate: SliverChildBuilderDelegate((_, i) {
-            final r = items[i];
-            // 拖选靠命中路径反查这个 id,见 _idAt
-            return MetaData(
-              metaData: r.id,
-              child: _GridThumb(
-                result: r,
-                selected:
-                    !_picking && !_selecting && !_inTrash && r.id == selectedId,
-                picked: _selecting && _picked.contains(r.id),
-                selecting: _selecting,
-                // 回收站按删除时间分段,生成时刻不标
-                showTime: !_inTrash,
-                onTap: (from) {
-                  if (_selecting) {
-                    _toggle(r.id);
-                  } else if (_picking) {
-                    Navigator.of(context).pop([r.id]);
-                  } else if (_inTrash) {
-                    // 回收站里的图上不了画布,点一下就是抬起看看、恢复或彻底删除
-                    _thumbMenu(r.id, from);
-                  } else {
-                    // 胶片条跟到面板停的这本:两边不一致时,点的这张可能
-                    // 不在胶片条里,画布上就显示不出来。在收藏里点的:胶片条
-                    // 里有这张就不动,没有就回到全部相册。
-                    final browsing = ref.read(galleryBrowseAlbumProvider);
-                    final scope = _activeAlbumId != favoritesId
-                        ? _activeAlbumId
-                        : ref.read(albumsProvider).contains(browsing, r.id)
-                        ? browsing
-                        : null;
-                    if (browsing != scope) {
-                      ref.read(albumsProvider.notifier).browse(scope);
-                    }
-                    ref.read(galleryProvider.notifier).select(r.id);
-                    Navigator.of(context).pop();
-                  }
-                },
-                // 捏合期间也关:两指按住不动够 500ms 就会在其中一张上弹菜单
-                onLongPress: _selecting || _pinching || _picking
-                    ? null
-                    : (from) => _thumbMenu(r.id, from),
-              ),
-            );
-          }, childCount: items.length),
+  /// 这里的 gap + 10。手机等高行排布,见 [JustifiedGridLayout];iPad 屏宽,
+  /// 默认走瀑布流,见 [MasonryResultDelegate]。
+  Widget _gridSliver(List<ResultImage> items, String? selectedId) {
+    final masonry = galleryUsesMasonry(context);
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+      sliver: SliverGrid(
+        gridDelegate: _zoomDelegate(
+          (cols) => masonry
+              ? MasonryResultDelegate(items, cols: cols, gap: 6, inset: 10)
+              : JustifiedGridDelegate(items, cols: cols, gap: 6, inset: 10),
         ),
-      );
+        delegate: SliverChildBuilderDelegate((_, i) {
+          final r = items[i];
+          // 拖选靠命中路径反查这个 id,见 _idAt
+          return MetaData(
+            metaData: r.id,
+            child: _GridThumb(
+              result: r,
+              selected:
+                  !_picking && !_selecting && !_inTrash && r.id == selectedId,
+              picked: _selecting && _picked.contains(r.id),
+              selecting: _selecting,
+              // 回收站按删除时间分段,生成时刻不标
+              showTime: !_inTrash,
+              onTap: (from) {
+                if (_selecting) {
+                  _toggle(r.id);
+                } else if (_picking) {
+                  Navigator.of(context).pop([r.id]);
+                } else if (_inTrash) {
+                  // 回收站里的图上不了画布,点一下就是抬起看看、恢复或彻底删除
+                  _thumbMenu(r.id, from);
+                } else {
+                  // 胶片条跟到面板停的这本:两边不一致时,点的这张可能
+                  // 不在胶片条里,画布上就显示不出来。在收藏里点的:胶片条
+                  // 里有这张就不动,没有就回到全部相册。
+                  final browsing = ref.read(galleryBrowseAlbumProvider);
+                  final scope = _activeAlbumId != favoritesId
+                      ? _activeAlbumId
+                      : ref.read(albumsProvider).contains(browsing, r.id)
+                      ? browsing
+                      : null;
+                  if (browsing != scope) {
+                    ref.read(albumsProvider.notifier).browse(scope);
+                  }
+                  ref.read(galleryProvider.notifier).select(r.id);
+                  Navigator.of(context).pop();
+                }
+              },
+              // 捏合期间也关:两指按住不动够 500ms 就会在其中一张上弹菜单
+              onLongPress: _selecting || _pinching || _picking
+                  ? null
+                  : (from) => _thumbMenu(r.id, from),
+            ),
+          );
+        }, childCount: items.length),
+      ),
+    );
+  }
 
   /// 堆的封面墙:一堆一张卡。点一下进那一堆;多选态下点一下整堆全勾/全取消
   /// —— 封面墙这一层的「一个单位」就是一整堆,按单张勾在这里没有落点。

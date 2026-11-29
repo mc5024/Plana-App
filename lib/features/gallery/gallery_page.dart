@@ -10,8 +10,7 @@ import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/fade_rise.dart';
 import '../generate/generation_controller.dart';
-import '../generate/widgets/common.dart' show hintSnack, sharedAxisRoute;
-import '../local_gallery/local_gallery_page.dart';
+import '../generate/widgets/common.dart' show hintSnack;
 import '../inpaint/inpaint_overlay.dart';
 import '../shell/shell_state.dart';
 import 'albums/album_state.dart';
@@ -339,25 +338,6 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
               bytes: bridge,
               width: selected?.width ?? 0,
               height: selected?.height ?? 0,
-            ),
-          ),
-        // 本地图库是生成历史与外部导入作品的整理入口；放在画布顶部而不是
-        // 底部操作轨，避免和保存/重绘等对当前图片的动作混在一起。
-        if (!showGen)
-          Positioned(
-            top: 8,
-            right: 10,
-            child: Material(
-              color: context.scheme.surface.withValues(alpha: .9),
-              shape: const CircleBorder(),
-              elevation: 1.5,
-              child: IconButton(
-                tooltip: '本地图库',
-                icon: const Icon(Icons.folder_copy_outlined),
-                onPressed: () => Navigator.of(
-                  context,
-                ).push(sharedAxisRoute(const LocalGalleryPage())),
-              ),
             ),
           ),
         // 生成视角:预览层盖住分页画布。预览没有邻居语义,不参与翻页;
@@ -887,6 +867,7 @@ class _TabletHistoryRail extends StatelessWidget {
                   onPressed: onToggle,
                   icon: const Icon(Icons.chevron_left),
                 ),
+                const _AllWorksButton(),
                 const SizedBox(height: 8),
                 RotatedBox(
                   quarterTurns: 1,
@@ -917,6 +898,7 @@ class _TabletHistoryRail extends StatelessWidget {
                           ),
                         ),
                       ),
+                      const _AllWorksButton(),
                       IconButton(
                         tooltip: '收起历史记录',
                         onPressed: onToggle,
@@ -947,6 +929,20 @@ class _TabletHistoryRail extends StatelessWidget {
             ),
     );
   }
+}
+
+/// 历史栏上打开「全部作品」面板(相册、搜索、多选都在那里,iPad 上默认瀑布流)。
+/// 横屏平板没有胶片条,也就没有那颗「›」,入口放在这里。
+class _AllWorksButton extends StatelessWidget {
+  const _AllWorksButton();
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    key: const ValueKey('tablet-history-all-works'),
+    tooltip: '全部作品',
+    onPressed: () => showGalleryGrid(context),
+    icon: const Icon(Icons.grid_view_rounded, size: 21),
+  );
 }
 
 class _TabletHistoryItem extends StatelessWidget {
