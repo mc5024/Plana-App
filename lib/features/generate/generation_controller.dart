@@ -496,7 +496,7 @@ class GenerationNotifier extends Notifier<GenPool> {
       clearError: true,
     );
     if (firstOfBatch && !_inFlow) {
-      ref.read(shellIndexProvider.notifier).select(kTabGallery);
+      ref.read(shellIndexProvider.notifier).revealGallery();
     }
     final bg = BackgroundTask.begin('upscale');
     try {
@@ -753,7 +753,7 @@ class GenerationNotifier extends Notifier<GenPool> {
         !_inFlow &&
         !stay &&
         !ref.read(tabletWorkspaceProvider)) {
-      ref.read(shellIndexProvider.notifier).select(kTabGallery);
+      ref.read(shellIndexProvider.notifier).revealGallery();
     }
 
     // 直连挑号时逐把问这一单免不免费;null = 落在哪把上都要扣点(见 [_freeOn])。

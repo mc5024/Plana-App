@@ -34,6 +34,21 @@ void main() {
     expect(kGalleryMaxColumns, 5);
   });
 
+  test('平板图库页瀑布流列数:0 = 自动,往返一致,越界夹回', () {
+    expect(const UiPrefs().galleryWallColumns, 0);
+    final back = UiPrefs.fromJson(
+      jsonDecode(jsonEncode(const UiPrefs(galleryWallColumns: 6).toJson()))
+          as Map<String, dynamic>,
+    );
+    expect(back.galleryWallColumns, 6);
+    expect(UiPrefs.fromJson({'galleryWallColumns': 99}).galleryWallColumns, 8);
+    expect(UiPrefs.fromJson({'galleryWallColumns': 1}).galleryWallColumns, 2);
+    expect(UiPrefs.fromJson({'galleryWallColumns': 0}).galleryWallColumns, 0);
+    expect(UiPrefs.fromJson({'galleryWallColumns': -2}).galleryWallColumns, 0);
+    expect(UiPrefs.fromJson({'galleryWallColumns': 'x'}).galleryWallColumns, 0);
+    expect(UiPrefs.fromJson(const {}).galleryWallColumns, 0);
+  });
+
   test('灵感页列数按分类各记各的:往返一致,坏项只丢那一类', () {
     const p = UiPrefs(inspirationColumns: {'character': 3, 'artist': 1});
     final back = UiPrefs.fromJson(

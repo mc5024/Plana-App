@@ -27,6 +27,7 @@ class UiPrefs {
     this.galleryBrowseAlbum = '',
     this.gallerySaveAlbum = '',
     this.galleryColumns = 3,
+    this.galleryWallColumns = 0,
     this.inspirationColumns = const {},
     this.barImport = true,
     this.barLoop = true,
@@ -65,6 +66,11 @@ class UiPrefs {
   /// 图库网格的列数(双指捏合调,2~5)。与分组维度共用一个值 ——
   /// 系统相册也只有一个缩放档,分开记两份只会让人捏完切个分组又变回去。
   final int galleryColumns;
+
+  /// 横屏平板图库页整页瀑布流的列数(双指捏合调);0 = 没捏过,按页宽自动定。
+  /// 和全部作品面板的 [galleryColumns] 分开记:一边是整页宽,一边是 640 宽的弹层,
+  /// 同一个列数在两边的疏密差得太远。
+  final int galleryWallColumns;
 
   /// 灵感页网格的列数(双指捏合调),**每个分类记各的**,键是 `TagCategory` 的
   /// name,法典是 `codex`;缺键 = 那一类没捏过,用页面的默认列数。
@@ -108,6 +114,7 @@ class UiPrefs {
     String? galleryBrowseAlbum,
     String? gallerySaveAlbum,
     int? galleryColumns,
+    int? galleryWallColumns,
     Map<String, int>? inspirationColumns,
     bool? barImport,
     bool? barLoop,
@@ -132,6 +139,7 @@ class UiPrefs {
     galleryBrowseAlbum: galleryBrowseAlbum ?? this.galleryBrowseAlbum,
     gallerySaveAlbum: gallerySaveAlbum ?? this.gallerySaveAlbum,
     galleryColumns: galleryColumns ?? this.galleryColumns,
+    galleryWallColumns: galleryWallColumns ?? this.galleryWallColumns,
     inspirationColumns: inspirationColumns ?? this.inspirationColumns,
     barImport: barImport ?? this.barImport,
     barLoop: barLoop ?? this.barLoop,
@@ -154,6 +162,7 @@ class UiPrefs {
     'galleryBrowseAlbum': galleryBrowseAlbum,
     'gallerySaveAlbum': gallerySaveAlbum,
     'galleryColumns': galleryColumns,
+    'galleryWallColumns': galleryWallColumns,
     'inspirationColumns': inspirationColumns,
     'barImport': barImport,
     'barLoop': barLoop,
@@ -205,6 +214,14 @@ class UiPrefs {
             kGalleryMaxColumns,
           )
         : 3,
+    // 0 / 负数 = 没捏过(自动);其余夹进上下界
+    galleryWallColumns:
+        j['galleryWallColumns'] is num && (j['galleryWallColumns'] as num) > 0
+        ? (j['galleryWallColumns'] as num).toInt().clamp(
+            kGalleryWallMinColumns,
+            kGalleryWallMaxColumns,
+          )
+        : 0,
     // 逐键判型:某一类存坏了只丢那一类
     inspirationColumns: {
       if (j['inspirationColumns'] case final Map m)
@@ -238,6 +255,10 @@ class UiPrefs {
 /// 图库网格的列数上下界。1 列在 82% 高的弹层里没意义,6 列名字全是省略号。
 const kGalleryMinColumns = 2;
 const kGalleryMaxColumns = 5;
+
+/// 横屏平板图库页瀑布流的列数上下界(整页宽,比弹层能多放几列)。
+const kGalleryWallMinColumns = 2;
+const kGalleryWallMaxColumns = 8;
 
 const _key = 'ui_prefs';
 

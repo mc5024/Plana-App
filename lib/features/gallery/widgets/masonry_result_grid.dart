@@ -79,3 +79,64 @@ class MasonryResultDelegate extends SliverGridDelegate {
 const _kMaxCachedLayouts = 6;
 
 final _layouts = Expando<Map<(int, double, bool), MasonryGridLayout>>();
+
+/// 换列过渡的几何插值:每一格从 [from] 的位置连续走到 [to] 的位置(而不是整片
+/// 缩放再交叉淡化)。[t] 由调用方按曲线给 0..1。同相册面板的换档过渡。
+class GridMorphDelegate extends SliverGridDelegate {
+  const GridMorphDelegate(this.from, this.to, this.t);
+
+  final SliverGridDelegate from;
+  final SliverGridDelegate to;
+  final double t;
+
+  @override
+  SliverGridLayout getLayout(SliverConstraints constraints) => _MorphLayout(
+    from.getLayout(constraints),
+    to.getLayout(constraints),
+    t,
+  );
+
+  /// 过渡中每一帧 t 都在变,一律重排。
+  @override
+  bool shouldRelayout(GridMorphDelegate old) => true;
+}
+
+class _MorphLayout extends SliverGridLayout {
+  const _MorphLayout(this.a, this.b, this.t);
+
+  final SliverGridLayout a, b;
+  final double t;
+
+  double _l(double x, double y) => x + (y - x) * t;
+
+  @override
+  SliverGridGeometry getGeometryForChildIndex(int index) {
+    final ga = a.getGeometryForChildIndex(index);
+    final gb = b.getGeometryForChildIndex(index);
+    return SliverGridGeometry(
+      scrollOffset: _l(ga.scrollOffset, gb.scrollOffset),
+      crossAxisOffset: _l(ga.crossAxisOffset, gb.crossAxisOffset),
+      mainAxisExtent: _l(ga.mainAxisExtent, gb.mainAxisExtent),
+      crossAxisExtent: _l(ga.crossAxisExtent, gb.crossAxisExtent),
+    );
+  }
+
+  @override
+  double computeMaxScrollOffset(int childCount) => _l(
+    a.computeMaxScrollOffset(childCount),
+    b.computeMaxScrollOffset(childCount),
+  );
+
+  // 可见区间取两套布局的并集:插值后的位置夹在两者之间,取并集才不漏建边上那几格
+  @override
+  int getMinChildIndexForScrollOffset(double scrollOffset) => math.min(
+    a.getMinChildIndexForScrollOffset(scrollOffset),
+    b.getMinChildIndexForScrollOffset(scrollOffset),
+  );
+
+  @override
+  int getMaxChildIndexForScrollOffset(double scrollOffset) => math.max(
+    a.getMaxChildIndexForScrollOffset(scrollOffset),
+    b.getMaxChildIndexForScrollOffset(scrollOffset),
+  );
+}

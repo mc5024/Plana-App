@@ -19,11 +19,42 @@ final tabletWorkspaceProvider = NotifierProvider<TabletWorkspaceNotifier, bool>(
   TabletWorkspaceNotifier.new,
 );
 
+/// 有没有一次「带着要看的东西跳图库」还没被接走。横屏平板的图库页默认是整页
+/// 瀑布流,看到它就切到大图并接走(见 TabletGalleryTab);手机 / 竖屏没有瀑布流
+/// 那一层,跳过去本来就是大图,没人接也无妨 —— 离开图库时一并作废。
+///
+/// 用「待接走」而不是计数:图库页可能是被这一跳**第一次建出来**的,那时还没有
+/// 监听者,只有读得到的状态才不会漏。
+final galleryRevealProvider = NotifierProvider<GalleryRevealNotifier, bool>(
+  GalleryRevealNotifier.new,
+);
+
 class ShellIndexNotifier extends Notifier<int> {
   @override
   int build() => 0;
 
-  void select(int i) => state = i;
+  void select(int i) {
+    if (i != kTabGallery) ref.read(galleryRevealProvider.notifier).consume();
+    state = i;
+  }
+
+  /// 跳到图库并直接看大图。调用前把要看的那张选好(或打开重绘面板、
+  /// 把要跟随的任务入池)—— 这里只负责「别停在瀑布流」和切 tab。
+  void revealGallery() {
+    ref.read(galleryRevealProvider.notifier).request();
+    state = kTabGallery;
+  }
+}
+
+class GalleryRevealNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void request() => state = true;
+
+  void consume() {
+    if (state) state = false;
+  }
 }
 
 class TabletWorkspaceNotifier extends Notifier<bool> {
