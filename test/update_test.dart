@@ -1,11 +1,16 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:plana_app/core/store/app_stores.dart' show prefsStoreProvider;
 import 'package:plana_app/core/store/prefs_store.dart';
 import 'package:plana_app/features/update/release_notes.dart';
 import 'package:plana_app/features/update/update_service.dart';
+import 'package:plana_app/features/update/update_sheet.dart';
+import 'package:plana_app/l10n/app_localizations.dart';
 
 /// 更新判定的纯逻辑。错了不会崩,只会"永远不提示"或"反复提示已装的版本" ——
 /// 两种都是用户不会报、你也看不见的静默故障,所以钉在这里。
@@ -271,5 +276,73 @@ void main() {
     expect(b[3].text, '支持 `1.2::a::` 写法\n续一行');
     expect(b[4].text, '本次更新**旧版本**无法使用'); // 行内粗体留给渲染
     expect(b[5].marker, '1.');
+  });
+  group('跳过这个版本', () {
+    late Directory tmp;
+    setUp(() => tmp = Directory.systemTemp.createTempSync('plana_skip'));
+    tearDown(() => tmp.deleteSync(recursive: true));
+
+    GithubRelease rel(String tag) => GithubRelease(
+      tag: tag,
+      name: 'Plana App iOS',
+      notes: '## 最近更新\n\n- 修了点东西',
+      url: 'https://github.com/x/y/releases/tag/$tag',
+      downloadUrl: 'https://github.com/x/y/releases/tag/$tag',
+      prerelease: false,
+    );
+
+    test('只跳过点过的那一版,更新的照常提醒', () async {
+      final prefs = PrefsStore.emptyForTest(tmp);
+      expect(isReleaseSkipped(prefs, rel('ios-v1.2.5-27')), isFalse);
+      await skipRelease(prefs, rel('ios-v1.2.5-27'));
+      expect(isReleaseSkipped(prefs, rel('ios-v1.2.5-27')), isTrue);
+      expect(isReleaseSkipped(prefs, rel('ios-v1.2.5-28')), isFalse);
+      // 跳过新的那版,旧记录被换掉
+      await skipRelease(prefs, rel('ios-v1.2.5-28'));
+      expect(isReleaseSkipped(prefs, rel('ios-v1.2.5-28')), isTrue);
+    });
+
+    testWidgets('卡上点「跳过这个版本」:记下、关卡;再查到同一版时注明已跳过', (t) async {
+      final prefs = PrefsStore.emptyForTest(tmp);
+      final release = rel('ios-v1.2.5-27');
+      late BuildContext ctx;
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [prefsStoreProvider.overrideWithValue(prefs)],
+          child: MaterialApp(
+            locale: const Locale('zh'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: Scaffold(
+              body: Builder(
+                builder: (c) {
+                  ctx = c;
+                  return const SizedBox();
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      const check = InstalledInfo(versionName: '1.2.5', versionCode: 26);
+      void open() =>
+          showUpdateSheet(ctx, UpdateCheck(installed: check, release: release));
+
+      open();
+      await t.pumpAndSettle();
+      expect(find.text('这个版本跳过了，启动时不会再弹'), findsNothing);
+      await t.tap(find.text('跳过这个版本'));
+      await t.pumpAndSettle();
+      expect(isReleaseSkipped(prefs, release), isTrue);
+      expect(find.text('跳过这个版本'), findsNothing, reason: '点完卡就收起');
+      expect(find.text('已跳过这个版本，出了更新的再提醒你'), findsOneWidget);
+
+      // 关于页手动查,照样弹出来,只是注明一句、不再给跳过按钮
+      open();
+      await t.pumpAndSettle();
+      expect(find.text('这个版本跳过了，启动时不会再弹'), findsOneWidget);
+      expect(find.text('跳过这个版本'), findsNothing);
+      expect(find.text('下载新版'), findsOneWidget);
+    });
   });
 }

@@ -6445,4 +6445,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sameAsFrameOne => 'Same prompt as frame 1';
+
+  @override
+  String get skipThisVersion => 'Skip this version';
+
+  @override
+  String get versionSkipped => 'Skipped. You\'ll hear about the next version.';
+
+  @override
+  String get versionSkippedNote => 'Skipped, so it won\'t pop up on launch';
 }

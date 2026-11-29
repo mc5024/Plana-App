@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/store/app_stores.dart' show prefsStoreProvider;
 import '../../core/ui/app_modals.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/haptics.dart';
 import '../generate/widgets/common.dart' show hintSnack;
 import '../profile/widgets/settings_ui.dart';
 import 'release_notes.dart';
@@ -84,6 +88,9 @@ class _UpdateRowState extends ConsumerState<UpdateRow> {
 
 /// 新版本提示。只提示 + 交给浏览器打开下载地址(最新正式版是安装包直链),
 /// **应用自己不下载不安装** —— 那两步交给浏览器和系统。
+///
+/// 底下一颗「跳过这个版本」:点了这一版启动时不再自动弹,出了更新的版本照常提醒;
+/// 关于页手动检查不受影响,跳过过的会在卡上注明一句。
 Future<void> showUpdateSheet(BuildContext context, UpdateCheck check) {
   return showAppSheet<void>(
     context: context,
@@ -93,7 +100,7 @@ Future<void> showUpdateSheet(BuildContext context, UpdateCheck check) {
   );
 }
 
-class _UpdateSheet extends StatelessWidget {
+class _UpdateSheet extends ConsumerWidget {
   const _UpdateSheet({required this.release, required this.installed});
 
   final GithubRelease release;
@@ -116,9 +123,27 @@ class _UpdateSheet extends StatelessWidget {
     }
   }
 
+  void _skip(BuildContext context, WidgetRef ref) {
+    Haptics.selection();
+    // 内存里立刻生效,落盘在后台排着,不必等它再收卡
+    unawaited(skipRelease(ref.read(prefsStoreProvider), release));
+    hintSnack(
+      context,
+      context.l10n.versionSkipped,
+      icon: Icons.notifications_off_outlined,
+    );
+    Navigator.pop(context);
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = context.scheme;
+    final skipped = isReleaseSkipped(ref.read(prefsStoreProvider), release);
+    // 次要的几样:跳过这一版、去 GitHub 页。和主按钮分开,压低一档
+    final minor = TextButton.styleFrom(
+      foregroundColor: scheme.onSurfaceVariant,
+      visualDensity: VisualDensity.compact,
+    );
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
@@ -147,7 +172,13 @@ class _UpdateSheet extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          context.l10n.currentVersion(installed.versionName),
+                          // 同一版本号靠构建号分新旧(iOS 就是这样),只写版本号
+                          // 会是「新版本 1.2.5 (27) / 当前 1.2.5」,看不出差在哪
+                          context.l10n.currentVersion(
+                            installed.versionCode > 0
+                                ? '${installed.versionName} (${installed.versionCode})'
+                                : installed.versionName,
+                          ),
                           style: context.texts.bodySmall!.copyWith(
                             color: scheme.onSurfaceVariant,
                           ),
@@ -194,17 +225,57 @@ class _UpdateSheet extends StatelessWidget {
                   ),
                 ],
               ),
-              // 主按钮是后端直链时,留一个去 GitHub Release 页的入口
-              if (release.downloadUrl != release.url) ...[
-                const SizedBox(height: 4),
-                Center(
-                  child: TextButton.icon(
-                    onPressed: () => _open(context, release.url),
-                    icon: const Icon(Icons.open_in_new, size: 16),
-                    label: Text(context.l10n.downloadOnGithub),
-                  ),
-                ),
-              ],
+              const SizedBox(height: 4),
+              Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 4,
+                children: [
+                  if (skipped)
+                    // 手动检查查到的、之前跳过的那一版:说一句为什么启动时没弹
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.notifications_off_outlined,
+                            size: 15,
+                            color: scheme.outline,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            context.l10n.versionSkippedNote,
+                            style: context.texts.labelMedium!.copyWith(
+                              color: scheme.outline,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    TextButton.icon(
+                      onPressed: () => _skip(context, ref),
+                      icon: const Icon(
+                        Icons.notifications_off_outlined,
+                        size: 16,
+                      ),
+                      label: Text(context.l10n.skipThisVersion),
+                      style: minor,
+                    ),
+                  // 主按钮是后端直链时,留一个去 GitHub Release 页的入口
+                  if (release.downloadUrl != release.url)
+                    TextButton.icon(
+                      onPressed: () => _open(context, release.url),
+                      icon: const Icon(Icons.open_in_new, size: 16),
+                      label: Text(context.l10n.downloadOnGithub),
+                      style: minor,
+                    ),
+                ],
+              ),
             ],
           ),
         ),

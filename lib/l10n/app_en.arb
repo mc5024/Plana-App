@@ -1754,5 +1754,8 @@
   "frameEachCount": "{n} images of this frame",
   "vsLastTurn": "Compared with last turn",
   "vsFrameOne": "Compared with frame 1",
-  "sameAsFrameOne": "Same prompt as frame 1"
+  "sameAsFrameOne": "Same prompt as frame 1",
+  "skipThisVersion": "Skip this version",
+  "versionSkipped": "Skipped. You'll hear about the next version.",
+  "versionSkippedNote": "Skipped, so it won't pop up on launch"
 }

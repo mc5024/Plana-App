@@ -327,3 +327,21 @@ bool shouldAutoCheck(
   if (last == null) return true;
   return DateTime.now().millisecondsSinceEpoch - last > interval.inMilliseconds;
 }
+
+// ── 跳过某个版本 ─────────────────────────────────────────────────────────
+
+const _kSkippedKey = 'update_skipped_tag';
+
+/// 用户在提示卡上点了「跳过这个版本」:记下这一版的 tag。
+///
+/// 只记一个 tag,不是「跳过所有不比它新的」:自动检查挑的永远是列表里最新的那一版,
+/// 出了更新的版本 tag 就不一样了,照常提醒。手动检查(关于页)不看这个记录。
+Future<void> skipRelease(PrefsStore prefs, GithubRelease release) async {
+  try {
+    await prefs.write(key: _kSkippedKey, value: release.tag);
+  } catch (_) {}
+}
+
+/// 这一版用户点过跳过吗。启动时的自动检查用它决定弹不弹。
+bool isReleaseSkipped(PrefsStore prefs, GithubRelease release) =>
+    prefs.get(_kSkippedKey) == release.tag;
