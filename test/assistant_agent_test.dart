@@ -12,15 +12,20 @@ import 'package:http/testing.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import 'package:plana_app/features/assistant/application/assistant_controller.dart';
+import 'package:plana_app/features/assistant/assistant_settings.dart'
+    show ThinkLevel;
 import 'package:plana_app/features/assistant/application/proposal_service.dart';
+import 'package:plana_app/features/assistant/domain/agent_event.dart';
 import 'package:plana_app/features/assistant/domain/agent_result.dart';
 import 'package:plana_app/features/assistant/domain/agent_scope.dart';
 import 'package:plana_app/features/assistant/domain/conversation.dart';
 import 'package:plana_app/features/assistant/domain/turn_request.dart';
+import 'package:plana_app/features/assistant/llm/llm_provider.dart';
 import 'package:plana_app/features/assistant/protocol/reply_parser.dart';
 import 'package:plana_app/features/assistant/runtime/local_runtime.dart';
 import 'package:plana_app/features/assistant/runtime/placeholders.dart';
 import 'package:plana_app/features/assistant/runtime/prompt_assets.dart';
+import 'package:plana_app/features/assistant/runtime/prompt_composer.dart';
 import 'package:plana_app/features/assistant/tools/ask_tool.dart';
 import 'package:plana_app/features/assistant/tools/tool_registry.dart';
 import 'package:plana_app/features/assistant/tools/tool_settings.dart';
@@ -43,6 +48,36 @@ PromptTexts _texts() =>
 
 Map<String, dynamic>? _draw(String body) =>
     parseReply('好的\n```nai_draw\n$body\n```', _texts()).draw;
+
+/// 记下每一跳的请求,按顺序回预设好的话(回完了就重复最后一句)。
+class _ScriptedLlm implements LlmProvider {
+  _ScriptedLlm(this.replies);
+
+  final List<String> replies;
+  final requests = <LlmRequest>[];
+
+  @override
+  LlmCapabilities get capabilities =>
+      const LlmCapabilities(streaming: false, thinking: false);
+
+  @override
+  String? thinkNote(ThinkLevel level) => null;
+
+  @override
+  Stream<LlmText> chat(
+    LlmRequest request, {
+    required http.Client client,
+    bool stream = true,
+    Duration? timeout,
+  }) async* {
+    requests.add(request);
+    final i = requests.length - 1;
+    yield (
+      text: replies[i < replies.length ? i : replies.length - 1],
+      reasoning: '',
+    );
+  }
+}
 
 void main() {
   group('尺寸怎么读', () {
@@ -291,6 +326,201 @@ void main() {
       expect(notes, contains('负面提示词'));
       expect(notes, contains('1024x1536'));
       expect(notes, contains('点数'));
+    });
+  });
+
+  group('提示词给不给 AI 看', () {
+    final canvas = GenerateState.initial().copyWith(
+      prompt: 'SECRET_POS, sunset',
+      negativePrompt: 'SECRET_NEG',
+      characters: const [
+        CharacterPrompt(id: 'c1', name: '初音', positive: 'hatsune_miku'),
+      ],
+      params: const GenParams(
+        model: 'nai-diffusion-4-5-full',
+        width: 1216,
+        height: 832,
+      ),
+    );
+
+    test('三档:隐藏的一定也算锁住,存读来回一致', () {
+      const s = ToolSettings(
+        lockedFields: {AgentField.negative, AgentField.size},
+        hiddenFields: {AgentField.positive},
+      );
+      expect(s.access(AgentField.positive), FieldAccess.hidden);
+      expect(s.access(AgentField.negative), FieldAccess.view);
+      expect(s.access(AgentField.characters), FieldAccess.edit);
+      expect(s.fieldOn(AgentField.positive), isFalse);
+      expect(s.locked, {
+        AgentField.positive,
+        AgentField.negative,
+        AgentField.size,
+      });
+      final back = ToolSettings.fromJson(s.toJson());
+      expect(back.hiddenFields, {AgentField.positive});
+      expect(back.lockedFields, {AgentField.negative, AgentField.size});
+      // 尺寸、连出没有「隐藏」这一档:手改出来的也不认
+      expect(
+        ToolSettings.fromJson(const {
+          'hiddenFields': ['size', 'negative'],
+        }).hiddenFields,
+        {AgentField.negative},
+      );
+    });
+
+    test('隐藏的内容不装进画布快照,只剩它们时等于没画布', () {
+      final snap = canvasSnapshotOf(
+        canvas,
+        hidden: const {AgentField.positive, AgentField.characters},
+      );
+      expect(snap.positive, isEmpty);
+      expect(snap.characters, isEmpty);
+      expect(snap.negative, 'SECRET_NEG');
+      expect(snap.hidden, {AgentField.positive, AgentField.characters});
+      expect(canvasHasContent(canvas, hidden: const {}), isTrue);
+      expect(canvasHasContent(canvas, hidden: kPromptFields.toSet()), isFalse);
+    });
+
+    test('画布块里隐藏的写「没给你看」,不写成空', () {
+      final block = canvasBlockOf(
+        canvasSnapshotOf(canvas, hidden: const {AgentField.positive}),
+        'intro',
+      );
+      expect(block, isNot(contains('SECRET_POS')));
+      expect(block, contains('positive: $kHiddenFieldMark'));
+      expect(block, contains('negative: SECRET_NEG'));
+      expect(block, contains('hatsune_miku'));
+      final noChars = canvasBlockOf(
+        canvasSnapshotOf(canvas, hidden: const {AgentField.characters}),
+        'intro',
+      );
+      expect(noChars, contains('characters: $kHiddenFieldMark'));
+      expect(noChars, isNot(contains('hatsune_miku')));
+    });
+
+    test('隐藏单独一句,锁定那句只列看得见的', () {
+      final notes = scopeNotes(
+        const AgentTurnRequest(
+          userText: '',
+          imageModel: 'nai_v45_full',
+          locked: {AgentField.positive, AgentField.negative},
+          hidden: {AgentField.positive},
+        ),
+        _texts(),
+      );
+      final locked = notes.firstWhere((n) => n.startsWith('[编辑范围]'));
+      final hidden = notes.firstWhere((n) => n.startsWith('[隐藏内容]'));
+      expect(locked, contains('负面提示词'));
+      expect(locked, isNot(contains('正面提示词')));
+      expect(hidden, contains('正面提示词'));
+      expect(hidden, isNot(contains('负面提示词')));
+      expect(hidden, contains('AI 能看、能改什么'));
+    });
+
+    test('正面锁着时出图块的 positive 可以空着 / 不写', () {
+      String reply(String body) => '好的\n```nai_draw\n$body\n```';
+      final empty = parseReply(
+        reply('{"positive": "", "negative": "lowres"}'),
+        _texts(),
+        positiveOptional: true,
+      ).draw!;
+      expect(empty['positive'], '');
+      expect(empty['negative'], 'lowres');
+      final missing = parseReply(
+        reply('{"negative": "lowres", "variants": [{"negative": "blurry"}]}'),
+        _texts(),
+        positiveOptional: true,
+      ).draw!;
+      expect(missing['positive'], '');
+      expect((missing['variants'] as List).single['negative'], 'blurry');
+      // 没锁照旧要模型补上
+      expect(
+        () => parseReply(reply('{"positive": ""}'), _texts()),
+        throwsA(isA<OutputFailure>()),
+      );
+    });
+
+    test('只改了负面也算出图', () {
+      expect(const AgentResult(negative: 'x', drew: true).hasDraw, isTrue);
+      expect(const AgentResult(negative: 'x').hasDraw, isFalse);
+    });
+
+    test('回带历史时抹掉隐藏的内容,存盘时照存', () {
+      const p = DrawProposal(
+        positive: 'SECRET_POS',
+        negative: 'ai negatives',
+        characters: [AgentCharacter(name: '初音', positive: 'SECRET_CHAR')],
+        variants: [
+          DrawProposal(
+            positive: 'SECRET_POS, smile',
+            characters: [AgentCharacter(name: '初音', positive: 'SECRET_CHAR')],
+          ),
+        ],
+        locked: {AgentField.positive, AgentField.characters},
+        hidden: {AgentField.positive, AgentField.characters},
+      );
+      final replay = jsonEncode(p.toDrawJson());
+      expect(replay, isNot(contains('SECRET')));
+      expect(replay, contains('ai negatives'));
+      final back = DrawProposal.fromJson(p.toJson());
+      expect(back.positive, 'SECRET_POS');
+      expect(back.characters.single.positive, 'SECRET_CHAR');
+      expect(back.hidden, {AgentField.positive, AgentField.characters});
+    });
+
+    test('隐藏的导入 / 生成时照创作页', () {
+      var i = 0;
+      final s = proposalSendState(
+        canvas,
+        const DrawProposal(
+          positive: 'whatever',
+          negative: 'ai negatives',
+          characters: [AgentCharacter(name: 'x', positive: 'x')],
+          locked: {AgentField.positive, AgentField.characters},
+          hidden: {AgentField.positive, AgentField.characters},
+        ),
+        SectionImport.main,
+        newId: () => 'p${i++}',
+      );
+      expect(s.prompt, 'SECRET_POS, sunset');
+      expect(s.negativePrompt, 'ai negatives');
+      expect(s.characters.single.id, 'c1');
+    });
+
+    test('跑一轮:隐藏的不进请求,正面留空不会被打回重写', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const hidden = {AgentField.positive, AgentField.negative};
+      final llm = _ScriptedLlm([
+        '换了个姿势\n```nai_draw\n'
+            '{"positive": "", "negative": "", "characters": '
+            '[{"name": "初音", "positive": "hatsune_miku, waving"}]}\n```',
+      ]);
+      AgentResult? result;
+      await for (final e
+          in LocalAgentRuntime(provider: llm, tools: const []).run(
+            AgentTurnRequest(
+              userText: '让她挥手',
+              imageModel: 'nai_v45_full',
+              canvas: canvasSnapshotOf(canvas, hidden: hidden),
+              locked: hidden,
+              hidden: hidden,
+              stream: false,
+            ),
+          )) {
+        if (e is AgentDone) result = e.result;
+      }
+      expect(llm.requests, hasLength(1));
+      final sent = [
+        llm.requests.single.system,
+        for (final m in llm.requests.single.messages) m.content,
+      ].join('\n');
+      expect(sent, isNot(contains('SECRET')));
+      expect(sent, contains(kHiddenFieldMark));
+      expect(sent, contains('[隐藏内容]'));
+      expect(sent, contains('hatsune_miku'));
+      expect(result!.hasDraw, isTrue);
+      expect(result.characters.single.positive, 'hatsune_miku, waving');
     });
   });
 

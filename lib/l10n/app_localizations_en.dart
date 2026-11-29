@@ -6230,11 +6230,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get toolReadWebpage => 'Read Webpage';
 
   @override
-  String get agentScopeTitle => 'What AI Can Change';
+  String get agentScopeTitle => 'What AI Can See and Change';
 
   @override
   String get agentScopeNote =>
-      'AI can read but not change what\'s off; import and generate keep your canvas as is';
+      'Whatever AI can\'t change stays as it is on your canvas when you import or generate';
 
   @override
   String get agentScopePositive => 'Positive Prompt';
@@ -6258,6 +6258,21 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get agentScopeBatchNote =>
       'AI can queue several images or variants; asks first if it costs Anlas';
+
+  @override
+  String get agentAccessEdit => 'Edit';
+
+  @override
+  String get agentAccessView => 'View';
+
+  @override
+  String get agentAccessHidden => 'Hide';
+
+  @override
+  String get agentAccessViewNote => 'AI can see it but not change it';
+
+  @override
+  String get agentAccessHiddenNote => 'Not sent to AI, and AI can\'t change it';
 
   @override
   String get webSearchSource => 'Search Provider';

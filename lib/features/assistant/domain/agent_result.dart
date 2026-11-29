@@ -50,6 +50,7 @@ class AgentResult {
     this.count = 1,
     this.variants = const [],
     this.ask,
+    this.drew = false,
   });
 
   /// 发给用户的正文。
@@ -78,7 +79,12 @@ class AgentResult {
   /// AI 这一轮反过来问用户的话;null = 没问。
   final AgentAsk? ask;
 
-  bool get hasDraw => positive.trim().isNotEmpty || characters.isNotEmpty;
+  /// 回复里有出图块。正面被锁或隐藏时模型可以把 positive 留空,光看内容会漏掉
+  /// 「只改了负面」这种轮次。
+  final bool drew;
+
+  bool get hasDraw =>
+      drew || positive.trim().isNotEmpty || characters.isNotEmpty;
 }
 
 /// AI 反过来问用户的一句话,可带几个候选答案(点一下就是回答)。

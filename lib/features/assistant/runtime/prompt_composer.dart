@@ -2,6 +2,7 @@
 /// 出图格式 → 工具清单 → 各工具按选项补的说明。
 library;
 
+import '../domain/agent_scope.dart' show AgentField;
 import '../domain/turn_request.dart';
 import '../presets/preset_rule.dart';
 
@@ -43,15 +44,26 @@ String composeSystemPrompt({
   for (final n in notes) n.trim(),
 ].where((s) => s.isNotEmpty).join('\n\n');
 
+/// 画布里设成「隐藏」的那一项写成这句。写「(空)」的话模型会以为真是空的,顺手给补上。
+const kHiddenFieldMark = '(用户没给你看)';
+
 /// 画布 → `[当前画面提示词]` 块,[intro] 是块前那句(见 texts.yaml 的 canvas_intro)。
+/// 隐藏的几样([CanvasSnapshot.hidden])只写一句 [kHiddenFieldMark],内容本来也没装进快照。
 String canvasBlockOf(CanvasSnapshot c, String intro) {
+  String text(AgentField f, String v) => c.hidden.contains(f)
+      ? kHiddenFieldMark
+      : v.trim().isEmpty
+      ? '(空)'
+      : v;
   final lines = <String>[
     intro,
     '[当前画面提示词]',
-    'positive: ${c.positive.trim().isEmpty ? "(空)" : c.positive}',
-    'negative: ${c.negative.trim().isEmpty ? "(空)" : c.negative}',
+    'positive: ${text(AgentField.positive, c.positive)}',
+    'negative: ${text(AgentField.negative, c.negative)}',
   ];
-  if (c.characters.isNotEmpty) {
+  if (c.hidden.contains(AgentField.characters)) {
+    lines.add('characters: $kHiddenFieldMark');
+  } else if (c.characters.isNotEmpty) {
     lines.add('characters:');
     for (final ch in c.characters) {
       lines.add('  - name: ${ch['name']}');

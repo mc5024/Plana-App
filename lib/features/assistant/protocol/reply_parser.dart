@@ -78,7 +78,14 @@ class OutputFailure implements Exception {
 /// 一条回复 → 正文 + 出图块。思考类标签和全部围栏(工具调用的也算)都从正文剥掉。
 ///
 /// 出图块取**最后一个**非空的:模型偶尔先写一版再改一版,后写的是它的结论。
-ParsedReply parseReply(String raw, PromptTexts texts) {
+///
+/// [positiveOptional]:正面被锁住 / 隐藏时为 true,positive 缺了、空着都收下(写回时
+/// 照创作页,模型写什么都不用);否则空的要它重写。
+ParsedReply parseReply(
+  String raw,
+  PromptTexts texts, {
+  bool positiveOptional = false,
+}) {
   final repairs = <String>[];
   var text = raw.replaceAll(_pairedTag, '').replaceAll(toolFence, '');
   Map<String, dynamic>? draw;
@@ -97,7 +104,9 @@ ParsedReply parseReply(String raw, PromptTexts texts) {
   }
   return ParsedReply(
     text.replaceAll(_halfTag, '').trim(),
-    draw == null ? null : checkDraw(draw, texts, repairs),
+    draw == null
+        ? null
+        : checkDraw(draw, texts, repairs, positiveOptional: positiveOptional),
     repairs,
   );
 }
@@ -205,16 +214,24 @@ String? _objectAt(String s, int start) {
 
 /// 出图块的结构校验。positive 缺了、角色分区没有 tag 这类修不动的让模型重写;
 /// 数组忘了拼、单个对象忘了套数组、position 写歪这类就地修。
+///
+/// [positiveOptional] 见 [parseReply]:这时 positive 缺了 / 类型不对一律当空串。
 Map<String, dynamic> checkDraw(
   Map<String, dynamic> spec,
   PromptTexts texts,
   List<String> repairs, {
   bool variant = false,
+  bool positiveOptional = false,
 }) {
   final fixed = Map<String, dynamic>.of(spec);
 
   final pos = _tagString(spec['positive']);
-  if (pos == null) {
+  if (pos == null && positiveOptional) {
+    if (spec.containsKey('positive') && spec['positive'] != null) {
+      repairs.add('positive 是 ${_jsonType(spec['positive'])},正面锁着,已当空串');
+    }
+    fixed['positive'] = '';
+  } else if (pos == null) {
     throw OutputFailure(
       spec.containsKey('positive')
           ? texts.get('draw_positive_type', {
@@ -222,12 +239,15 @@ Map<String, dynamic> checkDraw(
             })
           : texts.get('draw_no_positive'),
     );
+  } else {
+    if (spec['positive'] is! String) {
+      fixed['positive'] = pos;
+      repairs.add('positive 写成了数组,已拼成字符串');
+    }
+    if (pos.trim().isEmpty && !positiveOptional) {
+      throw OutputFailure(texts.get('draw_positive_empty'));
+    }
   }
-  if (spec['positive'] is! String) {
-    fixed['positive'] = pos;
-    repairs.add('positive 写成了数组,已拼成字符串');
-  }
-  if (pos.trim().isEmpty) throw OutputFailure(texts.get('draw_positive_empty'));
 
   if (spec.containsKey('negative')) {
     final neg = _tagString(spec['negative']);
@@ -297,7 +317,13 @@ Map<String, dynamic> checkDraw(
     chars = cleaned;
   }
   if (chars != null) fixed['characters'] = chars;
-  _checkExtras(fixed, texts, repairs, variant: variant);
+  _checkExtras(
+    fixed,
+    texts,
+    repairs,
+    variant: variant,
+    positiveOptional: positiveOptional,
+  );
   return fixed;
 }
 
@@ -308,6 +334,7 @@ void _checkExtras(
   PromptTexts texts,
   List<String> repairs, {
   required bool variant,
+  required bool positiveOptional,
 }) {
   final hadSize =
       fixed.containsKey('size') ||
@@ -372,7 +399,15 @@ void _checkExtras(
       ...m,
     };
     try {
-      out.add(checkDraw(merged, texts, repairs, variant: true));
+      out.add(
+        checkDraw(
+          merged,
+          texts,
+          repairs,
+          variant: true,
+          positiveOptional: positiveOptional,
+        ),
+      );
     } on OutputFailure {
       repairs.add('variants[$i] 写坏了,已跳过');
     }
