@@ -10677,6 +10677,474 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'读图'**
   String get imagePromptReadImage;
+
+  /// No description provided for @stAvgShort.
+  ///
+  /// In zh, this message translates to:
+  /// **'均 {v}'**
+  String stAvgShort(String v);
+
+  /// No description provided for @stWeekdayShort.
+  ///
+  /// In zh, this message translates to:
+  /// **'{d, select, 1{一} 2{二} 3{三} 4{四} 5{五} 6{六} 7{日} other{}}'**
+  String stWeekdayShort(String d);
+
+  /// No description provided for @stWeekdayLong.
+  ///
+  /// In zh, this message translates to:
+  /// **'{d, select, 1{周一} 2{周二} 3{周三} 4{周四} 5{周五} 6{周六} 7{周日} other{}}'**
+  String stWeekdayLong(String d);
+
+  /// No description provided for @stMonthShort.
+  ///
+  /// In zh, this message translates to:
+  /// **'{m}月'**
+  String stMonthShort(String m);
+
+  /// No description provided for @stCalendarPicked.
+  ///
+  /// In zh, this message translates to:
+  /// **'{date} {weekday} · {n} 张'**
+  String stCalendarPicked(String date, String weekday, String n);
+
+  /// No description provided for @stLess.
+  ///
+  /// In zh, this message translates to:
+  /// **'少'**
+  String get stLess;
+
+  /// No description provided for @stMore.
+  ///
+  /// In zh, this message translates to:
+  /// **'多'**
+  String get stMore;
+
+  /// No description provided for @stScopeGens.
+  ///
+  /// In zh, this message translates to:
+  /// **'{scope}生图'**
+  String stScopeGens(String scope);
+
+  /// No description provided for @stTrendDaily.
+  ///
+  /// In zh, this message translates to:
+  /// **'每日趋势'**
+  String get stTrendDaily;
+
+  /// No description provided for @stTrendHourly.
+  ///
+  /// In zh, this message translates to:
+  /// **'分时趋势'**
+  String get stTrendHourly;
+
+  /// No description provided for @stByImages.
+  ///
+  /// In zh, this message translates to:
+  /// **'张数'**
+  String get stByImages;
+
+  /// No description provided for @stByPoints.
+  ///
+  /// In zh, this message translates to:
+  /// **'点数'**
+  String get stByPoints;
+
+  /// No description provided for @stTip.
+  ///
+  /// In zh, this message translates to:
+  /// **'{when} · {images} 张 · {pts} 点'**
+  String stTip(String when, String images, String pts);
+
+  /// No description provided for @stYesterdayN.
+  ///
+  /// In zh, this message translates to:
+  /// **'昨天 {n} 张'**
+  String stYesterdayN(String n);
+
+  /// No description provided for @stVsLastWeek.
+  ///
+  /// In zh, this message translates to:
+  /// **'较上周同期'**
+  String get stVsLastWeek;
+
+  /// No description provided for @stVsLastMonth.
+  ///
+  /// In zh, this message translates to:
+  /// **'较上月同期'**
+  String get stVsLastMonth;
+
+  /// No description provided for @stPrevNone.
+  ///
+  /// In zh, this message translates to:
+  /// **'上期无记录'**
+  String get stPrevNone;
+
+  /// No description provided for @stPointsSpent.
+  ///
+  /// In zh, this message translates to:
+  /// **'点数消耗'**
+  String get stPointsSpent;
+
+  /// No description provided for @stUnitPts.
+  ///
+  /// In zh, this message translates to:
+  /// **'点'**
+  String get stUnitPts;
+
+  /// No description provided for @stPtsN.
+  ///
+  /// In zh, this message translates to:
+  /// **'{n} 点'**
+  String stPtsN(String n);
+
+  /// No description provided for @stByActiveDays.
+  ///
+  /// In zh, this message translates to:
+  /// **'按有出图的天算'**
+  String get stByActiveDays;
+
+  /// No description provided for @stByActiveSlots.
+  ///
+  /// In zh, this message translates to:
+  /// **'按有出图的时段算'**
+  String get stByActiveSlots;
+
+  /// No description provided for @stFreeImages.
+  ///
+  /// In zh, this message translates to:
+  /// **'免费张数'**
+  String get stFreeImages;
+
+  /// No description provided for @stShareOf.
+  ///
+  /// In zh, this message translates to:
+  /// **'占 {p}%'**
+  String stShareOf(String p);
+
+  /// No description provided for @stAvgPrice.
+  ///
+  /// In zh, this message translates to:
+  /// **'每张均价'**
+  String get stAvgPrice;
+
+  /// No description provided for @stPaidOnly.
+  ///
+  /// In zh, this message translates to:
+  /// **'只算付费的张'**
+  String get stPaidOnly;
+
+  /// No description provided for @stSampleNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'只统计了其中 {n} 张的明细'**
+  String stSampleNote(String n);
+
+  /// No description provided for @stModels.
+  ///
+  /// In zh, this message translates to:
+  /// **'模型分布'**
+  String get stModels;
+
+  /// No description provided for @stNoModelInfo.
+  ///
+  /// In zh, this message translates to:
+  /// **'这些记录没带模型信息'**
+  String get stNoModelInfo;
+
+  /// No description provided for @stAllFree.
+  ///
+  /// In zh, this message translates to:
+  /// **'全是免费档'**
+  String get stAllFree;
+
+  /// No description provided for @stOther.
+  ///
+  /// In zh, this message translates to:
+  /// **'其他'**
+  String get stOther;
+
+  /// No description provided for @stNoGensRange.
+  ///
+  /// In zh, this message translates to:
+  /// **'这段时间还没有出图,分布分析会在有记录后出现'**
+  String get stNoGensRange;
+
+  /// No description provided for @stCanvas.
+  ///
+  /// In zh, this message translates to:
+  /// **'画幅与参数'**
+  String get stCanvas;
+
+  /// No description provided for @stPortrait.
+  ///
+  /// In zh, this message translates to:
+  /// **'竖图'**
+  String get stPortrait;
+
+  /// No description provided for @stLandscape.
+  ///
+  /// In zh, this message translates to:
+  /// **'横图'**
+  String get stLandscape;
+
+  /// No description provided for @stSquare.
+  ///
+  /// In zh, this message translates to:
+  /// **'方图'**
+  String get stSquare;
+
+  /// No description provided for @stTopSizes.
+  ///
+  /// In zh, this message translates to:
+  /// **'常用分辨率'**
+  String get stTopSizes;
+
+  /// No description provided for @stAvgSteps.
+  ///
+  /// In zh, this message translates to:
+  /// **'平均 {n} 步'**
+  String stAvgSteps(String n);
+
+  /// No description provided for @stImg2imgShare.
+  ///
+  /// In zh, this message translates to:
+  /// **'图生图 / 重绘 {p}%'**
+  String stImg2imgShare(String p);
+
+  /// No description provided for @stCharRefShare.
+  ///
+  /// In zh, this message translates to:
+  /// **'角色参考 {p}%'**
+  String stCharRefShare(String p);
+
+  /// No description provided for @stHours.
+  ///
+  /// In zh, this message translates to:
+  /// **'出图时段'**
+  String get stHours;
+
+  /// No description provided for @stPeakHour.
+  ///
+  /// In zh, this message translates to:
+  /// **'最常在 {h} 点'**
+  String stPeakHour(String h);
+
+  /// No description provided for @stHourTip.
+  ///
+  /// In zh, this message translates to:
+  /// **'{from}–{to} · {n} 张'**
+  String stHourTip(String from, String to, String n);
+
+  /// No description provided for @stSpend.
+  ///
+  /// In zh, this message translates to:
+  /// **'点数去向'**
+  String get stSpend;
+
+  /// No description provided for @stSpendGen.
+  ///
+  /// In zh, this message translates to:
+  /// **'生成'**
+  String get stSpendGen;
+
+  /// No description provided for @stCalendar.
+  ///
+  /// In zh, this message translates to:
+  /// **'活跃日历'**
+  String get stCalendar;
+
+  /// No description provided for @stStreak.
+  ///
+  /// In zh, this message translates to:
+  /// **'连续 {n} 天'**
+  String stStreak(int n);
+
+  /// No description provided for @stCalendarSummary.
+  ///
+  /// In zh, this message translates to:
+  /// **'近 {weeks} 周活跃 {active} 天 · 最长连续 {longest} 天'**
+  String stCalendarSummary(int weeks, int active, int longest);
+
+  /// No description provided for @stAllTime.
+  ///
+  /// In zh, this message translates to:
+  /// **'累计'**
+  String get stAllTime;
+
+  /// No description provided for @stTotalImages.
+  ///
+  /// In zh, this message translates to:
+  /// **'累计生图'**
+  String get stTotalImages;
+
+  /// No description provided for @stTotalPts.
+  ///
+  /// In zh, this message translates to:
+  /// **'累计点数'**
+  String get stTotalPts;
+
+  /// No description provided for @stGalleryEntry.
+  ///
+  /// In zh, this message translates to:
+  /// **'图库分析'**
+  String get stGalleryEntry;
+
+  /// No description provided for @stGalleryEntrySub.
+  ///
+  /// In zh, this message translates to:
+  /// **'模型 · 尺寸 · 创作日历 · 常用词'**
+  String get stGalleryEntrySub;
+
+  /// No description provided for @stGalleryTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'图库分析'**
+  String get stGalleryTitle;
+
+  /// No description provided for @stRefresh.
+  ///
+  /// In zh, this message translates to:
+  /// **'刷新'**
+  String get stRefresh;
+
+  /// No description provided for @stLoadFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'统计加载失败'**
+  String get stLoadFailed;
+
+  /// No description provided for @stWorks.
+  ///
+  /// In zh, this message translates to:
+  /// **'作品'**
+  String get stWorks;
+
+  /// No description provided for @stStorage.
+  ///
+  /// In zh, this message translates to:
+  /// **'占用'**
+  String get stStorage;
+
+  /// No description provided for @stWithParams.
+  ///
+  /// In zh, this message translates to:
+  /// **'带参数'**
+  String get stWithParams;
+
+  /// No description provided for @stSavedToPhotos.
+  ///
+  /// In zh, this message translates to:
+  /// **'已存相册'**
+  String get stSavedToPhotos;
+
+  /// No description provided for @stFavorites.
+  ///
+  /// In zh, this message translates to:
+  /// **'收藏'**
+  String get stFavorites;
+
+  /// No description provided for @stImported.
+  ///
+  /// In zh, this message translates to:
+  /// **'外部导入'**
+  String get stImported;
+
+  /// No description provided for @stGenerated.
+  ///
+  /// In zh, this message translates to:
+  /// **'生成'**
+  String get stGenerated;
+
+  /// No description provided for @stSamplers.
+  ///
+  /// In zh, this message translates to:
+  /// **'采样器'**
+  String get stSamplers;
+
+  /// No description provided for @stTopTags.
+  ///
+  /// In zh, this message translates to:
+  /// **'常用词'**
+  String get stTopTags;
+
+  /// No description provided for @stTopTagsNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'按正向提示词统计,权重和括号已去掉'**
+  String get stTopTagsNote;
+
+  /// No description provided for @stCreationCalendar.
+  ///
+  /// In zh, this message translates to:
+  /// **'创作日历'**
+  String get stCreationCalendar;
+
+  /// No description provided for @stProcessing.
+  ///
+  /// In zh, this message translates to:
+  /// **'后期处理'**
+  String get stProcessing;
+
+  /// No description provided for @stUpscaled.
+  ///
+  /// In zh, this message translates to:
+  /// **'超分'**
+  String get stUpscaled;
+
+  /// No description provided for @stInpainted.
+  ///
+  /// In zh, this message translates to:
+  /// **'重绘'**
+  String get stInpainted;
+
+  /// No description provided for @stCensored.
+  ///
+  /// In zh, this message translates to:
+  /// **'打码'**
+  String get stCensored;
+
+  /// No description provided for @stWithChars.
+  ///
+  /// In zh, this message translates to:
+  /// **'多角色'**
+  String get stWithChars;
+
+  /// No description provided for @stWithVibes.
+  ///
+  /// In zh, this message translates to:
+  /// **'用了 Vibe'**
+  String get stWithVibes;
+
+  /// No description provided for @stAvgCfg.
+  ///
+  /// In zh, this message translates to:
+  /// **'平均 CFG {v}'**
+  String stAvgCfg(String v);
+
+  /// No description provided for @stNoGallery.
+  ///
+  /// In zh, this message translates to:
+  /// **'图库里还没有作品'**
+  String get stNoGallery;
+
+  /// No description provided for @stWorksN.
+  ///
+  /// In zh, this message translates to:
+  /// **'{n} 件'**
+  String stWorksN(String n);
+
+  /// No description provided for @stPrevPts.
+  ///
+  /// In zh, this message translates to:
+  /// **'上期同期 {n}'**
+  String stPrevPts(String n);
+
+  /// No description provided for @stPrevPtsToday.
+  ///
+  /// In zh, this message translates to:
+  /// **'昨天 {n}'**
+  String stPrevPtsToday(String n);
 }
 
 class _AppLocalizationsDelegate

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../core/store/ui_prefs.dart';
 
 import '../../core/auth/auth_mode.dart';
@@ -13,14 +14,22 @@ import 'day_detail_page.dart';
 import 'gallery_stats_page.dart';
 import 'key_ledger.dart';
 import 'platform_page.dart';
+import 'stats_breakdown.dart';
+import 'stats_charts.dart';
 import 'stats_providers.dart';
 import 'stats_widgets.dart';
 import 'wallet_page.dart';
 import '../../l10n/l10n.dart';
 
-/// 统计主页:右上角下拉切数据源(Bot 服务端 / 直连 Key 本机),
-/// 主体是纯数据——时间范围 + hero 大数字 + 随范围变化的可点趋势图
-/// + 六格指标;钱包与全平台统计各自二级页(都只在 Bot 下列出)。
+/// 统计主页:右上角下拉切数据源(Bot 服务端 / 直连 Key 本机)。
+///
+/// 自上而下:时间范围 → 概览(张数 + 点数 + 较上期同期 + 可点可拖的趋势柱)
+/// → 八格指标 → 明细分析(模型 / 画幅与参数 / 出图时段 / 点数去向 / 活跃日历
+/// / 累计)→ 钱包、全平台、图库分析入口。宽屏(iPad)明细卡排成两栏。
+///
+/// 明细分析按逐笔记录算:Bot 取 `/api/user/stats/calls`(单次最多 1000 条),
+/// Key 取本机留存的最近 [KeyLedgerStore.maxGens] 条。样本不全时卡上注明,
+/// 不把部分当整体。
 class StatsPage extends ConsumerStatefulWidget {
   const StatsPage({super.key});
 
@@ -28,8 +37,58 @@ class StatsPage extends ConsumerStatefulWidget {
   ConsumerState<StatsPage> createState() => _StatsPageState();
 }
 
-/// 趋势图柱区高度(加载占位与图表共用,保证两态等高)。
-const double _kChartH = 46;
+/// 一屏要用的数,Bot / Key 两套数据源各自填进来,下面的卡只认这一份。
+class _StatsData {
+  _StatsData({
+    required this.series,
+    required this.seriesLoading,
+    required this.images,
+    required this.pts,
+    required this.totalsLoading,
+    required this.prevImages,
+    required this.prevPts,
+    required this.sample,
+    required this.sampleLoading,
+    required this.free,
+    required this.avgPrice,
+    required this.v5,
+    required this.v5Pts,
+    required this.allImages,
+    required this.allPts,
+    required this.allV5,
+    required this.allFree,
+    required this.allLoading,
+    this.spend,
+    this.days,
+  });
+
+  final List<TrendPoint> series;
+  final bool seriesLoading;
+  final int? images;
+  final int? pts;
+  final bool totalsLoading;
+
+  /// 上期同期张数;null = 拿不到可比的数。
+  final int? prevImages;
+  final int? prevPts;
+  final UsageSample? sample;
+  final bool sampleLoading;
+  final int? free;
+  final double? avgPrice;
+  final int? v5;
+  final int? v5Pts;
+  final int? allImages;
+  final int? allPts;
+  final int? allV5;
+  final int? allFree;
+  final bool allLoading;
+
+  /// 点数去向(仅 Key:生成 / Vibe 编码 / 超分)。
+  final ({int gen, int vibe, int ups})? spend;
+
+  /// 逐日张数(仅 Key,活跃日历用)。
+  final Map<String, int>? days;
+}
 
 class _StatsPageState extends ConsumerState<StatsPage> {
   late bool _bot;
@@ -40,6 +99,15 @@ class _StatsPageState extends ConsumerState<StatsPage> {
 
   /// 趋势图选中柱;换范围/换数据源都清空。
   int? _picked;
+
+  /// 出图时段图选中的小时。
+  int? _hourPicked;
+
+  /// 趋势图看点数(否则看张数)。
+  bool _trendPts = false;
+
+  /// 模型分布按点数算(否则按张数)。
+  bool _modelPts = false;
 
   @override
   void initState() {
@@ -55,6 +123,7 @@ class _StatsPageState extends ConsumerState<StatsPage> {
     setState(() {
       _range = v;
       _picked = null;
+      _hourPicked = null;
     });
   }
 
@@ -67,16 +136,12 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       appBar: AppBar(
         title: Text(context.l10n.stats),
         actions: [
-          IconButton(
-            tooltip: '图库分析',
-            icon: const Icon(Icons.bar_chart_outlined),
-            onPressed: () => _push(const GalleryStatsPage()),
-          ),
           _ModePill(
             bot: _bot,
             onChanged: (v) => setState(() {
               _bot = v;
               _picked = null;
+              _hourPicked = null;
             }),
           ),
           const SizedBox(width: 14),
@@ -84,386 +149,1024 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       ),
       body: ListenableBuilder(
         listenable: ledger.rev,
-        builder: (context, _) {
-          final children = <Widget>[
-            RangeChips(range: _range, onChanged: _setRange),
-            const SizedBox(height: 14),
-          ];
+        builder: (context, _) => LayoutBuilder(
+          builder: (context, box) {
+            final wide = box.maxWidth >= 720;
+            final pad = wide ? 24.0 : 14.0;
+            return RefreshIndicator(
+              onRefresh: () async {
+                ref.invalidate(userStatsProvider);
+                ref.invalidate(userStatsAllProvider);
+                ref.invalidate(userDailyProvider);
+                ref.invalidate(walletSummaryProvider);
+                ref.invalidate(platformHourlyProvider);
+                ref.invalidate(rangeCallsProvider);
+                ref.invalidate(prevPeriodProvider);
+              },
+              child: ListView(
+                padding: EdgeInsets.fromLTRB(pad, 8, pad, 28),
+                children: [
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1180),
+                      // 换数据源整页重新错落入场;换范围只让数字和图形过渡
+                      child: KeyedSubtree(
+                        key: ValueKey(_bot),
+                        child: _body(context, wide, session != null),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
 
-          if (_bot && session == null) {
-            children.add(StatsCard(child: Text(context.l10n.notAvailableYet)));
-          } else {
-            children.addAll(_dataSection(context));
-          }
-          // 钱包(服务端计费)与全平台大盘都只对 Bot 有意义,Key 模式不列
-          if (_bot) {
-            if (session != null) {
-              children.add(const SizedBox(height: 12));
-              children.add(_walletEntry(context));
-            }
-            children.add(const SizedBox(height: 10));
-            children.add(_platformEntry(context));
-          }
+  Widget _body(BuildContext context, bool wide, bool hasSession) {
+    var order = 0;
+    Widget s(Widget w) => StaggerIn(index: order++, child: w);
 
-          return RefreshIndicator(
-            onRefresh: () async {
-              ref.invalidate(userStatsProvider);
-              ref.invalidate(userStatsAllProvider);
-              ref.invalidate(userDailyProvider);
-              ref.invalidate(walletSummaryProvider);
-              ref.invalidate(platformHourlyProvider);
-            },
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
-              children: children,
+    final range = Align(
+      alignment: Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: wide ? 380 : double.infinity),
+        child: SegmentSwitch<String>(
+          items: [for (final e in rangeLabels.entries) (e.key, e.value)],
+          value: _range,
+          onChanged: _setRange,
+        ),
+      ),
+    );
+
+    if (_bot && !hasSession) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          range,
+          const SizedBox(height: 14),
+          s(StatsCard(child: Text(context.l10n.notAvailableYet))),
+          const SizedBox(height: 12),
+          s(_entries(context, wide, hasSession)),
+        ],
+      );
+    }
+
+    final d = _bot ? _botData() : _keyData();
+    final cards = <Widget>[
+      ..._sampleCards(context, d),
+      if (d.spend != null && _spendTotal(d.spend!) > 0) _spendCard(context, d),
+      if (d.days != null) _calendarCard(context, d.days!),
+      _allTimeCard(context, d),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        range,
+        const SizedBox(height: 14),
+        s(_heroCard(context, d, wide)),
+        const SizedBox(height: 12),
+        s(_metrics(context, d)),
+        const SizedBox(height: 12),
+        TwoColumn(wide: wide, children: [for (final c in cards) s(c)]),
+        const SizedBox(height: 12),
+        s(_entries(context, wide, hasSession)),
+      ],
+    );
+  }
+
+  // ── 数据 ────────────────
+
+  _StatsData _botData() {
+    final stAsync = ref.watch(userStatsProvider(_range));
+    final st = stAsync.value;
+    final dailyAsync = ref.watch(userDailyProvider(_range));
+    final sampleAsync = ref.watch(rangeCallsProvider(_range));
+    final sample = sampleAsync.value;
+    final prev = ref.watch(prevPeriodProvider(_range)).value;
+    final allAsync = ref.watch(userStatsAllProvider);
+    final all = allAsync.value;
+    return _StatsData(
+      series: _series(),
+      seriesLoading: dailyAsync.isLoading,
+      images: st?.imageCalls,
+      pts: st?.pointsSpent,
+      totalsLoading: stAsync.isLoading,
+      prevImages: prev?.images,
+      prevPts: prev?.pts,
+      sample: sample,
+      sampleLoading: sampleAsync.isLoading && sample == null,
+      free: sample?.breakdown.free,
+      avgPrice: sample?.breakdown.avgPtsPerPaid,
+      v5: st?.v5Calls,
+      v5Pts: st?.v5Points,
+      allImages: all?.imageCalls,
+      allPts: all?.pointsSpent,
+      allV5: all?.v5Calls,
+      allFree: null,
+      allLoading: allAsync.isLoading && all == null,
+    );
+  }
+
+  _StatsData _keyData() {
+    final ledger = ref.read(appStoresProvider).ledger;
+    final now = DateTime.now();
+    final sum = ledger.sumRange(_range);
+    final prevW = prevWindow(_range, now);
+    final curW = rangeWindow(_range, now);
+    final gens = ledger.gensInWindow(curW.start, curW.end);
+    final prevSum = ledger.sumWindow(prevW.start, prevW.end);
+    final paid = sum.images - sum.free;
+    return _StatsData(
+      series: _series(),
+      seriesLoading: false,
+      images: sum.images,
+      pts: sum.genPts + sum.vibePts + sum.upsPts,
+      totalsLoading: false,
+      prevImages: prevSum.images,
+      prevPts: prevSum.pts,
+      sample: UsageSample(
+        UsageBreakdown.of(gens.map(UsageRecord.fromKeyGen)),
+        truncated: gens.length < sum.images,
+      ),
+      sampleLoading: false,
+      free: sum.free,
+      avgPrice: paid <= 0 ? null : sum.genPts / paid,
+      v5: sum.v5,
+      v5Pts: sum.v5Pts,
+      allImages: ledger.totalImages,
+      allPts: ledger.totalPts,
+      allV5: ledger.totalV5,
+      allFree: ledger.totalFree,
+      allLoading: false,
+      spend: (gen: sum.genPts, vibe: sum.vibePts, ups: sum.upsPts),
+      days: {for (final e in ledger.days.entries) e.key: e.value.images},
+    );
+  }
+
+  int _spendTotal(({int gen, int vibe, int ups}) s) => s.gen + s.vibe + s.ups;
+
+  // ── 概览 + 趋势 ────────────────
+
+  Widget _heroCard(BuildContext context, _StatsData d, bool wide) {
+    final scheme = context.scheme;
+    final l10n = context.l10n;
+    final series = d.series;
+    final picked = _picked != null && _picked! < series.length
+        ? series[_picked!]
+        : null;
+    final big = mono(context, size: 38, weight: FontWeight.w700);
+
+    return StatsCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  l10n.stScopeGens(rangeLabels[_range]!),
+                  style: context.texts.labelLarge!.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              AnimatedSwitcher(
+                duration: Motion.fast,
+                switchInCurve: Motion.standard,
+                switchOutCurve: Motion.standard,
+                child: KeyedSubtree(
+                  key: ValueKey('$_range-${d.prevImages}-${d.images}'),
+                  child: _deltaChip(context, d),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          // 各槽位一律按最终文本的行高预留,数字到位时高度不变,页面不跳
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              if (d.totalsLoading && d.images == null)
+                SkeletonText(sample: '0,000', style: big, width: 110)
+              else if (d.images == null)
+                Text('—', style: big)
+              else
+                AnimatedCount(d.images!, style: big),
+              const SizedBox(width: 6),
+              Text(
+                l10n.unitImages,
+                style: context.texts.bodyMedium!.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          if (d.totalsLoading && d.pts == null)
+            SkeletonText(
+              sample: l10n.costPts('0,000'),
+              style: context.texts.labelMedium!,
+              width: 84,
+            )
+          else
+            Text(
+              l10n.costPts(d.pts == null ? '—' : fmtInt(d.pts!)),
+              style: context.texts.labelMedium!.copyWith(color: scheme.outline),
             ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Text(
+                _range == 'today' ? l10n.stTrendHourly : l10n.stTrendDaily,
+                style: context.texts.labelMedium!.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const Spacer(),
+              SizedBox(
+                width: 116,
+                child: SegmentSwitch<bool>(
+                  dense: true,
+                  items: [(false, l10n.stByImages), (true, l10n.stByPoints)],
+                  value: _trendPts,
+                  onChanged: (v) => setState(() => _trendPts = v),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          if (d.seriesLoading && series.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 30, bottom: 18),
+              child: SkeletonBox(
+                width: double.infinity,
+                height: wide ? 190 : 140,
+                radius: 10,
+              ),
+            )
+          else if (series.isEmpty)
+            SizedBox(
+              height: 120,
+              child: Center(
+                child: Text(
+                  l10n.noData,
+                  style: context.texts.labelSmall!.copyWith(
+                    color: scheme.outline,
+                  ),
+                ),
+              ),
+            )
+          else
+            BarTrend(
+              height: wide ? 190 : 140,
+              bars: _bars(series),
+              selected: _picked,
+              onSelect: (i) => setState(() => _picked = i),
+              tooltip: (i) => l10n.stTip(
+                series[i].full,
+                fmtInt(series[i].images),
+                fmtInt(series[i].pts),
+              ),
+            ),
+          // 选中某柱:下面展开那一格的明细入口;取消就收起
+          AnimatedSize(
+            duration: Motion.reduced(context) ? Duration.zero : Motion.medium,
+            curve: Motion.emphasized,
+            alignment: Alignment.topCenter,
+            child: picked == null
+                ? const SizedBox(width: double.infinity)
+                : _pickedRow(context, series, picked),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 较上期同期。今日档不算百分比:拿还没过完的今天比整天的昨天没意义,
+  /// 只把昨天的数摆出来当参照。
+  Widget _deltaChip(BuildContext context, _StatsData d) {
+    final l10n = context.l10n;
+    final prev = d.prevImages;
+    final cur = d.images;
+    if (prev == null || cur == null) return const SizedBox.shrink();
+    if (_range == 'today') {
+      return _Chip(icon: Icons.history, text: l10n.stYesterdayN(fmtInt(prev)));
+    }
+    final label = _range == 'week' ? l10n.stVsLastWeek : l10n.stVsLastMonth;
+    if (prev == 0) {
+      if (cur == 0) return const SizedBox.shrink();
+      return _Chip(
+        icon: Icons.north_east,
+        text: '$label · ${l10n.stPrevNone}',
+        up: true,
+      );
+    }
+    final pct = ((cur - prev) / prev * 100).round();
+    return _Chip(
+      icon: pct > 0
+          ? Icons.north_east
+          : pct < 0
+          ? Icons.south_east
+          : Icons.remove,
+      text: pct == 0
+          ? '$label ${l10n.unchanged}'
+          : '$label ${pct > 0 ? '+' : ''}$pct%',
+      up: pct > 0,
+    );
+  }
+
+  List<BarDatum> _bars(List<TrendPoint> series) {
+    final now = DateTime.now();
+    final n = series.length;
+    // 「现在」落在哪根:今日档按小时(Bot 3 小时一段),周档按星期,月档是最后一根
+    final int nowIdx = switch (_range) {
+      'today' => n > 12 ? now.hour : now.hour ~/ 3,
+      'week' => now.weekday - 1,
+      _ => n - 1,
+    };
+    String axis(int i, TrendPoint p) {
+      switch (_range) {
+        case 'today':
+          return n > 12 ? (i % 6 == 0 ? p.label : '') : p.label;
+        case 'week':
+          return p.label;
+        default:
+          final day = i + 1;
+          if (day == 1 || day == n) return p.label;
+          return day % 5 == 0 && n - day >= 3 ? p.label : '';
+      }
+    }
+
+    return [
+      for (final (i, p) in series.indexed)
+        BarDatum(
+          value: (_trendPts ? p.pts : p.images).toDouble(),
+          label: axis(i, p),
+          future: i > nowIdx,
+          emphasize: i == nowIdx,
+        ),
+    ];
+  }
+
+  /// 选中某柱时的明细行:较上一格 + 两个当日明细入口(与指标格同版式,不跳版)。
+  Widget _pickedRow(
+    BuildContext context,
+    List<TrendPoint> series,
+    TrendPoint picked,
+  ) {
+    final scheme = context.scheme;
+    final i = series.indexOf(picked);
+    final prev = i > 0 ? series[i - 1] : null;
+    final delta = prev == null ? null : picked.images - prev.images;
+    final (:n, :loading) = _billedCount(picked);
+
+    return Column(
+      children: [
+        Divider(
+          height: 18,
+          thickness: .5,
+          color: scheme.outlineVariant.withValues(alpha: .5),
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: StatTile(
+                icon: delta == null || delta == 0
+                    ? Icons.remove
+                    : (delta > 0 ? Icons.north_east : Icons.south_east),
+                label: _range == 'today'
+                    ? context.l10n.vsPrevSlot
+                    : context.l10n.vsPrevDay,
+                value: delta == null
+                    ? '—'
+                    : (delta == 0
+                          ? context.l10n.unchanged
+                          : '${delta > 0 ? '+' : ''}${fmtInt(delta)}'),
+                suffix: delta == null || delta == 0
+                    ? null
+                    : context.l10n.unitImages,
+              ),
+            ),
+            Expanded(
+              child: _DetailEntry(
+                icon: _bot
+                    ? Icons.account_balance_wallet_outlined
+                    : Icons.toll_outlined,
+                label: _bot
+                    ? DayDetailMode.points.botTitle
+                    : DayDetailMode.points.title,
+                value: n == null ? null : fmtInt(n),
+                unit: context.l10n.unitTxns,
+                loading: loading,
+                onTap: () => _openDay(picked, DayDetailMode.points),
+              ),
+            ),
+            Expanded(
+              child: _DetailEntry(
+                icon: Icons.photo_library_outlined,
+                label: context.l10n.genDetails,
+                value: fmtInt(picked.images),
+                unit: context.l10n.unitImages,
+                onTap: () => _openDay(picked, DayDetailMode.gens),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+      ],
+    );
+  }
+
+  // ── 指标 ────────────────
+
+  Widget _metrics(BuildContext context, _StatsData d) {
+    final l10n = context.l10n;
+    final today = _range == 'today';
+    final series = d.series;
+    TrendPoint? peak;
+    var active = 0;
+    for (final p in series) {
+      if (peak == null || p.images > peak.images) peak = p;
+      if (p.images > 0) active++;
+    }
+    final peakOk = peak != null && peak.images > 0;
+    final sl = d.seriesLoading;
+    final tl = d.totalsLoading;
+    final images = d.images;
+    final pts = d.pts;
+    int? share(int? part, int? whole) =>
+        part == null || whole == null || whole <= 0
+        ? null
+        : (part * 100 / whole).round();
+    String? shareText(int? p) => p == null ? null : l10n.stShareOf('$p');
+
+    return CardGrid(
+      children: [
+        MetricCard(
+          icon: Icons.toll_outlined,
+          label: _bot ? l10n.stPointsSpent : l10n.estimatedSpend,
+          value: pts,
+          suffix: l10n.stUnitPts,
+          caption: d.prevPts == null
+              ? null
+              : (today
+                    ? l10n.stPrevPtsToday(fmtInt(d.prevPts!))
+                    : l10n.stPrevPts(fmtInt(d.prevPts!))),
+          loading: tl,
+        ),
+        MetricCard(
+          icon: Icons.calendar_today_outlined,
+          label: today ? l10n.activeSlots : l10n.activeDays,
+          value: series.isEmpty ? null : active,
+          suffix: series.isEmpty ? null : '/ ${series.length}',
+          progress: series.isEmpty ? null : active / series.length,
+          loading: sl,
+        ),
+        MetricCard(
+          icon: Icons.trending_up,
+          label: today ? l10n.peakSlot : l10n.peakDay,
+          value: peakOk ? peak.images : (sl ? null : 0),
+          suffix: l10n.unitImages,
+          caption: peakOk ? peak.full : null,
+          loading: sl,
+        ),
+        MetricCard(
+          icon: Icons.equalizer,
+          label: today ? l10n.avgPerSlot : l10n.avgPerDay,
+          value: active == 0
+              ? (sl ? null : 0)
+              : series.fold(0, (s, p) => s + p.images) / active,
+          suffix: l10n.unitImages,
+          caption: today ? l10n.stByActiveSlots : l10n.stByActiveDays,
+          loading: sl,
+        ),
+        MetricCard(
+          icon: Icons.redeem_outlined,
+          label: l10n.stFreeImages,
+          value: d.free,
+          suffix: l10n.unitImages,
+          caption: shareText(
+            share(d.free, _bot ? d.sample?.breakdown.total : images),
+          ),
+          loading: d.sampleLoading,
+        ),
+        MetricCard(
+          icon: Icons.sell_outlined,
+          label: l10n.stAvgPrice,
+          value: d.avgPrice,
+          format: (v) => v >= 100 ? fmtInt(v) : v.toStringAsFixed(1),
+          suffix: l10n.stUnitPts,
+          caption: l10n.stPaidOnly,
+          loading: d.sampleLoading,
+        ),
+        MetricCard(
+          icon: Icons.auto_awesome_outlined,
+          label: l10n.v5Gens,
+          value: d.v5,
+          suffix: l10n.unitImages,
+          caption: shareText(share(d.v5, images)),
+          loading: tl,
+        ),
+        MetricCard(
+          icon: Icons.toll,
+          label: l10n.v5Anlas,
+          value: d.v5Pts,
+          suffix: l10n.stUnitPts,
+          caption: shareText(share(d.v5Pts, pts)),
+          loading: tl,
+        ),
+      ],
+    );
+  }
+
+  // ── 明细分析 ────────────────
+
+  String? _sampleNote(BuildContext context, UsageSample s) =>
+      s.truncated ? context.l10n.stSampleNote(fmtInt(s.breakdown.total)) : null;
+
+  List<Widget> _sampleCards(BuildContext context, _StatsData d) {
+    if (d.sampleLoading) {
+      return [
+        SectionCard(
+          icon: Icons.donut_large_outlined,
+          title: context.l10n.stModels,
+          child: const SkeletonBox(
+            width: double.infinity,
+            height: 120,
+            radius: 10,
+          ),
+        ),
+        SectionCard(
+          icon: Icons.aspect_ratio,
+          title: context.l10n.stCanvas,
+          child: const SkeletonBox(
+            width: double.infinity,
+            height: 120,
+            radius: 10,
+          ),
+        ),
+      ];
+    }
+    final s = d.sample;
+    if (s == null) return const [];
+    if (s.breakdown.total == 0) {
+      return [
+        StatsCard(
+          child: Row(
+            children: [
+              const IconChip(Icons.insights_outlined),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  context.l10n.stNoGensRange,
+                  style: context.texts.bodySmall!.copyWith(
+                    color: context.scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ];
+    }
+    return [
+      _modelCard(context, s),
+      _canvasCard(context, s),
+      if (_range != 'today') _hoursCard(context, s),
+    ];
+  }
+
+  Widget _modelCard(BuildContext context, UsageSample s) {
+    final l10n = context.l10n;
+    final scheme = context.scheme;
+    final b = s.breakdown;
+    // 颜色跟着模型走(按张数排的名次),切「按点数」不换色
+    final ranked = b.models;
+    final head = ranked.take(kSeriesSlots).toList();
+    final tail = ranked.skip(kSeriesSlots);
+    final rows = <({String name, int count, int pts, Color color})>[
+      for (final (i, m) in head.indexed)
+        (
+          name: m.name,
+          count: m.count,
+          pts: m.pts,
+          color: context.seriesColor(i),
+        ),
+      if (tail.isNotEmpty)
+        (
+          name: l10n.stOther,
+          count: tail.fold(0, (a, m) => a + m.count),
+          pts: tail.fold(0, (a, m) => a + m.pts),
+          color: context.otherColor,
+        ),
+    ];
+    int v(({String name, int count, int pts, Color color}) r) =>
+        _modelPts ? r.pts : r.count;
+    final total = rows.fold(0, (a, r) => a + v(r));
+    final pcts = sharePercents([for (final r in rows) v(r)]);
+
+    final Widget body;
+    if (rows.isEmpty) {
+      body = Text(
+        l10n.stNoModelInfo,
+        style: context.texts.bodySmall!.copyWith(color: scheme.outline),
+      );
+    } else {
+      body = Row(
+        children: [
+          RingChart(
+            size: 118,
+            thickness: 13,
+            shares: [
+              for (final r in rows) (value: v(r).toDouble(), color: r.color),
+            ],
+            center: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_modelPts && total == 0)
+                  Text(
+                    l10n.stAllFree,
+                    style: context.texts.labelSmall!.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  )
+                else ...[
+                  AnimatedCount(
+                    total,
+                    style: mono(context, size: 17, weight: FontWeight.w700),
+                  ),
+                  Text(
+                    _modelPts ? l10n.stUnitPts : l10n.unitImages,
+                    style: context.texts.labelSmall!.copyWith(
+                      color: scheme.outline,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              children: [
+                for (final (i, r) in rows.indexed)
+                  LegendRow(
+                    color: r.color,
+                    name: r.name,
+                    value: fmtInt(v(r)),
+                    percent: pcts[i],
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    return SectionCard(
+      icon: Icons.donut_large_outlined,
+      title: l10n.stModels,
+      note: _sampleNote(context, s),
+      trailing: SizedBox(
+        width: 108,
+        child: SegmentSwitch<bool>(
+          dense: true,
+          items: [(false, l10n.stByImages), (true, l10n.stByPoints)],
+          value: _modelPts,
+          onChanged: (v) => setState(() => _modelPts = v),
+        ),
+      ),
+      child: body,
+    );
+  }
+
+  Widget _canvasCard(BuildContext context, UsageSample s) {
+    final l10n = context.l10n;
+    final scheme = context.scheme;
+    final b = s.breakdown;
+    final o = b.orientation;
+    final oTotal = o.values.fold(0, (a, n) => a + n);
+    final oPct = sharePercents([
+      o[Orientation3.portrait] ?? 0,
+      o[Orientation3.landscape] ?? 0,
+      o[Orientation3.square] ?? 0,
+    ]);
+    final sizes = b.sizes.take(4).toList();
+    final maxSize = sizes.isEmpty ? 0 : sizes.first.count;
+    final sizeTotal = b.sizes.fold(0, (a, n) => a + n.count);
+    final facts = <(IconData, String)>[
+      if (b.avgSteps case final st?)
+        (Icons.stairs_outlined, l10n.stAvgSteps(fmtInt(st))),
+      if (b.total > 0)
+        (
+          Icons.brush_outlined,
+          l10n.stImg2imgShare('${(b.img2img * 100 / b.total).round()}'),
+        ),
+      if (_bot && b.total > 0)
+        (
+          Icons.face_retouching_natural,
+          l10n.stCharRefShare('${(b.withCharRefs * 100 / b.total).round()}'),
+        ),
+    ];
+
+    return SectionCard(
+      icon: Icons.aspect_ratio,
+      title: l10n.stCanvas,
+      note: _sampleNote(context, s),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (oTotal > 0)
+            Row(
+              children: [
+                for (final (i, (kind, label)) in [
+                  (Orientation3.portrait, l10n.stPortrait),
+                  (Orientation3.landscape, l10n.stLandscape),
+                  (Orientation3.square, l10n.stSquare),
+                ].indexed) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  Expanded(
+                    child: OrientationCell(
+                      kind: kind,
+                      label: label,
+                      percent: oPct[i],
+                      count: o[kind] ?? 0,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          if (sizes.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text(
+              l10n.stTopSizes,
+              style: context.texts.labelSmall!.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 2),
+            for (final z in sizes)
+              RankRow(
+                name: z.name,
+                value: fmtInt(z.count),
+                fraction: maxSize == 0 ? 0 : z.count / maxSize,
+                trailing: sizeTotal == 0
+                    ? null
+                    : '${(z.count * 100 / sizeTotal).round()}%',
+              ),
+          ],
+          if (facts.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final (icon, text) in facts)
+                  FactChip(icon: icon, text: text),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _hoursCard(BuildContext context, UsageSample s) {
+    final l10n = context.l10n;
+    final b = s.breakdown;
+    final peak = b.peakHour;
+    String hh(int h) => '${h.toString().padLeft(2, '0')}:00';
+    return SectionCard(
+      icon: Icons.schedule_outlined,
+      title: l10n.stHours,
+      note: _sampleNote(context, s),
+      trailing: peak == null
+          ? null
+          : Text(
+              l10n.stPeakHour('$peak'),
+              style: context.texts.labelSmall!.copyWith(
+                color: context.scheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+      child: BarTrend(
+        height: 72,
+        showAverage: false,
+        bars: [
+          for (var h = 0; h < 24; h++)
+            BarDatum(
+              value: b.hours[h].toDouble(),
+              label: h % 6 == 0 ? '$h' : '',
+              emphasize: h == peak,
+            ),
+        ],
+        selected: _hourPicked,
+        onSelect: (i) => setState(() => _hourPicked = i),
+        tooltip: (h) =>
+            l10n.stHourTip(hh(h), hh((h + 1) % 24), fmtInt(b.hours[h])),
+      ),
+    );
+  }
+
+  Widget _spendCard(BuildContext context, _StatsData d) {
+    final l10n = context.l10n;
+    final s = d.spend!;
+    final rows = [
+      (l10n.stSpendGen, s.gen, context.seriesColor(0)),
+      (l10n.vibeEncoding, s.vibe, context.seriesColor(1)),
+      (l10n.upscale4x, s.ups, context.seriesColor(2)),
+    ];
+    final pcts = sharePercents([for (final r in rows) r.$2]);
+    return SectionCard(
+      icon: Icons.pie_chart_outline,
+      title: l10n.stSpend,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ShareBar(
+            shares: [
+              for (final r in rows) (value: r.$2.toDouble(), color: r.$3),
+            ],
+          ),
+          const SizedBox(height: 10),
+          for (final (i, r) in rows.indexed)
+            LegendRow(
+              color: r.$3,
+              name: r.$1,
+              value: fmtInt(r.$2),
+              percent: pcts[i],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _calendarCard(BuildContext context, Map<String, int> days) {
+    final l10n = context.l10n;
+    final now = DateTime.now();
+    final streak = streaksOf(days, now);
+    return SectionCard(
+      icon: Icons.calendar_month_outlined,
+      title: l10n.stCalendar,
+      // 连续一天不算「连续」,两天起才挂出来
+      trailing: streak.current < 2
+          ? null
+          : Text(
+              l10n.stStreak(streak.current),
+              style: context.texts.labelSmall!.copyWith(
+                color: context.scheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+      child: ActivityCalendar(
+        days: days,
+        now: now,
+        summary: (weeks) {
+          final today = DateTime(now.year, now.month, now.day);
+          final start = DateTime(
+            today.year,
+            today.month,
+            today.day - (now.weekday - 1) - 7 * (weeks - 1),
+          );
+          final from = KeyLedgerStore.dayKey(start);
+          final active = days.entries
+              .where((e) => e.value > 0 && e.key.compareTo(from) >= 0)
+              .length;
+          return l10n.stCalendarSummary(weeks, active, streak.longest);
+        },
+      ),
+    );
+  }
+
+  Widget _allTimeCard(BuildContext context, _StatsData d) {
+    final l10n = context.l10n;
+    final cells = <(String, int?, String)>[
+      (l10n.stTotalImages, d.allImages, l10n.unitImages),
+      (l10n.stTotalPts, d.allPts, l10n.stUnitPts),
+      (l10n.v5Gens, d.allV5, l10n.unitImages),
+      if (!_bot) (l10n.stFreeImages, d.allFree, l10n.unitImages),
+    ];
+    return SectionCard(
+      icon: Icons.all_inclusive,
+      title: l10n.stAllTime,
+      // 窄卡排两列(四个数一行挤不下),宽卡一行排开
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final cols = box.maxWidth < 420 ? 2 : cells.length;
+          final w = box.maxWidth / cols;
+          return Wrap(
+            runSpacing: 12,
+            children: [
+              for (final (label, v, unit) in cells)
+                SizedBox(
+                  width: w,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        height: 26,
+                        child: d.allLoading && v == null
+                            ? const Align(
+                                alignment: Alignment.centerLeft,
+                                child: SkeletonBox(width: 48, height: 14),
+                              )
+                            : FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.baseline,
+                                  textBaseline: TextBaseline.alphabetic,
+                                  children: [
+                                    if (v == null)
+                                      Text('—', style: mono(context, size: 18))
+                                    else
+                                      AnimatedCount(
+                                        v,
+                                        style: mono(
+                                          context,
+                                          size: 18,
+                                          weight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      unit,
+                                      style: context.texts.labelSmall!.copyWith(
+                                        color: context.scheme.outline,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.texts.labelSmall!.copyWith(
+                          color: context.scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
           );
         },
       ),
     );
   }
 
-  /// 首屏数据是否还在拉(Key 侧读本机账本,恒 false)。
-  bool get _loading =>
-      _bot &&
-      (ref.watch(userStatsProvider(_range)).isLoading ||
-          ref.watch(userDailyProvider(_range)).isLoading);
+  // ── 入口 ────────────────
 
-  /// hero(随选中改写)+ 裸排细柱,下接六格指标卡。
-  List<Widget> _dataSection(BuildContext context) {
-    final scheme = context.scheme;
-    final loading = _loading;
-    final series = _series();
-    final picked = _picked != null && _picked! < series.length
-        ? series[_picked!]
-        : null;
-
-    // 未选中:范围合计取服务端/账本口径(权威);选中:取该柱明细。
-    final int? images;
-    final int? pts;
-    if (picked != null) {
-      images = picked.images;
-      pts = picked.pts;
-    } else if (_bot) {
-      final st = ref.watch(userStatsProvider(_range)).value;
-      images = st?.imageCalls;
-      pts = st?.pointsSpent;
-    } else {
-      final sum = ref.read(appStoresProvider).ledger.sumRange(_range);
-      images = sum.images;
-      pts = sum.genPts + sum.vibePts + sum.upsPts;
-    }
-    final scope = picked?.full ?? rangeLabels[_range]!;
-
-    return [
-      // 各槽位一律按最终文本的行高预留(骨架用同 style 的透明样本撑高),
-      // 数字到位时高度不变,页面不跳。
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
-        children: [
-          if (loading && images == null)
-            SkeletonText(
-              sample: '0,000',
-              style: mono(context, size: 34, weight: FontWeight.w700),
-              width: 92,
-            )
-          else
-            Text(
-              images == null ? '—' : fmtInt(images),
-              style: mono(context, size: 34, weight: FontWeight.w700),
-            ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              context.l10n.imagesScopeSuffix(scope),
-              style: context.texts.bodyMedium!.copyWith(
-                color: picked != null
-                    ? scheme.primary
-                    : scheme.onSurfaceVariant,
-              ),
-            ),
+  Widget _entries(BuildContext context, bool wide, bool hasSession) {
+    final items = <Widget>[
+      // 钱包(服务端计费)与全平台大盘都只对 Bot 有意义,Key 模式不列
+      if (_bot && hasSession) _walletEntry(context),
+      if (_bot) _platformEntry(context),
+      _EntryCard(
+        icon: Icons.bar_chart_outlined,
+        title: context.l10n.stGalleryEntry,
+        subWidget: Text(
+          context.l10n.stGalleryEntrySub,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: context.texts.labelSmall!.copyWith(
+            color: context.scheme.onSurfaceVariant,
           ),
-        ],
-      ),
-      Padding(
-        padding: const EdgeInsets.only(top: 2),
-        child: loading && pts == null
-            ? SkeletonText(
-                sample: context.l10n.costPts('0,000'),
-                style: context.texts.labelSmall!,
-                width: 76,
-              )
-            : Text(
-                context.l10n.costPts(pts == null ? '—' : fmtInt(pts)),
-                style: context.texts.labelSmall!.copyWith(
-                  color: scheme.outline,
-                ),
-              ),
-      ),
-      const SizedBox(height: 10),
-      // 图表位高度固定(柱高 + 触控留白),加载态占同样高度
-      SizedBox(
-        height: _kChartH + 12,
-        child: loading && series.isEmpty
-            ? const Align(
-                alignment: Alignment.bottomLeft,
-                child: SkeletonBox(
-                  width: double.infinity,
-                  height: _kChartH,
-                  radius: 8,
-                ),
-              )
-            : TrendChart(
-                points: [
-                  for (final p in series)
-                    (
-                      label: p.label,
-                      full: p.full,
-                      images: p.images,
-                      pts: p.pts,
-                    ),
-                ],
-                selected: _picked,
-                onSelect: (i) => setState(() => _picked = i),
-                height: _kChartH,
-              ),
-      ),
-      // 选中行常驻占位,选与不选高度一致(点柱子不会顶动下面的卡片)
-      Padding(
-        padding: const EdgeInsets.only(top: 2),
-        child: Text(
-          picked == null ? '' : context.l10n.selectedLabel(picked.full),
-          style: context.texts.labelSmall!.copyWith(color: scheme.primary),
         ),
+        onTap: () => _push(const GalleryStatsPage()),
       ),
-      const SizedBox(height: 6),
-      _tilesGrid(context, series, picked),
     ];
-  }
-
-  /// 指标明细:跟随时间范围;选中某柱后整组换成该{日|时段}的读数。
-  /// 不套卡片,裸排在页面底色上,行间用细线分隔,与上面的 hero/柱条一体。
-  ///
-  /// 未选中 6 格 = 3 行(第三行是 V5 两项),选中 4 格 = 2 行 —— 选中态会矮一行:
-  /// 趋势序列只有「张数 / 点数」两个数,拆不出某一柱里 V5 占多少,与其在那儿
-  /// 摆两个跟着**整段范围**走的数(和上面两格不同口径),不如让它空着。
-  Widget _tilesGrid(
-    BuildContext context,
-    List<TrendPoint> series,
-    TrendPoint? picked,
-  ) {
-    final scheme = context.scheme;
-    final today = _range == 'today';
-    final peakLabel = today ? context.l10n.peakSlot : context.l10n.peakDay;
-
-    // 选中某柱:第一行两个读数,第二行两个当日明细入口
-    if (picked != null) {
-      final t = _pickedTiles(context, series, picked);
-      return Column(
+    if (wide) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Divider(
-            height: 18,
-            thickness: .5,
-            color: scheme.outlineVariant.withValues(alpha: .5),
-          ),
-          Row(
-            children: [
-              Expanded(child: t[0]),
-              Expanded(child: t[1]),
-            ],
-          ),
-          Divider(
-            height: 22,
-            thickness: .5,
-            color: scheme.outlineVariant.withValues(alpha: .5),
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: () {
-                  final (:n, :loading) = _billedCount(picked);
-                  return _DetailEntry(
-                    icon: _bot
-                        ? Icons.account_balance_wallet_outlined
-                        : Icons.toll_outlined,
-                    label: _bot
-                        ? DayDetailMode.points.botTitle
-                        : DayDetailMode.points.title,
-                    value: n == null ? null : fmtInt(n),
-                    unit: context.l10n.unitTxns,
-                    loading: loading,
-                    onTap: () => _openDay(picked, DayDetailMode.points),
-                  );
-                }(),
-              ),
-              Expanded(
-                child: _DetailEntry(
-                  icon: Icons.photo_library_outlined,
-                  label: context.l10n.genDetails,
-                  value: fmtInt(picked.images),
-                  unit: context.l10n.unitImages,
-                  onTap: () => _openDay(picked, DayDetailMode.gens),
-                ),
-              ),
-            ],
-          ),
+          for (final (i, w) in items.indexed) ...[
+            if (i > 0) const SizedBox(width: 12),
+            Expanded(child: w),
+          ],
         ],
       );
     }
-
-    final List<StatTile> tiles;
-    {
-      // 峰值 / 活跃格数:服务端没有这两项,按当前序列现算
-      TrendPoint? peak;
-      var active = 0;
-      for (final p in series) {
-        if (peak == null || p.images > peak.images) peak = p;
-        if (p.images > 0) active++;
-      }
-      final peakOk = peak != null && peak.images > 0;
-      final seriesLoading = _loading;
-      final avg = active == 0
-          ? null
-          : fmtInt(series.fold(0, (s, p) => s + p.images) / active);
-
-      if (_bot) {
-        final stAsync = ref.watch(userStatsProvider(_range));
-        final st = stAsync.value;
-        tiles = [
-          StatTile(
-            icon: Icons.toll_outlined,
-            label: '点数消耗',
-            value: st == null ? null : fmtInt(st.pointsSpent),
-            loading: stAsync.isLoading,
-          ),
-          StatTile(
-            icon: Icons.calendar_today_outlined,
-            label: today ? context.l10n.activeSlots : context.l10n.activeDays,
-            value: series.isEmpty ? null : '$active',
-            suffix: series.isEmpty ? null : '/ ${series.length}',
-            loading: seriesLoading,
-          ),
-          StatTile(
-            icon: Icons.trending_up,
-            label: peakLabel,
-            value: peakOk ? fmtInt(peak.images) : null,
-            suffix: peakOk ? peak.full : null,
-            loading: seriesLoading,
-          ),
-          StatTile(
-            icon: Icons.equalizer,
-            label: today ? context.l10n.avgPerSlot : context.l10n.avgPerDay,
-            value: avg ?? (seriesLoading ? null : '0'),
-            loading: seriesLoading,
-          ),
-          // V5 两项。张数和点数都要:V5 扣点是 V4.5 的 1.5 倍,只看张数
-          // 看不出真实消耗。没用过 V5 就是两个 0 —— 指标格本来就该摆满。
-          StatTile(
-            icon: Icons.auto_awesome_outlined,
-            label: context.l10n.v5Gens,
-            value: st == null ? null : fmtInt(st.v5Calls),
-            loading: stAsync.isLoading,
-          ),
-          StatTile(
-            icon: Icons.toll,
-            label: context.l10n.v5Anlas,
-            value: st == null ? null : fmtInt(st.v5Points),
-            loading: stAsync.isLoading,
-          ),
-        ];
-      } else {
-        // 与 Bot 同一套四格,仅数据源换成本机账本(口径注明「估算」)
-        final sum = ref.read(appStoresProvider).ledger.sumRange(_range);
-        tiles = [
-          StatTile(
-            icon: Icons.toll_outlined,
-            label: context.l10n.estimatedSpend,
-            value: fmtInt(sum.genPts + sum.vibePts + sum.upsPts),
-          ),
-          StatTile(
-            icon: Icons.calendar_today_outlined,
-            label: today ? context.l10n.activeSlots : context.l10n.activeDays,
-            value: '$active',
-            suffix: '/ ${series.length}',
-          ),
-          StatTile(
-            icon: Icons.trending_up,
-            label: peakLabel,
-            value: peakOk ? fmtInt(peak.images) : null,
-            suffix: peakOk ? peak.full : null,
-          ),
-          StatTile(
-            icon: Icons.equalizer,
-            label: today ? context.l10n.avgPerSlot : context.l10n.avgPerDay,
-            value: avg ?? '0',
-          ),
-          // 与 Bot 同口径,数据源换成本机账本(见 KeyDayAgg.v5)
-          StatTile(
-            icon: Icons.auto_awesome_outlined,
-            label: context.l10n.v5Gens,
-            value: fmtInt(sum.v5),
-          ),
-          StatTile(
-            icon: Icons.toll,
-            label: context.l10n.v5Anlas,
-            value: fmtInt(sum.v5Pts),
-          ),
-        ];
-      }
-    }
-
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 行数按格数来,不写死 —— 加一对指标不该还要回来改这里
-        for (var row = 0; row * 2 < tiles.length; row++) ...[
-          Divider(
-            height: row == 0 ? 18 : 22,
-            thickness: .5,
-            color: scheme.outlineVariant.withValues(alpha: .5),
-          ),
-          Row(
-            children: [
-              Expanded(child: tiles[row * 2]),
-              Expanded(child: tiles[row * 2 + 1]),
-            ],
-          ),
+        for (final (i, w) in items.indexed) ...[
+          if (i > 0) const SizedBox(height: 10),
+          w,
         ],
       ],
     );
-  }
-
-  /// 选中某柱时的两个读数:该格消耗 + 与上一格的增减。
-  List<StatTile> _pickedTiles(
-    BuildContext context,
-    List<TrendPoint> series,
-    TrendPoint picked,
-  ) {
-    final i = series.indexOf(picked);
-    final prev = i > 0 ? series[i - 1] : null;
-    final delta = prev == null ? null : picked.images - prev.images;
-
-    return [
-      StatTile(
-        icon: Icons.toll_outlined,
-        label: _bot ? '点数消耗' : '估算消耗',
-        value: fmtInt(picked.pts),
-      ),
-      StatTile(
-        icon: delta == null || delta == 0
-            ? Icons.remove
-            : (delta > 0 ? Icons.north_east : Icons.south_east),
-        label: _range == 'today'
-            ? context.l10n.vsPrevSlot
-            : context.l10n.vsPrevDay,
-        value: delta == null
-            ? '—'
-            : (delta == 0
-                  ? context.l10n.unchanged
-                  : '${delta > 0 ? '+' : ''}${fmtInt(delta)}'),
-        suffix: delta == null || delta == 0 ? null : context.l10n.unitImages,
-      ),
-    ];
   }
 
   /// 该格笔数:Key 数本机(计费生成 + 单笔操作);
@@ -491,7 +1194,9 @@ class _StatsPageState extends ConsumerState<StatsPage> {
     final parts = p.full.split('-');
     final m = int.tryParse(parts.first) ?? now.month;
     final d = parts.length > 1 ? (int.tryParse(parts[1]) ?? now.day) : now.day;
-    return DateTime(now.year, m, d);
+    // 周档跨年(1 月第一周里有去年 12 月的日子)时别配成今年 12 月
+    final y = m > now.month ? now.year - 1 : now.year;
+    return DateTime(y, m, d);
   }
 
   /// 打开选中格所属那天的明细。今日档选的是时段,归属仍是今天。
@@ -638,17 +1343,19 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       sub = Row(
         children: [
           for (var h = 0; h < 24; h += 2)
-            Padding(
-              padding: const EdgeInsets.only(right: 2),
-              child: Container(
-                width: 13,
-                height: 8,
-                decoration: BoxDecoration(
-                  color: HeatCard.cellColor(
-                    scheme,
-                    max <= 0 ? 0 : (byHour[h] ?? 0) / max,
+            Flexible(
+              child: Padding(
+                padding: const EdgeInsets.only(right: 2),
+                child: Container(
+                  width: 13,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: HeatCard.cellColor(
+                      scheme,
+                      max <= 0 ? 0 : (byHour[h] ?? 0) / max,
+                    ),
+                    borderRadius: BorderRadius.circular(2),
                   ),
-                  borderRadius: BorderRadius.circular(2),
                 ),
               ),
             ),
@@ -663,6 +1370,46 @@ class _StatsPageState extends ConsumerState<StatsPage> {
         child: Align(alignment: Alignment.centerLeft, child: sub),
       ),
       onTap: () => _push(const PlatformPage()),
+    );
+  }
+}
+
+/// 概览右上角的「较上期」小胶囊。增长用主色淡底,持平 / 下降用中性底 ——
+/// 多花了点不算好事也不算坏事,不借用状态色。
+class _Chip extends StatelessWidget {
+  const _Chip({required this.icon, required this.text, this.up = false});
+
+  final IconData icon;
+  final String text;
+  final bool up;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.scheme;
+    final fg = up ? scheme.primary : scheme.onSurfaceVariant;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(7, 3, 9, 3),
+      decoration: BoxDecoration(
+        color: up
+            ? scheme.primary.withValues(alpha: .12)
+            : scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: fg),
+          const SizedBox(width: 3),
+          Text(
+            text,
+            style: context.texts.labelSmall!.copyWith(
+              color: fg,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -701,10 +1448,14 @@ class _DetailEntry extends StatelessWidget {
             children: [
               Icon(icon, size: 14, color: scheme.onSurfaceVariant),
               const SizedBox(width: 5),
-              Text(
-                label,
-                style: context.texts.labelSmall!.copyWith(
-                  color: scheme.onSurfaceVariant,
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.texts.labelSmall!.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ),
             ],
@@ -730,7 +1481,7 @@ class _DetailEntry extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 2),
-                Icon(Icons.chevron_right, size: 16, color: scheme.outline),
+                Icon(Icons.chevron_right, size: 16, color: scheme.primary),
               ],
             ),
         ],
@@ -804,7 +1555,7 @@ class _ModePill extends StatelessWidget {
   }
 }
 
-/// 入口卡(同「我的」页版式:图标块 + 标题/副行 + 尾注 + chevron)。
+/// 入口卡(同「我的」页版式:图标块 + 标题/副行 + chevron)。
 class _EntryCard extends StatelessWidget {
   const _EntryCard({
     required this.icon,
@@ -833,15 +1584,7 @@ class _EntryCard extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(14, 13, 11, 13),
             child: Row(
               children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHigh,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(icon, size: 17, color: scheme.onSurfaceVariant),
-                ),
+                IconChip(icon, size: 32),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(

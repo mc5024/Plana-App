@@ -350,6 +350,38 @@ class KeyLedgerStore {
     );
   }
 
+  /// 任意时间窗 [from, to) 的张数与点数(点数含生成 + 单笔操作,与趋势图同口径)。
+  /// 按天聚合算,所以两端按自然日对齐;统计页拿它算「上期同期」。
+  ({int images, int pts}) sumWindow(DateTime from, DateTime to) {
+    final fromKey = dayKey(from);
+    final toKey = dayKey(to);
+    var images = 0, pts = 0;
+    for (final e in days.entries) {
+      if (e.key.compareTo(fromKey) < 0 || e.key.compareTo(toKey) >= 0) {
+        continue;
+      }
+      images += e.value.images;
+      pts += e.value.pts;
+    }
+    final fromMs = from.millisecondsSinceEpoch;
+    final toMs = to.millisecondsSinceEpoch;
+    for (final o in ops) {
+      if (o.ts < fromMs) break; // 新在前,过界即止
+      if (o.ts < toMs) pts += o.pts;
+    }
+    return (images: images, pts: pts);
+  }
+
+  /// 时间窗 [from, to) 里的逐笔生成(新→旧)。只覆盖最近 [maxGens] 条。
+  List<KeyGen> gensInWindow(DateTime from, DateTime to) {
+    final fromMs = from.millisecondsSinceEpoch;
+    final toMs = to.millisecondsSinceEpoch;
+    return [
+      for (final g in gens)
+        if (g.ts >= fromMs && g.ts < toMs) g,
+    ];
+  }
+
   /// 某天的逐笔生成(新→旧)。超出 [maxGens] 窗口的老日子会是空表,
   /// 但当天的按天聚合数仍在(详情页据此提示「明细已滚出保留窗口」)。
   List<KeyGen> gensForDay(String day) => [
