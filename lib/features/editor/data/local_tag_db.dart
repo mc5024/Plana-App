@@ -51,6 +51,22 @@ class LocalTagDb {
   Future<List<TagHit>> correct(String query, {int limit = 15}) async =>
       (await _ready)?.correct(query, limit: limit) ?? const [];
 
+  /// 中文联想:按中文叫法查英文标签。见 [TagIndex.searchZh]。
+  Future<({List<TagHit> lead, List<TagHit> rest})> searchZh(
+    String query, {
+    int limit = 15,
+  }) async =>
+      (await _ready)?.searchZh(query, limit: limit) ??
+      (lead: const <TagHit>[], rest: const <TagHit>[]);
+
+  /// 拼音 / 首字母联想。见 [TagIndex.searchPinyin]。
+  Future<({List<TagHit> whole, List<TagHit> prefix})> searchPinyin(
+    String query, {
+    int limit = 15,
+  }) async =>
+      (await _ready)?.searchPinyin(query, limit: limit) ??
+      (whole: const <TagHit>[], prefix: const <TagHit>[]);
+
   // ---- 角色反查(离线) ----
 
   /// 提示词分词集合 → 命中的角色标签,**按热度降序**(库本身即热度序)。

@@ -118,7 +118,12 @@ void main() {
     final typo = await tc.query('hatsune mku');
     expect(typo.characters.first.text, 'hatsune miku', reason: '拼错在本地纠');
     expect((await tc.query('qqxxzzqq')).isEmpty, isTrue);
-    expect((await tc.query('初音')).isEmpty, isTrue, reason: '语义搜词连不上就空着');
+    expect(
+      (await tc.query('初音')).characters.map((s) => s.text),
+      contains('hatsune miku'),
+      reason: '中文先查离线词库的中文叫法,语义搜词连不上也有',
+    );
+    expect((await tc.query('龘靐齉')).isEmpty, isTrue, reason: '本地也没有就空着');
     expect(
       await tc.relatedOf('1girl'),
       relatedTags('1girl'),
@@ -144,15 +149,16 @@ void main() {
     expect(res.characters.single.kind, SuggestionKind.character);
   });
 
+  // 下面几条拿本地词库对不上的中文问,结果只剩语义搜索那一路
   test('语义搜索:Character / Copyright 同样各自归组', () async {
-    final res = await makeCompletion(makeClient()).query('初音'); // 中文 → 语义搜索
+    final res = await makeCompletion(makeClient()).query('龘靐齉'); // 中文 → 语义搜索
     expect(res.characters.map((s) => s.text), ['hatsune miku']);
     expect(res.works.map((s) => s.text), ['vocaloid']);
     expect(res.tags.map((s) => s.text), contains('blue hair'));
   });
 
   test('cn_name 只取第一段当译名,后面几段不当出处用', () async {
-    final res = await makeCompletion(makeClient()).query('初音');
+    final res = await makeCompletion(makeClient()).query('龘靐齉');
     final miku = res.characters.single;
     // 不是整条 '初音未来,角色人数,VOCALOID,虚拟歌姬'
     expect(miku.trans, '初音未来');

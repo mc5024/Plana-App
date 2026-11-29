@@ -18,8 +18,10 @@ bool get kIsPrerelease => kAppVersion.contains('-');
 /// 法典图鉴的数据来源。
 const kCodexSourceUrl = 'https://novelai.quicktagcloud.com/';
 
-/// 补全的中文搜词与译名来源。后端 `/api/tags/search` 是它的代理,
-/// 中文名与一句话简介也出自它的建库产物(tags_enhanced.csv)。
+/// 补全的中文搜词与译名来源。中文联想直接问它的 Hugging Face 实例
+/// (`sakizuki-danboorusearch.hf.space`),后端 `/api/tags/search` 是它的代理(兜底);中文名、
+/// 一句话简介与离线词库的中文同义叫法(`assets/danbooru_zh.tsv`)也出自它的建库产物
+/// (tags_enhanced.csv)。
 const kDanbooruSearchUrl =
     'https://github.com/SuzumiyaAkizuki/DanbooruSearchOnline';
 
