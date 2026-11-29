@@ -13,8 +13,11 @@
 /// 图**始终在图库里**,库里删掉的直接不画,不留一格破图 —— 最新那张删了就往前找一张。
 ///
 /// 选着图像模型时出的图也画在这个框里;重新生成时没有逐帧预览和进度,只走一条细条,
-/// 没出成的原因写在框下面,带「重试」。一轮出了几张的,框里左右滑着看这一批
-/// ([AssistantMsg.imageBatch]),右上角标第几张。
+/// 没出成的原因写在框下面,带「重试」。
+///
+/// 一轮出了几张的([AssistantMsg.imageBatch]、AI 排的连续出图)**平铺成网格**,不用一张张
+/// 翻。连续出图跑着的时候整批的格子先排好:出好的是图,手上那张是逐帧预览加进度环,
+/// 还没轮到的是浅浅的空格;按了停,空格收起来。
 library;
 
 import 'dart:math' as math;
@@ -72,22 +75,38 @@ class InlineImages extends ConsumerWidget {
               return null;
             }),
           );
+    // 在跑的连续出图(出的图显示在对话里时):格子按这一批排
+    final batch = ref.watch(assistantProvider.select((s) => s.batches[msg.id]));
+    final live = batch != null && batch.inline ? batch : null;
     // 最近一批里还在库里的;一张都不在了就往前找还在的最新那张
     var shown = const <ResultImage>[];
-    if (msg.imageIds.isNotEmpty) {
+    final ids = msg.imageIds;
+    if (ids.isNotEmpty || live != null) {
       final all = ref.watch(galleryProvider).results;
       ResultImage? find(String id) => all.where((r) => r.id == id).firstOrNull;
-      final ids = msg.imageIds;
-      final tail = ids.length - msg.imageBatch.clamp(0, ids.length);
-      shown = [for (final id in ids.skip(tail)) ?find(id)];
-      for (final id in ids.take(tail).toList().reversed) {
-        if (shown.isNotEmpty) break;
-        if (find(id) case final r?) shown = [r];
+      if (live != null) {
+        // 跑着的这一批只算这一批挂上的,上一批的不混进来
+        final n = live.attached.clamp(0, ids.length);
+        shown = [for (final id in ids.skip(ids.length - n)) ?find(id)];
+      } else {
+        final tail = ids.length - msg.imageBatch.clamp(0, ids.length);
+        shown = [for (final id in ids.skip(tail)) ?find(id)];
+        for (final id in ids.take(tail).toList().reversed) {
+          if (shown.isNotEmpty) break;
+          if (find(id) case final r?) shown = [r];
+        }
       }
     }
     final latest = shown.firstOrNull;
     final running = job;
-    final hasFrame = running != null || drawing || latest != null;
+    // 格子数:跑着时按整批排;按了停 / 出错就只剩出好的和手上那张
+    final slots = live == null
+        ? shown.length
+        : live.stopping || live.failed
+        ? shown.length + (running != null ? 1 : 0)
+        : math.max(live.total, shown.length + (running != null ? 1 : 0));
+    final tiled = slots > 1;
+    final hasFrame = running != null || drawing || latest != null || tiled;
 
     // 开始出图、出完、失败时这一块的高度会变:让它长出来 / 收回去,不一下子顶开。
     // 没东西时也留着这层(零高),否则第一张出现时没有「从零长」的起点。
@@ -113,7 +132,18 @@ class InlineImages extends ConsumerWidget {
                           alignment: Alignment.topLeft,
                           children: [...previous, ?current],
                         ),
-                        child: running != null
+                        child: tiled
+                            ? _Grid(
+                                key: const ValueKey('grid'),
+                                msgId: msg.id,
+                                results: shown,
+                                slots: slots,
+                                job: running,
+                                live: live != null,
+                                maxW: box.maxWidth,
+                                imageGen: msg.imageGen != null,
+                              )
+                            : running != null
                             ? _Running(
                                 key: ValueKey('running:${running.id}'),
                                 job: running,
@@ -127,9 +157,9 @@ class InlineImages extends ConsumerWidget {
                                 maxW: box.maxWidth,
                               )
                             : _Done(
-                                key: ValueKey(shown.map((r) => r.id).join(',')),
+                                key: ValueKey(latest!.id),
                                 msgId: msg.id,
-                                results: shown,
+                                result: latest,
                                 maxW: box.maxWidth,
                                 imageGen: msg.imageGen != null,
                               ),
@@ -177,66 +207,28 @@ Uint8List? _bytesOf(WidgetRef ref, ResultImage r) =>
     ref.watch(galleryImageProvider(r.id)).value ??
     ref.watch(galleryThumbProvider(r.id)).value;
 
-/// 出好的图。一批几张的左右滑,框按第一张的尺寸;「引用」引的是正看着的那张。
-class _Done extends StatefulWidget {
+/// 出好的那一张。一批几张的平铺在 [_Grid] 里,不走这里。
+class _Done extends StatelessWidget {
   const _Done({
     super.key,
     required this.msgId,
-    required this.results,
+    required this.result,
     required this.maxW,
     this.imageGen = false,
   });
 
   final String msgId;
-  final List<ResultImage> results;
+  final ResultImage result;
   final double maxW;
 
   /// 这张是图像模型出的:「重新生成」再调一次图像模型。
   final bool imageGen;
 
   @override
-  State<_Done> createState() => _DoneState();
-}
-
-class _DoneState extends State<_Done> {
-  var _page = 0;
-
-  @override
   Widget build(BuildContext context) {
-    final results = widget.results;
-    final page = math.min(_page, results.length - 1);
-    final first = results.first;
-    final size = _box(first.width, first.height, widget.maxW);
-    final many = results.length > 1;
+    final size = _box(result.width, result.height, maxW);
     return _frame(context, size, [
-      if (many)
-        PageView(
-          onPageChanged: (i) => setState(() => _page = i),
-          children: [for (final r in results) _Shot(result: r, size: size)],
-        )
-      else
-        _Shot(result: first, size: size),
-      if (many)
-        Positioned(
-          top: 10,
-          right: 10,
-          child: IgnorePointer(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: .55),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                '${page + 1}/${results.length}',
-                style: context.texts.labelSmall!.copyWith(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
-        ),
+      _Shot(result: result, size: size),
       // 跑着的时候框里换成了进度,这颗跟着一起不在 —— 同一条消息连投两单,
       // 进度条只跟得住一单。
       Positioned(
@@ -245,13 +237,281 @@ class _DoneState extends State<_Done> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _QuoteButton(result: results[page]),
+            _QuoteButton(result: result),
             const SizedBox(width: 8),
-            _AgainButton(msgId: widget.msgId, imageGen: widget.imageGen),
+            _AgainButton(msgId: msgId, imageGen: imageGen),
           ],
         ),
       ),
     ]);
+  }
+}
+
+/// 格子之间的缝。
+const _gap = 6.0;
+
+/// 格子的圆角。比单张的框小一号,一排排挨着不显得臃肿。
+const _tileRadius = 10.0;
+
+/// 一格最宽、最高。iPad 上对话区很宽,不封顶的话四列竖图能占满一屏。
+const _maxTileW = 240.0;
+const _maxTileH = 260.0;
+
+/// 几张排几列:2、4 张两列,3、5、6、9 张三列,再多四列。窄屏一格不小于 96,最多三列。
+int gridColumns(int n, double maxW) {
+  if (n <= 1) return 1;
+  final want = switch (n) {
+    2 || 4 => 2,
+    3 || 5 || 6 || 9 => 3,
+    _ => 4,
+  };
+  final fit = ((maxW + _gap) / (96 + _gap)).floor().clamp(2, 4);
+  return math.min(want, fit);
+}
+
+/// 一批几张平铺。格子大小按这一批的画幅(都一样大)算;每一格各自从空格 → 预览 → 成图
+/// 交叉淡入、轻轻放大一点落定,整排不跳。点开看大图,长按引用到输入框。
+class _Grid extends StatelessWidget {
+  const _Grid({
+    super.key,
+    required this.msgId,
+    required this.results,
+    required this.slots,
+    required this.maxW,
+    this.job,
+    this.live = false,
+    this.imageGen = false,
+  });
+
+  final String msgId;
+  final List<ResultImage> results;
+  final int slots;
+  final double maxW;
+
+  /// 手上正在出的那张。
+  final GenJob? job;
+
+  /// 连续出图还在跑:不给「重新生成」,也不提示长按。
+  final bool live;
+  final bool imageGen;
+
+  @override
+  Widget build(BuildContext context) {
+    final first = results.firstOrNull;
+    final running = job;
+    final (w, h) = first != null
+        ? (first.width, first.height)
+        : running != null
+        ? (running.width, running.height)
+        : (1, 1);
+    final aspect = w > 0 && h > 0 ? w / h : 1.0;
+    final cols = gridColumns(slots, maxW);
+    final tileW = math.min(
+      (maxW - _gap * (cols - 1)) / cols,
+      math.min(_maxTileW, _maxTileH * aspect),
+    );
+    final size = Size(tileW, tileW / aspect);
+
+    Widget slot(int i) {
+      final Widget child;
+      if (i < results.length) {
+        child = _GridShot(
+          key: ValueKey('shot:${results[i].id}'),
+          result: results[i],
+          size: size,
+        );
+      } else if (i == results.length && running != null) {
+        child = _GridRunning(
+          key: ValueKey('run:${running.id}'),
+          job: running,
+          size: size,
+        );
+      } else {
+        child = _GridEmpty(key: const ValueKey('empty'), size: size);
+      }
+      return SizedBox.fromSize(
+        size: size,
+        child: AnimatedSwitcher(
+          duration: Motion.medium,
+          switchInCurve: Motion.emphasized,
+          switchOutCurve: Curves.easeIn,
+          transitionBuilder: (c, a) => FadeTransition(
+            opacity: a,
+            child: ScaleTransition(
+              scale: Tween(begin: .94, end: 1.0).animate(a),
+              child: c,
+            ),
+          ),
+          layoutBuilder: (current, previous) =>
+              Stack(fit: StackFit.expand, children: [...previous, ?current]),
+          child: child,
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: tileW * cols + _gap * (cols - 1),
+          child: Wrap(
+            spacing: _gap,
+            runSpacing: _gap,
+            children: [for (var i = 0; i < slots; i++) slot(i)],
+          ),
+        ),
+        // 跑完了才有:左边一行小字说怎么用,右边「重新生成」。跑着的时候收起来
+        AnimatedSize(
+          duration: Motion.medium,
+          curve: Motion.emphasized,
+          alignment: Alignment.topLeft,
+          child: live
+              ? const SizedBox(width: double.infinity)
+              : Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: SizedBox(
+                    width: tileW * cols + _gap * (cols - 1),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            context.l10n.imageGridHint,
+                            style: context.texts.labelSmall!.copyWith(
+                              color: context.scheme.outline,
+                            ),
+                          ),
+                        ),
+                        _AgainButton(
+                          msgId: msgId,
+                          imageGen: imageGen,
+                          compact: true,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 一格的边框和裁切,同 [_frame],圆角小一号。
+Widget _tile(BuildContext context, Size size, Widget child) => Container(
+  width: size.width,
+  height: size.height,
+  decoration: BoxDecoration(
+    borderRadius: BorderRadius.circular(_tileRadius),
+    border: Border.all(color: context.scheme.outlineVariant),
+  ),
+  child: ClipRRect(
+    borderRadius: BorderRadius.circular(_tileRadius - 1),
+    child: child,
+  ),
+);
+
+/// 出好的一格。点开切去图库看大图;长按引用到输入框,按下去时轻轻缩一下,认出长按就震一下。
+class _GridShot extends ConsumerStatefulWidget {
+  const _GridShot({super.key, required this.result, required this.size});
+
+  final ResultImage result;
+  final Size size;
+
+  @override
+  ConsumerState<_GridShot> createState() => _GridShotState();
+}
+
+class _GridShotState extends ConsumerState<_GridShot> {
+  var _down = false;
+
+  void _press(bool down) {
+    if (_down != down) setState(() => _down = down);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.result;
+    final bytes = _bytesOf(ref, r);
+    return GestureDetector(
+      onTapDown: (_) => _press(true),
+      onTapUp: (_) => _press(false),
+      onTapCancel: () => _press(false),
+      onTap: () {
+        ref.read(galleryProvider.notifier).select(r.id);
+        ref.read(shellIndexProvider.notifier).select(kTabGallery);
+      },
+      onLongPressStart: (_) {
+        _press(true);
+        quoteResult(context, ref, r);
+      },
+      onLongPressEnd: (_) => _press(false),
+      onLongPressCancel: () => _press(false),
+      child: AnimatedScale(
+        scale: _down ? .95 : 1,
+        duration: Motion.fast,
+        curve: Motion.emphasized,
+        child: _tile(
+          context,
+          widget.size,
+          bytes != null
+              ? _Bitmap(bytes: bytes, size: widget.size)
+              : StripeThumb(
+                  width: widget.size.width,
+                  height: widget.size.height,
+                  radius: 0,
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 手上正在出的那一格:逐帧预览 + 外框进度环,同单张的 [_Running],细一号。
+class _GridRunning extends StatelessWidget {
+  const _GridRunning({super.key, required this.job, required this.size});
+
+  final GenJob job;
+  final Size size;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.scheme;
+    final preview = job.preview;
+    return GenProgressFrame(
+      progress: job.progress,
+      hasPreview: preview != null,
+      radius: _tileRadius,
+      innerRadius: _tileRadius - 1,
+      inset: 1,
+      strokeWidth: 2,
+      trackColor: scheme.outlineVariant,
+      progressColor: scheme.primary,
+      child: preview != null
+          ? Image.memory(preview, fit: BoxFit.cover, gaplessPlayback: true)
+          : StripeThumb(width: size.width, height: size.height, radius: 0),
+    );
+  }
+}
+
+/// 还没轮到的一格:浅浅一块底,不抢已经出好的图。
+class _GridEmpty extends StatelessWidget {
+  const _GridEmpty({super.key, required this.size});
+
+  final Size size;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.scheme;
+    return Container(
+      width: size.width,
+      height: size.height,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: .45),
+        borderRadius: BorderRadius.circular(_tileRadius),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: .6)),
+      ),
+    );
   }
 }
 
@@ -497,53 +757,82 @@ class _ImageAction extends StatelessWidget {
   }
 }
 
-/// 「引用」:把这张图加进输入框的附图,接着改或者拿去问。满了说一句。
+/// 把这张图加进输入框的附图,接着改或者拿去问。满了说一句。
+Future<void> quoteResult(
+  BuildContext context,
+  WidgetRef ref,
+  ResultImage result,
+) async {
+  final bytes =
+      result.bytes ??
+      await ref.read(appStoresProvider).gallery.readImage(result.id);
+  if (bytes == null || !context.mounted) return;
+  final added = ref.read(draftImagesProvider.notifier).add([
+    PickedImage('image', bytes),
+  ]);
+  if (added > 0) {
+    Haptics.selection();
+  } else {
+    hintSnack(
+      context,
+      context.l10n.imagesMax(kMaxAttach),
+      icon: Icons.image_outlined,
+    );
+  }
+}
+
+/// 「引用」:把这张图加进输入框的附图。
 class _QuoteButton extends ConsumerWidget {
   const _QuoteButton({required this.result});
 
   final ResultImage result;
 
-  Future<void> _quote(BuildContext context, WidgetRef ref) async {
-    final bytes =
-        result.bytes ??
-        await ref.read(appStoresProvider).gallery.readImage(result.id);
-    if (bytes == null || !context.mounted) return;
-    final added = ref.read(draftImagesProvider.notifier).add([
-      PickedImage('image', bytes),
-    ]);
-    if (added > 0) {
-      Haptics.selection();
-    } else {
-      hintSnack(
-        context,
-        context.l10n.imagesMax(kMaxAttach),
-        icon: Icons.image_outlined,
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) => _ImageAction(
     icon: Icons.format_quote,
     tooltip: context.l10n.quoteImage,
-    onTap: () => _quote(context, ref),
+    onTap: () => quoteResult(context, ref, result),
   );
 }
 
 /// 「重新生成」:图像模型出的再调一次图像模型,NAI 的照这条提议再出一张。
+/// [compact] 是网格下面那一颗:不浮在图上,只是一个小文字按钮。
 class _AgainButton extends ConsumerWidget {
-  const _AgainButton({required this.msgId, this.imageGen = false});
+  const _AgainButton({
+    required this.msgId,
+    this.imageGen = false,
+    this.compact = false,
+  });
 
   final String msgId;
   final bool imageGen;
+  final bool compact;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final n = ref.read(assistantProvider.notifier);
+    void again() => imageGen ? n.generateImage(msgId) : n.generateFrom(msgId);
+    if (compact) {
+      return TextButton.icon(
+        onPressed: () {
+          Haptics.selection();
+          again();
+        },
+        icon: const Icon(Icons.refresh, size: 16),
+        label: Text(context.l10n.regenerate),
+        style: TextButton.styleFrom(
+          minimumSize: const Size(0, 32),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.compact,
+          textStyle: context.texts.labelMedium,
+        ),
+      );
+    }
     return _ImageAction(
       icon: Icons.refresh,
       tooltip: context.l10n.regenerate,
-      onTap: () => imageGen ? n.generateImage(msgId) : n.generateFrom(msgId),
+      onTap: again,
     );
   }
 }

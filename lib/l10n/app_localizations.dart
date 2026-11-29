@@ -10299,6 +10299,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'自己部署的元搜索，聚合多家结果'**
   String get webSearchAboutSearxng;
+
+  /// No description provided for @imageGridHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'点开看大图，长按引用到输入框'**
+  String get imageGridHint;
 }
 
 class _AppLocalizationsDelegate

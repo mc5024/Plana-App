@@ -5854,4 +5854,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get webSearchAboutSearxng => '自己部署的元搜索，聚合多家结果';
+
+  @override
+  String get imageGridHint => '点开看大图，长按引用到输入框';
 }

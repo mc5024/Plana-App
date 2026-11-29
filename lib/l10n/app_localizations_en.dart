@@ -6388,4 +6388,7 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get webSearchAboutSearxng =>
       'Your own metasearch instance, aggregates many engines';
+
+  @override
+  String get imageGridHint => 'Tap to view, long-press to quote';
 }

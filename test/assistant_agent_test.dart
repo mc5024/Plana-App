@@ -28,8 +28,12 @@ import 'package:plana_app/features/assistant/tools/tool_context.dart';
 import 'package:plana_app/features/assistant/tools/web_search.dart';
 import 'package:plana_app/features/assistant/tools/web_tool.dart';
 import 'package:plana_app/features/assistant/widgets/ask_card.dart';
+import 'package:plana_app/features/assistant/widgets/inline_images.dart';
 import 'package:plana_app/features/assistant/widgets/markdown_view.dart';
 import 'package:plana_app/features/assistant/widgets/reply_body.dart';
+import 'package:image/image.dart' as img;
+import 'package:plana_app/features/gallery/gallery_state.dart';
+import 'package:plana_app/features/gallery/models.dart';
 import 'package:plana_app/features/generate/models.dart';
 import 'package:plana_app/features/generate/prompt_sections.dart';
 import 'package:plana_app/l10n/app_localizations.dart';
@@ -808,6 +812,127 @@ void main() {
       expect(fake.sent, ['横图'], reason: '答过就定格');
     });
   });
+  group('连续出的图平铺', () {
+    test('几张排几列:窄屏最多三列', () {
+      expect(gridColumns(1, 360), 1);
+      expect(gridColumns(2, 360), 2);
+      expect(gridColumns(3, 360), 3);
+      expect(gridColumns(4, 360), 2);
+      expect(gridColumns(6, 360), 3);
+      expect(gridColumns(8, 360), 3);
+      expect(gridColumns(8, 900), 4);
+      expect(gridColumns(16, 900), 4);
+    });
+
+    final png = Uint8List.fromList(
+      img.encodePng(img.Image(width: 4, height: 6)),
+    );
+    ResultImage shot(String id) =>
+        ResultImage(id: id, width: 832, height: 1216, seed: 1, bytes: png);
+    AssistantMsg msg({int batch = 4}) => AssistantMsg(
+      id: 'm',
+      role: MsgRole.ai,
+      text: '',
+      at: 0,
+      imageIds: const ['old', 'a', 'b', 'c', 'd'],
+      imageBatch: batch,
+    );
+
+    Future<void> pump(
+      WidgetTester t,
+      AssistantMsg m, {
+      Map<String, BatchProgress> batches = const {},
+    }) async {
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [
+            assistantProvider.overrideWith(
+              () => _AskFake(AssistantState(msgs: [m], batches: batches)),
+            ),
+            galleryProvider.overrideWith(
+              () => _Gallery([
+                for (final id in ['old', 'a', 'b', 'c', 'd']) shot(id),
+              ]),
+            ),
+          ],
+          child: MaterialApp(
+            locale: const Locale('zh'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: Scaffold(
+              body: SingleChildScrollView(child: InlineImages(msg: m)),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('出完的一批:平铺,不再左右翻', (t) async {
+      await pump(t, msg());
+      expect(find.byType(Image), findsNWidgets(4));
+      expect(find.byType(PageView), findsNothing);
+      expect(find.text('点开看大图，长按引用到输入框'), findsOneWidget);
+    });
+
+    testWidgets('只出了一张:还是单张大框', (t) async {
+      await pump(t, msg(batch: 1));
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.text('点开看大图，长按引用到输入框'), findsNothing);
+    });
+
+    testWidgets('跑着的一批:整批的格子先排好,只算这一批挂上的', (t) async {
+      await pump(
+        t,
+        msg(batch: 1),
+        batches: {
+          'm': const BatchProgress(
+            total: 6,
+            done: 2,
+            attached: 2,
+            inline: true,
+          ),
+        },
+      );
+      expect(find.byType(Image), findsNWidgets(2), reason: 'c、d,不混进上一批');
+      expect(t.widget<Wrap>(find.byType(Wrap)).children, hasLength(6));
+      expect(find.text('点开看大图，长按引用到输入框'), findsNothing);
+    });
+
+    testWidgets('按了停:没轮到的空格收起来', (t) async {
+      await pump(
+        t,
+        msg(batch: 1),
+        batches: {
+          'm': const BatchProgress(
+            total: 6,
+            done: 2,
+            attached: 2,
+            inline: true,
+            stopping: true,
+          ),
+        },
+      );
+      expect(t.widget<Wrap>(find.byType(Wrap)).children, hasLength(2));
+    });
+
+    testWidgets('图不显示在对话里时:跑批也不排格子', (t) async {
+      await pump(
+        t,
+        msg(batch: 1),
+        batches: {'m': const BatchProgress(total: 6)},
+      );
+      expect(find.byType(Wrap), findsNothing);
+    });
+  });
+}
+
+class _Gallery extends GalleryNotifier {
+  _Gallery(this.results);
+  final List<ResultImage> results;
+
+  @override
+  GalleryState build() => GalleryState(results: results, selectedId: null);
 }
 
 class _AskFake extends AssistantController {
