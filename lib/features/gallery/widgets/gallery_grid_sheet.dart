@@ -55,6 +55,7 @@ import 'zip_pack_sheet.dart';
 import '../../../core/util/haptics.dart';
 import '../../../l10n/l10n.dart';
 import '../../../core/ui/expressive/empty_art.dart';
+import 'canvas_flight.dart';
 
 /// 「›」展开:先显示相册封面墙。首个固定相册「全部相册」收纳所有作品；点开后
 /// 按时间分段浏览，仍可切成按角色 / 按画风堆叠(归属见 gallery_groups)。
@@ -1169,6 +1170,13 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                     ref.read(albumsProvider.notifier).browse(scope);
                   }
                   ref.read(galleryProvider.notifier).select(r.id);
+                  // 缩略图从格子里飞到画布上(和弹层收起同时进行)
+                  flyToCanvas(
+                    context,
+                    result: r,
+                    from: from,
+                    store: () => ref.read(appStoresProvider).gallery,
+                  );
                   Navigator.of(context).pop();
                 }
               },

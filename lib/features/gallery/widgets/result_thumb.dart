@@ -37,18 +37,27 @@ class ResultThumb extends ConsumerWidget {
   /// 解码宽度按 64px 一档取整:捏合换列时不至于每一帧都换一份解码。
   static int _bucket(double px) => math.max(64, (px / 64).ceil() * 64);
 
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  /// 这张缩略图在 [width]×[height] 格子里用的那份解码。格子外面(比如从格子
+  /// 飞出去的动画)拿同样的参数调它,命中的是同一份 ImageCache,不用再解一次。
+  ///
+  /// [store] 只在内存里没有字节时才取(取它要 AppStores)。
+  static ImageProvider imageFor(
+    ResultImage result,
+    GalleryStore Function() store, {
+    required double width,
+    required double height,
+    required double dpr,
+    BoxFit fit = BoxFit.cover,
+  }) {
     final bytes = result.bytes;
     final ImageProvider base = bytes != null
         ? MemoryImage(bytes)
         : GalleryThumbImage(
             result.id,
-            ref.watch(appStoresProvider).gallery,
+            store(),
             width: result.width,
             height: result.height,
           );
-    final dpr = MediaQuery.devicePixelRatioOf(context);
     // cover:按图的长宽比算出铺满格子所需的解码宽度;contain 等只要放得下
     final w = result.width, h = result.height;
     final scale = w > 0 && h > 0
@@ -57,10 +66,22 @@ class ResultThumb extends ConsumerWidget {
               : math.min(width / w, height / h))
         : math.max(width, height);
     final decodeW = _bucket((w > 0 ? w * scale : scale) * dpr);
+    return ResizeImage(base, width: decodeW);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: Image(
-        image: ResizeImage(base, width: decodeW),
+        image: imageFor(
+          result,
+          () => ref.watch(appStoresProvider).gallery,
+          width: width,
+          height: height,
+          dpr: MediaQuery.devicePixelRatioOf(context),
+          fit: fit,
+        ),
         width: width,
         height: height,
         fit: fit,
