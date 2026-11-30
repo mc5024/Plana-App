@@ -369,17 +369,9 @@ class _StatusCard extends StatelessWidget {
               child: state.running
                   ? Padding(
                       padding: const EdgeInsets.only(top: 12),
-                      child: TweenAnimationBuilder<double>(
-                        tween: Tween(
-                          end: cloudGalleryProgressValue(state) ?? 0,
-                        ),
-                        duration: Motion.medium,
-                        curve: Motion.standard,
-                        builder: (context, v, _) => WavyLinearProgressIndicator(
-                          value: cloudGalleryProgressValue(state) == null
-                              ? null
-                              : v,
-                        ),
+                      // 进度的过渡波浪条自己会做,外面不再套补间
+                      child: WavyLinearProgressIndicator(
+                        value: cloudGalleryProgressValue(state),
                       ),
                     )
                   : const SizedBox(width: double.infinity),

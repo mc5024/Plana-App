@@ -210,6 +210,24 @@ void main() {
         ),
       );
     });
+
+    testWidgets('多选组不报「多选一」', (tester) async {
+      await pump(tester, {2}, (_) {}, multi: true);
+      expect(
+        tester.getSemantics(find.text('本月')),
+        matchesSemantics(
+          isButton: true,
+          isSelected: true,
+          hasSelectedState: true,
+          isEnabled: true,
+          hasEnabledState: true,
+          hasTapAction: true,
+          isFocusable: true,
+          hasFocusAction: true,
+          label: '本月',
+        ),
+      );
+    });
   });
 
   group('LoadingIndicator / 波浪进度', () {

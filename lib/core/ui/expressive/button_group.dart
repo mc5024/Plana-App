@@ -101,6 +101,7 @@ class ButtonGroup<T> extends StatelessWidget {
                 density: density,
                 showSelectedIcon: showSelectedIcon,
                 selectedIcon: selectedIcon,
+                exclusive: !multiSelectionEnabled,
                 onTap: () => _tap(segments[i].value),
               ),
           ],
@@ -122,6 +123,7 @@ class _Segment<T> extends StatefulWidget {
     required this.density,
     required this.showSelectedIcon,
     required this.selectedIcon,
+    required this.exclusive,
     required this.onTap,
   });
 
@@ -135,6 +137,7 @@ class _Segment<T> extends StatefulWidget {
   final VisualDensity density;
   final bool showSelectedIcon;
   final Widget? selectedIcon;
+  final bool exclusive; // 单选组:读屏按「多选一」念
   final VoidCallback onTap;
 
   @override
@@ -227,7 +230,7 @@ class _SegmentState<T> extends State<_Segment<T>> {
       button: true,
       selected: w.selected,
       enabled: w.enabled,
-      inMutuallyExclusiveGroup: true,
+      inMutuallyExclusiveGroup: w.exclusive,
       child: TweenAnimationBuilder<(double, double)>(
         tween: _PairTween(end: target),
         duration: reduced ? Duration.zero : Motion.medium,
