@@ -205,14 +205,26 @@ class _ColorStyleRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
-    final dots = [
-      scheme.primary,
-      scheme.primaryContainer,
-      scheme.secondary,
-      scheme.secondaryContainer,
-      scheme.tertiary,
-      scheme.tertiaryContainer,
+    // 三组「主色 + 它的容器色」,两两叠着摆,省下宽度给说明文字
+    final pairs = [
+      (scheme.primary, scheme.primaryContainer),
+      (scheme.secondary, scheme.secondaryContainer),
+      (scheme.tertiary, scheme.tertiaryContainer),
     ];
+    Widget dot(Color c, {bool ring = false}) => AnimatedContainer(
+      duration: Motion.medium,
+      curve: Motion.standard,
+      width: 22,
+      height: 22,
+      decoration: BoxDecoration(
+        color: c,
+        shape: BoxShape.circle,
+        // 叠在上面那颗描一圈卡片底色,和后面那颗分开
+        border: ring
+            ? Border.all(color: scheme.surfaceContainerLow, width: 2)
+            : Border.all(color: scheme.outlineVariant.withValues(alpha: .6)),
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Column(
@@ -232,23 +244,20 @@ class _ColorStyleRow extends StatelessWidget {
           const SizedBox(height: 12),
           Row(
             children: [
-              for (final c in dots) ...[
-                AnimatedContainer(
-                  duration: Motion.medium,
-                  curve: Motion.standard,
-                  width: 22,
+              for (final (main, container) in pairs) ...[
+                SizedBox(
+                  width: 36,
                   height: 22,
-                  decoration: BoxDecoration(
-                    color: c,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: scheme.outlineVariant.withValues(alpha: .6),
-                    ),
+                  child: Stack(
+                    children: [
+                      Positioned(left: 14, child: dot(container)),
+                      Positioned(left: 0, child: dot(main, ring: true)),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 6),
               ],
-              const SizedBox(width: 4),
+              const SizedBox(width: 6),
               Expanded(
                 child: Text(
                   context.l10n.colorStyleSub,

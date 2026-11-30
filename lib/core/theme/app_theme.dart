@@ -383,6 +383,14 @@ abstract final class AppTheme {
           animationDuration: Motion.fast,
         ),
       ),
+      // 开关:开着时滑块里带一个勾(M3 Expressive 的开关样式;关着时滑块保持小圆)
+      switchTheme: SwitchThemeData(
+        thumbIcon: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected)
+              ? const Icon(Icons.check_rounded)
+              : null,
+        ),
+      ),
       // 新版进度条:圆头、进度段与底轨之间留缝、底轨末端停止点
       progressIndicatorTheme: const ProgressIndicatorThemeData(
         // 标了弃用只是因为将来默认就是 false;现在不写还是旧样式
