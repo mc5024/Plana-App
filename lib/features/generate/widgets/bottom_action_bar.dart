@@ -7,6 +7,7 @@ import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/fade_rise.dart';
 import '../../../core/ui/param_input.dart';
+import '../../../core/ui/expressive/pressed_builder.dart';
 import '../../../core/ui/press_scale.dart';
 import '../../../core/util/haptics.dart';
 import '../cost.dart';
@@ -402,30 +403,44 @@ class _SideButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
+    // M3 Expressive 切换按钮:平时圆的,亮着变成圆角方块,按下再收一点;
+    // 形状靠弹簧走(略过头再落定),颜色只淡入淡出。
     return Tooltip(
       message: tooltip,
       child: PressScale(
         scale: .94,
-        child: AnimatedContainer(
-          duration: Motion.fast,
-          width: 52,
-          height: 52,
-          decoration: BoxDecoration(
-            color: active
-                ? context.solidFill(scheme.primaryContainer)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: active
-                  ? scheme.primary
-                  : scheme.outline.withValues(alpha: .9),
-              width: 1.5,
+        child: PressedBuilder(
+          builder: (context, pressed) => SpringRadius(
+            radius: pressed
+                ? Corners.medium
+                : active
+                ? Corners.large
+                : 26,
+            max: 26,
+            builder: (context, r, child) => AnimatedContainer(
+              duration: Motion.fast,
+              curve: Motion.standard,
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(
+                color: active
+                    ? context.solidFill(scheme.primaryContainer)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(r),
+                border: Border.all(
+                  color: active
+                      ? scheme.primary
+                      : scheme.outline.withValues(alpha: .9),
+                  width: 1.5,
+                ),
+              ),
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular((r - 1).clamp(0, 26)),
+                clipBehavior: Clip.antiAlias,
+                child: child,
+              ),
             ),
-          ),
-          child: Material(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(15),
-            clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: onTap,
               child: Center(child: child),
@@ -489,13 +504,21 @@ class _GenerateButton extends StatelessWidget {
     final scheme = context.scheme;
     final busy = runningCount > 0;
     // 整颗按下微缩:停止区和「生成」是同一颗按钮的两段,按哪段都是这颗在动
+    // M3 Expressive:按下时胶囊收成圆角方块,松手弹回(弹簧略过头再落定)
     return PressScale(
-      child: SizedBox(
-        height: 52,
-        child: Material(
-          color: scheme.primary,
-          borderRadius: BorderRadius.circular(26),
-          clipBehavior: Clip.antiAlias,
+      child: PressedBuilder(
+        builder: (context, pressed) => SpringRadius(
+          radius: pressed ? Corners.medium : 26,
+          max: 26,
+          builder: (context, r, child) => SizedBox(
+            height: 52,
+            child: Material(
+              color: scheme.primary,
+              borderRadius: BorderRadius.circular(r),
+              clipBehavior: Clip.antiAlias,
+              child: child,
+            ),
+          ),
           // stretch:两段都要撑满 52 的高度。默认的 center 会让 InkWell 只拿到
           // 内容那点自然高度(≈28),按钮看着一大颗、实际只有中间一条窄带能点 ——
           // 表现就是「只有文字上点得动」。实测反馈。

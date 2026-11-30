@@ -17,7 +17,7 @@ import '../../core/store/app_stores.dart';
 import '../../core/store/prefs_store.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/ui/press_scale.dart';
+import '../../core/ui/expressive/navigation.dart';
 import '../assistant/assistant_page.dart';
 import '../cloud_sync/cloud_sync_progress.dart' show CloudSyncTabIcon;
 import '../gallery/gallery_page.dart';
@@ -63,14 +63,21 @@ class _AppShellState extends ConsumerState<AppShell>
     initialPage: ref.read(shellIndexProvider),
   );
 
-  /// 切页后新页从透明淡入。从 1 起步:冷启动的首页不淡。
+  /// 切页后新页从透明淡入,同时从 96% 轻轻放大到位(M3 Expressive 的「淡入
+  /// 穿透」)。淡入只占前 60%,放大走完整段。从 1 起步:冷启动的首页不动。
   late final AnimationController _tabFade = AnimationController(
     vsync: this,
-    duration: Motion.quick,
+    duration: Motion.fast,
     value: 1,
   );
   late final Animation<double> _tabOpacity = _tabFade.drive(
-    CurveTween(curve: Curves.easeOut),
+    CurveTween(curve: const Interval(0, .6, curve: Curves.easeOut)),
+  );
+  late final Animation<double> _tabScale = _tabFade.drive(
+    Tween<double>(
+      begin: .96,
+      end: 1,
+    ).chain(CurveTween(curve: Motion.emphasized)),
   );
 
   static const _phonePages = [
@@ -360,22 +367,28 @@ class _AppShellState extends ConsumerState<AppShell>
 
     final pageView = FadeTransition(
       opacity: _tabOpacity,
-      child: PageView(
-        controller: _pc,
-        // 只让程序跳页驱动;用户横滑一律不吃
-        physics: const NeverScrollableScrollPhysics(),
-        // **不接 onPageChanged**:页面只跟着索引走,索引只有一个来源。以前横推时
-        // 途经的每一页都会上报一次,写回索引会把创作 → 灵感在半路拨成 AI 页 ——
-        // 现在虽然是直接跳,也别再让页码反过来改索引。
-        children: [
-          for (var i = 0; i < pages.length; i++)
-            _TabTickerMode(
-              controller: _pc,
-              index: i,
-              current: index,
-              child: pages[i],
-            ),
-        ],
+      child: ScaleTransition(
+        // 「减弱动态效果」时只淡不缩放
+        scale: Motion.reduced(context)
+            ? const AlwaysStoppedAnimation(1.0)
+            : _tabScale,
+        child: PageView(
+          controller: _pc,
+          // 只让程序跳页驱动;用户横滑一律不吃
+          physics: const NeverScrollableScrollPhysics(),
+          // **不接 onPageChanged**:页面只跟着索引走,索引只有一个来源。以前横推时
+          // 途经的每一页都会上报一次,写回索引会把创作 → 灵感在半路拨成 AI 页 ——
+          // 现在虽然是直接跳,也别再让页码反过来改索引。
+          children: [
+            for (var i = 0; i < pages.length; i++)
+              _TabTickerMode(
+                controller: _pc,
+                index: i,
+                current: index,
+                child: pages[i],
+              ),
+          ],
+        ),
       ),
     );
 
@@ -385,75 +398,11 @@ class _AppShellState extends ConsumerState<AppShell>
           bottom: false,
           child: Row(
             children: [
-              NavigationRail(
+              ExpressiveNavigationRail(
                 selectedIndex: index,
-                labelType: NavigationRailLabelType.all,
-                groupAlignment: -.75,
                 onDestinationSelected: (i) =>
                     ref.read(shellIndexProvider.notifier).select(i),
-                destinations: [
-                  NavigationRailDestination(
-                    icon: _NavIcon(Icons.draw_outlined, Symbols.draw_rounded),
-                    selectedIcon: _NavIcon(
-                      Icons.draw,
-                      Symbols.draw_rounded,
-                      selected: true,
-                    ),
-                    label: Text(context.l10n.tabCreate),
-                  ),
-                  NavigationRailDestination(
-                    icon: _NavIcon(
-                      Icons.photo_library_outlined,
-                      Symbols.photo_library_rounded,
-                    ),
-                    selectedIcon: _NavIcon(
-                      Icons.photo_library,
-                      Symbols.photo_library_rounded,
-                      selected: true,
-                    ),
-                    label: Text(context.l10n.gallery),
-                  ),
-                  NavigationRailDestination(
-                    icon: _NavIcon(
-                      Icons.auto_awesome_outlined,
-                      Symbols.auto_awesome_rounded,
-                    ),
-                    selectedIcon: _NavIcon(
-                      Icons.auto_awesome,
-                      Symbols.auto_awesome_rounded,
-                      selected: true,
-                    ),
-                    label: Text('AI'),
-                  ),
-                  NavigationRailDestination(
-                    icon: _NavIcon(
-                      Icons.lightbulb_outline,
-                      Symbols.lightbulb_rounded,
-                    ),
-                    selectedIcon: _NavIcon(
-                      Icons.lightbulb,
-                      Symbols.lightbulb_rounded,
-                      selected: true,
-                    ),
-                    label: Text(context.l10n.tabInspiration),
-                  ),
-                  NavigationRailDestination(
-                    icon: CloudSyncTabIcon(
-                      child: _NavIcon(
-                        Icons.person_outline,
-                        Symbols.person_rounded,
-                      ),
-                    ),
-                    selectedIcon: CloudSyncTabIcon(
-                      child: _NavIcon(
-                        Icons.person,
-                        Symbols.person_rounded,
-                        selected: true,
-                      ),
-                    ),
-                    label: Text(context.l10n.tabProfile),
-                  ),
-                ],
+                destinations: _destinations(context),
               ),
               VerticalDivider(
                 width: 1,
@@ -475,82 +424,31 @@ class _AppShellState extends ConsumerState<AppShell>
             index == kTabCreate ||
             index == kTabGallery ||
             index == kTabAssistant,
-        child: NavigationBar(
+        // 重绘编辑中也允许点按切页(图库页 keep-alive,回来面板还在);
+        // 仅横滑仍锁(防抢涂抹手势)。
+        child: ExpressiveNavigationBar(
           selectedIndex: index,
-          // 重绘编辑中也允许点按切页(图库页 keep-alive,回来面板还在);
-          // 仅横滑仍锁(防抢涂抹手势)。
           onDestinationSelected: (i) =>
               ref.read(shellIndexProvider.notifier).select(i),
-          destinations: _pressable([
-            NavigationDestination(
-              icon: const _NavIcon(Icons.draw_outlined, Symbols.draw_rounded),
-              selectedIcon: const _NavIcon(
-                Icons.draw,
-                Symbols.draw_rounded,
-                selected: true,
-              ),
-              label: context.l10n.tabCreate,
-            ),
-            NavigationDestination(
-              icon: const _NavIcon(
-                Icons.photo_library_outlined,
-                Symbols.photo_library_rounded,
-              ),
-              selectedIcon: const _NavIcon(
-                Icons.photo_library,
-                Symbols.photo_library_rounded,
-                selected: true,
-              ),
-              label: context.l10n.gallery,
-            ),
-            const NavigationDestination(
-              icon: _NavIcon(
-                Icons.auto_awesome_outlined,
-                Symbols.auto_awesome_rounded,
-              ),
-              selectedIcon: _NavIcon(
-                Icons.auto_awesome,
-                Symbols.auto_awesome_rounded,
-                selected: true,
-              ),
-              label: 'AI',
-            ),
-            NavigationDestination(
-              icon: const _NavIcon(
-                Icons.lightbulb_outline,
-                Symbols.lightbulb_rounded,
-              ),
-              selectedIcon: const _NavIcon(
-                Icons.lightbulb,
-                Symbols.lightbulb_rounded,
-                selected: true,
-              ),
-              label: context.l10n.tabInspiration,
-            ),
-            NavigationDestination(
-              icon: const CloudSyncTabIcon(
-                child: _NavIcon(Icons.person_outline, Symbols.person_rounded),
-              ),
-              selectedIcon: const CloudSyncTabIcon(
-                child: _NavIcon(
-                  Icons.person,
-                  Symbols.person_rounded,
-                  selected: true,
-                ),
-              ),
-              label: context.l10n.tabProfile,
-            ),
-          ]),
+          destinations: _destinations(context),
         ),
       ),
     );
   }
 }
 
-/// 底栏各格按下整格微缩、松手弹回:底栏是最常按的地方,按下去得有手感。
-/// NavigationBar 把每格包在自己的布局里,包一层不影响它认格子、算选中。
-List<Widget> _pressable(List<Widget> destinations) => [
-  for (final d in destinations) PressScale(scale: .94, child: d),
+/// 底栏 / 侧轨的五格。图标一律 Material Symbols 圆角款(可变字体):未选中描线,
+/// 选中时填充度平滑走到实心(见 [ExpressiveNavigationBar])。按下微缩在格子里。
+List<NavDest> _destinations(BuildContext context) => [
+  NavDest(icon: Symbols.draw_rounded, label: context.l10n.tabCreate),
+  NavDest(icon: Symbols.photo_library_rounded, label: context.l10n.gallery),
+  const NavDest(icon: Symbols.auto_awesome_rounded, label: 'AI'),
+  NavDest(icon: Symbols.lightbulb_rounded, label: context.l10n.tabInspiration),
+  NavDest(
+    icon: Symbols.person_rounded,
+    label: context.l10n.tabProfile,
+    decorate: (icon) => CloudSyncTabIcon(child: icon),
+  ),
 ];
 
 /// 平板首页工作台:设置、结果画布、历史记录同时可见。生成设置继续复用手机端
@@ -709,20 +607,6 @@ class _TabTickerModeState extends State<_TabTickerMode> {
   @override
   Widget build(BuildContext context) =>
       TickerMode(enabled: _on, child: widget.child);
-}
-
-/// 底栏图标。浮卡样式用 Material Symbols 圆角图标:未选中描线、选中填充。
-class _NavIcon extends StatelessWidget {
-  const _NavIcon(this.standard, this.symbol, {this.selected = false});
-
-  final IconData standard;
-  final IconData symbol;
-  final bool selected;
-
-  @override
-  Widget build(BuildContext context) => context.skin.float
-      ? Icon(symbol, fill: selected ? 1 : 0, weight: 500)
-      : Icon(standard);
 }
 
 /// 浮卡样式下底栏顶边的细边;其余主题原样返回。
