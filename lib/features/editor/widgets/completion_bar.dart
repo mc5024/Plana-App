@@ -30,12 +30,15 @@ bool canShowWiki(SuggestionKind kind) =>
 
 /// 贴在补全条顶边右侧的连体耳片:显示命中总数,点按或上滑展开形态 B。
 /// 与补全条同底色、仅描上/左/右发丝边,定位时下压 1px 盖掉重合的那段顶边线。
+///
+/// [done] = 中文整句连选中:耳片改成「完成 + 已选几枚」,点了收起补全条。
 class CompletionExpandPill extends StatelessWidget {
   const CompletionExpandPill({
     super.key,
     required this.count,
     required this.onExpand,
     required this.onClose,
+    this.done = false,
   });
 
   static const double _radius = 12;
@@ -43,6 +46,7 @@ class CompletionExpandPill extends StatelessWidget {
   final int count;
   final VoidCallback onExpand;
   final VoidCallback onClose;
+  final bool done;
 
   @override
   Widget build(BuildContext context) {
@@ -59,7 +63,7 @@ class CompletionExpandPill extends StatelessWidget {
         }
       },
       child: Tooltip(
-        message: context.l10n.expand,
+        message: done ? '完成' : context.l10n.expand,
         child: CustomPaint(
           foregroundPainter: _TabEdgePainter(
             color: context.editorDockLine,
@@ -82,7 +86,7 @@ class CompletionExpandPill extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Text(
-                          context.l10n.all,
+                          done ? '完成' : context.l10n.all,
                           style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
@@ -101,8 +105,10 @@ class CompletionExpandPill extends StatelessWidget {
                         ),
                         const SizedBox(width: 4),
                         Icon(
-                          Icons.keyboard_arrow_up_rounded,
-                          size: 20,
+                          done
+                              ? Icons.check_rounded
+                              : Icons.keyboard_arrow_up_rounded,
+                          size: done ? 17 : 20,
                           color: scheme.onSurfaceVariant,
                         ),
                       ],
@@ -173,6 +179,7 @@ class DockTagChip extends StatelessWidget {
     this.subtitle,
     required this.onTap,
     this.onLongPress,
+    this.selected = false,
   });
 
   final IconData icon;
@@ -184,58 +191,95 @@ class DockTagChip extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
 
+  /// 已加进正文(中文整句连选):换主色底、名字前打勾。
+  final bool selected;
+
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
     final sub = subtitle;
     final hasSub = sub != null && sub.isNotEmpty;
-    return Material(
-      color: scheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(10),
+    final reduced = Motion.reduced(context);
+    return AnimatedContainer(
+      duration: reduced ? Duration.zero : Motion.fast,
+      curve: Motion.standard,
+      decoration: BoxDecoration(
+        color: selected
+            ? scheme.primaryContainer
+            : scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(10),
+      ),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: Row(
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(icon, size: iconSize, color: iconColor),
-                    if (hasSub) ...[
-                      const SizedBox(width: 4),
-                      Text(
-                        sub,
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: scheme.onSurfaceVariant,
-                        ),
+                    AnimatedSize(
+                      duration: reduced ? Duration.zero : Motion.fast,
+                      curve: Motion.emphasized,
+                      child: selected
+                          ? Padding(
+                              padding: const EdgeInsets.only(right: 3),
+                              child: Icon(
+                                Icons.check_rounded,
+                                size: 13,
+                                color: scheme.onPrimaryContainer,
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: selected ? scheme.onPrimaryContainer : null,
                       ),
-                    ],
-                    if (count != null) ...[
-                      SizedBox(width: hasSub ? 5 : 4),
-                      Text(
-                        count!,
-                        style: mono(context, size: 9.5, color: scheme.outline),
-                      ),
-                    ],
+                    ),
                   ],
                 ),
-              ),
-            ],
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, size: iconSize, color: iconColor),
+                      if (hasSub) ...[
+                        const SizedBox(width: 4),
+                        Text(
+                          sub,
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                      if (count != null) ...[
+                        SizedBox(width: hasSub ? 5 : 4),
+                        Text(
+                          count!,
+                          style: mono(
+                            context,
+                            size: 9.5,
+                            color: scheme.outline,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -259,10 +303,14 @@ class CompletionBar extends StatelessWidget {
     required this.onAddRaw,
     required this.onExpand,
     required this.onClose,
+    this.picked = const {},
   });
 
   final String query;
   final SuggestResult result;
+
+  /// 中文整句连选里已经加进正文的(小写名),芯片打勾。
+  final Set<String> picked;
 
   /// 查询进行中(结果尚未到)
   final bool loading;
@@ -462,6 +510,7 @@ class CompletionBar extends StatelessWidget {
       title: s.text,
       count: formatCount(s.count),
       subtitle: _subtitle(s),
+      selected: picked.contains(s.text.toLowerCase()),
       onTap: () => onPick(s),
       onLongPress: onLongPress != null && canShowWiki(s.kind)
           ? () => onLongPress!(s)

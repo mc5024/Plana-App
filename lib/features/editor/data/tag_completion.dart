@@ -7,12 +7,14 @@ import 'package:http/http.dart' as http;
 
 import '../../../core/net/backend_config.dart';
 import '../../../core/net/backend_http.dart';
+import '../../../core/store/app_stores.dart';
 import '../../inspiration/tag_library.dart';
 import '../../inspiration/tag_models.dart';
 import '../editor_settings.dart';
 import 'artist_oc_library.dart';
 import 'danbooru_search.dart';
 import 'local_tag_db.dart';
+import 'semantic_cache_store.dart';
 import 'tag_index.dart' show TagHit;
 import 'suggestions.dart';
 import '../../../l10n/l10n.dart';
@@ -56,6 +58,12 @@ class WikiPreview {
   );
 }
 
+/// 中文「整句」:带中文逗号,或者四个汉字以上(「女孩在凌乱的房间里」)。
+/// 这种查询顶上多一行「翻译为英文」,编辑器里点补全也改成能连着点(见编辑器的连选)。
+bool isSentenceQuery(String q) =>
+    q.contains('，') ||
+    q.runes.where((r) => r >= 0x4E00 && r <= 0x9FFF).length > 3;
+
 /// 标签补全引擎。以离线词库 [LocalTagDb](assets/danbooru.tsv)为准,网络只做增强与兜底:
 ///  - 英文查离线词库(含拼写纠错),像拼音的(`yf`、`yinfa`)同时按拼音 / 首字母
 ///    查中文叫法;还是一条没有才问后端 `/autocomplete`;
@@ -74,6 +82,7 @@ class TagCompletion {
     this.localOcs,
     this.semanticSearch = true,
     this.danbooruSearch,
+    this.semanticCache,
     http.Client? client,
   }) : _client = client ?? backendHttpClient();
 
@@ -99,6 +108,9 @@ class TagCompletion {
   /// 直接问 DanbooruSearch 官方实例时用的配置(Key 可空);null = 不直接问,
   /// 只走后端那个代理。见 [DanbooruSearchApi]。
   final DanbooruSearchConfig? danbooruSearch;
+
+  /// 在线语义搜索问回来的结果在本机存的那份;null = 只在内存里记。
+  final SemanticCacheStore? semanticCache;
 
   final http.Client _client;
 
@@ -132,6 +144,22 @@ class TagCompletion {
 
   static bool _cjk(String s) => s.runes.any((r) => r >= 0x4E00 && r <= 0x9FFF);
 
+  static int _hanCount(String s) =>
+      s.runes.where((r) => r >= 0x4E00 && r <= 0x9FFF).length;
+
+  /// 这个中文词值不值得花在线额度:至少两个汉字(单字什么都沾),且本地词库里
+  /// 没有译名正好叫这个的 tag(「猫耳」本地就是 cat ears,不用再问)。
+  bool _worthAsking(
+    String q,
+    ({List<TagHit> lead, List<TagHit> rest}) local,
+  ) {
+    if (!semanticSearch || _hanCount(q) < 2) return false;
+    final fold = q.toLowerCase();
+    return !local.lead.any(
+      (h) => firstTransSegment(h.zh, tag: h.tag)?.toLowerCase() == fold,
+    );
+  }
+
   // 下划线↔空格:app 内标签用空格,Danbooru 用下划线。
   static String _spaces(String s) => s.replaceAll('_', ' ');
   static String _unders(String s) => s.trim().replaceAll(' ', '_');
@@ -141,7 +169,10 @@ class TagCompletion {
 
   /// 同 [query],但分批给:中文先给本地词库的(几毫秒),在线语义搜索回来后
   /// 再给合并后的。英文、命中缓存、查不了的只给一次。至少给一次。
-  Stream<SuggestResult> watch(String raw) async* {
+  ///
+  /// [online] = false:这次不上网(编辑器停手还不够久、或输入法还没选字),
+  /// 只给本地的;本机存过这个词的在线结果照样并进来,反正不花额度。
+  Stream<SuggestResult> watch(String raw, {bool online = true}) async* {
     final q = raw.trim();
     final cjk = _cjk(q);
     if (cjk ? q.isEmpty : q.length < 2) {
@@ -161,15 +192,19 @@ class TagCompletion {
     try {
       if (cjk) {
         final local = await localDb.searchZh(q, limit: _zhLimit);
-        final mine = _zhLocal(local);
-        if (mine.isNotEmpty) {
-          yield await _withEntities(q, _withTranslateRow(q, mine));
+        var remote = semanticSearch ? semanticCache?.get(key) : null;
+        if (remote == null && _worthAsking(q, local)) {
+          if (online) {
+            final mine = _zhLocal(local);
+            if (mine.isNotEmpty) {
+              yield await _withEntities(q, _withTranslateRow(q, mine));
+            }
+            remote = await _onlineZh(q);
+            if (remote != null) semanticCache?.put(key, remote);
+          }
+          // 没上网、或在线那路没问成,都不进缓存:下次再打同一个词还会去问
+          cache = remote != null;
         }
-        final remote = semanticSearch
-            ? await _onlineZh(q)
-            : const <Suggestion>[];
-        // 在线那路没问成就不进缓存:下次再打同一个词还会去问
-        cache = remote != null;
         res = await _withEntities(
           q,
           _withTranslateRow(q, _mergeZh(local, remote ?? const [])),
@@ -431,9 +466,7 @@ class TagCompletion {
   /// web 那半边(aiRecommendTags / aiDirectTranslate)同时删掉。
   List<Suggestion> _withTranslateRow(String q, List<Suggestion> tags) {
     // 整句翻译走后端,没有后端就不出这一行
-    if (baseUrl.isEmpty) return tags;
-    final cjkCount = q.runes.where((r) => r >= 0x4E00 && r <= 0x9FFF).length;
-    if (!q.contains('，') && cjkCount <= 3) return tags;
+    if (baseUrl.isEmpty || !isSentenceQuery(q)) return tags;
     return [
       Suggestion(
         text: q,
@@ -464,7 +497,7 @@ class TagCompletion {
     if (ds == null) return backend();
     final hf = ds
         .search(q)
-        .then((rows) => rows == null ? null : _parseSemantic(rows));
+        .then((rows) => rows == null ? null : _parseSemantic(rows, query: q));
     // 先等 DanbooruSearch 一小会儿:回了结果 = List,回了「问不成」= false,
     // 到点还没回 = null。计时器用完即取消(Future.delayed 取消不了,测试里会挂着)。
     final wait = Completer<Object?>();
@@ -584,15 +617,22 @@ class TagCompletion {
     return _parseSemantic([
       for (final r in results)
         if (r is Map) r,
-    ]);
+    ], query: q);
   }
 
   /// 语义搜词的结果(后端 `/api/tags/search` 与 DanbooruSearch `/api/search` 同形)→ 建议。
-  List<Suggestion> _parseSemantic(List<Map> results) {
+  ///
+  /// 给了 [query] 就丢掉只沾了**单个字**的那些:对方先把整句拆成词再逐个搜,
+  /// 「女孩在凌乱的房间里」会拆出一个「里」,搜回来里斯、里克、里世界郊游
+  /// 这一串名字带「里」的角色和作品(每条的 `source` 是它沾上的那个词)。
+  List<Suggestion> _parseSemantic(List<Map> results, {String? query}) {
+    final whole = query?.trim().runes.length ?? 0;
     final out = <Suggestion>[];
     for (final r in results) {
       final tag = (r['tag'] as String?)?.trim();
       if (tag == null || tag.isEmpty) continue;
+      final src = (r['source'] as String?)?.trim();
+      if (whole > 1 && src != null && src.runes.length == 1) continue;
       final text = _spaces(tag);
       final cnRaw = (r['cn_name'] as String?)?.trim();
       final cn = _cnHead(cnRaw);
@@ -845,11 +885,16 @@ final tagCompletionProvider = Provider<TagCompletion>((ref) {
   final ds =
       ref.watch(danbooruSearchConfigProvider).value ??
       const DanbooruSearchConfig();
+  SemanticCacheStore? saved;
+  try {
+    saved = ref.watch(appStoresProvider).semanticCache;
+  } catch (_) {} // 没注入存储的测试:只在内存里记
   final tc = TagCompletion(
     baseUrl: base,
     localDb: ref.watch(localTagDbProvider),
     semanticSearch: semantic,
     danbooruSearch: semantic ? ds : null,
+    semanticCache: saved,
     artistOcLib: ref.watch(artistOcLibraryProvider),
     localArtists: libFuture.then(
       (lib) => lib.of(TagCategory.artist),

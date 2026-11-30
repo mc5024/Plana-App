@@ -16,6 +16,7 @@ class EditorSettings {
     this.autoComma = true,
     this.entitySuggest = true,
     this.onlineTagSearch = true,
+    this.onlineTagDelay = 0.6,
     this.weightStep = 0.1,
     this.fontSize = 16,
     this.chipFontSize = 16,
@@ -43,6 +44,14 @@ class EditorSettings {
   static const weightStepMax = 1.0;
   static const weightStepTick = 0.01;
 
+  /// 「停手多久再上网」的可调范围与步长(秒)。
+  ///
+  /// 下界 0.3:本地结果 0.25 秒就出,再短在线查询就跟着每个字跑了;
+  /// 上界 3 秒:再久等结果回来人早打下一个词了。
+  static const onlineTagDelayMin = 0.3;
+  static const onlineTagDelayMax = 3.0;
+  static const onlineTagDelayTick = 0.1;
+
   /// 词条下方的中文注音翻译层(关掉同时取消为译文预留的词间距/行高)。
   final bool showTranslation;
 
@@ -64,6 +73,10 @@ class EditorSettings {
   /// 打中文时同时问在线语义搜索(DanbooruSearch,慢了或问不到用后端的代理),
   /// 回来后并进本地词库的结果。关=中文只用本地词库,哪个都不问。
   final bool onlineTagSearch;
+
+  /// 停手这么多秒才去问在线语义搜索(本地词库的结果不等它,0.25 秒就出)。
+  /// 对方的免费额度全网共享,停得越久问得越少。见 [onlineTagDelayMin]。
+  final double onlineTagDelay;
 
   /// 词条栏 +/− 每步的数值调整量,见 [weightStepMin] / [weightStepMax]。
   final double weightStep;
@@ -112,6 +125,7 @@ class EditorSettings {
     bool? autoComma,
     bool? entitySuggest,
     bool? onlineTagSearch,
+    double? onlineTagDelay,
     double? weightStep,
     double? fontSize,
     double? chipFontSize,
@@ -129,6 +143,7 @@ class EditorSettings {
     autoComma: autoComma ?? this.autoComma,
     entitySuggest: entitySuggest ?? this.entitySuggest,
     onlineTagSearch: onlineTagSearch ?? this.onlineTagSearch,
+    onlineTagDelay: onlineTagDelay ?? this.onlineTagDelay,
     weightStep: weightStep ?? this.weightStep,
     fontSize: fontSize ?? this.fontSize,
     chipFontSize: chipFontSize ?? this.chipFontSize,
@@ -157,6 +172,12 @@ class EditorSettings {
     autoComma: j['autoComma'] as bool? ?? true,
     entitySuggest: j['entitySuggest'] as bool? ?? true,
     onlineTagSearch: j['onlineTagSearch'] as bool? ?? true,
+    onlineTagDelay: _range(
+      (j['onlineTagDelay'] as num?)?.toDouble(),
+      onlineTagDelayMin,
+      onlineTagDelayMax,
+      0.6,
+    ),
     weightStep: _range(
       (j['weightStep'] as num?)?.toDouble(),
       weightStepMin,
@@ -201,6 +222,7 @@ class EditorSettings {
     'autoComma': autoComma,
     'entitySuggest': entitySuggest,
     'onlineTagSearch': onlineTagSearch,
+    'onlineTagDelay': onlineTagDelay,
     'weightStep': weightStep,
     'fontSize': fontSize,
     'chipFontSize': chipFontSize,
@@ -222,6 +244,7 @@ class EditorSettings {
       other.autoComma == autoComma &&
       other.entitySuggest == entitySuggest &&
       other.onlineTagSearch == onlineTagSearch &&
+      other.onlineTagDelay == onlineTagDelay &&
       other.weightStep == weightStep &&
       other.fontSize == fontSize &&
       other.chipFontSize == chipFontSize &&
@@ -241,6 +264,7 @@ class EditorSettings {
     autoComma,
     entitySuggest,
     onlineTagSearch,
+    onlineTagDelay,
     weightStep,
     fontSize,
     chipFontSize,

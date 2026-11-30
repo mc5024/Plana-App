@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/net/backend_http.dart';
 import '../../../core/ui/app_modals.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/setting_row.dart';
@@ -176,12 +177,31 @@ class EditorSettingsSheet extends ConsumerWidget {
                       onChanged: (v) =>
                           notifier.patch((c) => c.copyWith(onlineTagSearch: v)),
                     ),
+                    SettingStepperRow(
+                      icon: Icons.timer_outlined,
+                      title: '停手多久再上网',
+                      desc:
+                          '本地词库的结果 0.25 秒就出；在线的要停手这么久、'
+                          '输入法也选完字才问。越久越省额度',
+                      value: s.onlineTagDelay,
+                      min: EditorSettings.onlineTagDelayMin,
+                      max: EditorSettings.onlineTagDelayMax,
+                      step: EditorSettings.onlineTagDelayTick,
+                      format: (v) => '${v.toStringAsFixed(1)} 秒',
+                      enabled: s.enableCompletion && s.onlineTagSearch,
+                      onChanged: (v) =>
+                          notifier.patch((c) => c.copyWith(onlineTagDelay: v)),
+                    ),
                     _ActionRow(
                       icon: Icons.key_outlined,
                       title: 'DanbooruSearch Key',
                       desc: _dsDesc(ds),
                       enabled: s.enableCompletion && s.onlineTagSearch,
                       onTap: () => _editDanbooruSearch(context, ref, ds),
+                    ),
+                    _DsCheckRow(
+                      config: ds,
+                      enabled: s.enableCompletion && s.onlineTagSearch,
                     ),
                     SettingRow(
                       icon: Icons.auto_fix_high,
@@ -283,14 +303,21 @@ class EditorSettingsSheet extends ConsumerWidget {
     );
   }
 
-  /// Key 那一行的说明:填没填、最近一次没问成是为什么。
+  /// Key 那一行的说明:填没填、还剩多少、最近一次没问成是为什么。
   static String _dsDesc(DanbooruSearchConfig ds) {
     final why = switch (DanbooruSearchApi.lastProblem) {
       DanbooruSearchProblem.keyRejected => '；Key 被拒，检查 Key 与 Client',
       DanbooruSearchProblem.quota => '；今日额度已用完，北京时间零点恢复',
       _ => '',
     };
-    return ds.hasKey ? '已填，用自己的额度$why' : '可不填，默认用公共试用池（全网共享额度）$why';
+    // 对方报的余额是扣完那一刻的快照;换过 Key 的话那份余额不是这把的
+    final q = DanbooruSearchApi.lastQuota;
+    final left = q != null && q.keyed == ds.hasKey && why.isEmpty
+        ? '，今日还剩 ${q.remaining} 点'
+        : '';
+    return ds.hasKey
+        ? '已填，用自己的额度$left$why'
+        : '可不填，默认用公共试用池（全网共享额度$left）$why';
   }
 
   Future<void> _editDanbooruSearch(
@@ -298,87 +325,11 @@ class EditorSettingsSheet extends ConsumerWidget {
     WidgetRef ref,
     DanbooruSearchConfig current,
   ) async {
-    final key = TextEditingController(text: current.apiKey);
-    final client = TextEditingController(text: current.client);
     final saved = await showAppDialog<DanbooruSearchConfig>(
       context: context,
       useRootNavigator: true,
-      builder: (ctx) => AlertDialog(
-        title: const Text('DanbooruSearch Key'),
-        content: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                '不填也能用：走对方的公共试用池，全网无 Key 调用每天共用 '
-                '15000 点，搜一次 3 点，忙时排在持 Key 请求后面。\n'
-                '自己申请一把（Hugging Face 账号登录，个人默认 3000 点/日）'
-                '更稳。Client 要和申请时登记的一字不差。',
-              ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  icon: const Icon(Icons.open_in_new, size: 16),
-                  label: const Text('去申请'),
-                  onPressed: () => launchUrl(
-                    Uri.parse(kDanbooruSearchApplyUrl),
-                    mode: LaunchMode.externalApplication,
-                  ),
-                ),
-              ),
-              TextField(
-                controller: key,
-                autocorrect: false,
-                enableSuggestions: false,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  isDense: true,
-                  labelText: 'API Key',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: client,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: const InputDecoration(
-                  isDense: true,
-                  labelText: 'Client',
-                  hintText: kDanbooruSearchDefaultClient,
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          if (current.hasKey)
-            TextButton(
-              onPressed: () =>
-                  Navigator.of(ctx).pop(const DanbooruSearchConfig()),
-              child: const Text('清除'),
-            ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(
-              DanbooruSearchConfig(
-                apiKey: key.text.trim(),
-                client: client.text.trim(),
-              ),
-            ),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
+      builder: (_) => _DsKeyDialog(current: current),
     );
-    key.dispose();
-    client.dispose();
     if (saved == null) return;
     await ref.read(danbooruSearchConfigProvider.notifier).set(saved);
   }
@@ -527,12 +478,16 @@ class _ActionRow extends StatelessWidget {
     required this.desc,
     required this.onTap,
     this.enabled = true,
+    this.trailing,
   });
 
   final IconData icon;
   final String title;
   final String desc;
   final VoidCallback onTap;
+
+  /// 行尾换成别的(默认是 ›)。
+  final Widget? trailing;
 
   /// 跟着所属开关置灰(同 [SettingRow.enabled])。
   final bool enabled;
@@ -556,7 +511,8 @@ class _ActionRow extends StatelessWidget {
               child: SettingRowTexts(title: title, desc: desc),
             ),
             const SizedBox(width: 8),
-            Icon(Icons.chevron_right, color: context.scheme.outline),
+            trailing ??
+                Icon(Icons.chevron_right, color: context.scheme.outline),
           ],
         ),
       ),
@@ -565,6 +521,197 @@ class _ActionRow extends StatelessWidget {
       duration: Motion.fast,
       opacity: enabled ? 1 : .42,
       child: row,
+    );
+  }
+}
+
+/// 「测试连接」:真问 DanbooruSearch 一次,把结果(多快、几条、还剩几点,或者
+/// 为什么没连上)写在这一行的说明里。不然开着在线联想也不知道到底连没连上。
+class _DsCheckRow extends StatefulWidget {
+  const _DsCheckRow({required this.config, required this.enabled});
+
+  final DanbooruSearchConfig config;
+  final bool enabled;
+
+  @override
+  State<_DsCheckRow> createState() => _DsCheckRowState();
+}
+
+class _DsCheckRowState extends State<_DsCheckRow> {
+  bool _running = false;
+  DanbooruSearchCheck? _last;
+
+  @override
+  void didUpdateWidget(_DsCheckRow old) {
+    super.didUpdateWidget(old);
+    // 换了 Key,上一把的结果就不作数了
+    if (old.config != widget.config) _last = null;
+  }
+
+  Future<void> _run() async {
+    if (_running) return;
+    setState(() => _running = true);
+    final client = backendHttpClient();
+    try {
+      final r = await DanbooruSearchApi(widget.config, client).check();
+      if (!mounted) return;
+      setState(() => _last = r);
+    } finally {
+      client.close();
+      if (mounted) setState(() => _running = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.scheme;
+    final last = _last;
+    final Widget tail;
+    if (_running) {
+      tail = const SizedBox.square(
+        key: ValueKey('run'),
+        dimension: 18,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    } else if (last == null) {
+      tail = Icon(
+        Icons.chevron_right,
+        key: const ValueKey('idle'),
+        color: scheme.outline,
+      );
+    } else {
+      tail = Icon(
+        last.ok ? Icons.check_circle_rounded : Icons.error_outline_rounded,
+        key: ValueKey(last.ok),
+        size: 20,
+        color: last.ok ? scheme.primary : scheme.error,
+      );
+    }
+    return _ActionRow(
+      icon: Icons.network_check_rounded,
+      title: '测试连接',
+      desc: _running
+          ? '正在问「银发」…'
+          : last?.summary ?? '真问一次「银发」，看连没连上、还剩多少额度（花 3 点）',
+      enabled: widget.enabled,
+      onTap: _run,
+      trailing: SizedBox.square(
+        dimension: 24,
+        child: Center(
+          child: AnimatedSwitcher(
+            duration: Motion.reduced(context) ? Duration.zero : Motion.fast,
+            switchInCurve: Motion.emphasized,
+            transitionBuilder: (child, a) => FadeTransition(
+              opacity: a,
+              child: ScaleTransition(
+                scale: Tween(begin: .6, end: 1.0).animate(a),
+                child: child,
+              ),
+            ),
+            child: tail,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// DanbooruSearch Key 编辑框。输入框归它自己管:弹窗收起的动画里还在画输入框,
+/// 在调用方 `await` 回来就释放控制器的话,调试版会报「用了已释放的控制器」。
+class _DsKeyDialog extends StatefulWidget {
+  const _DsKeyDialog({required this.current});
+
+  final DanbooruSearchConfig current;
+
+  @override
+  State<_DsKeyDialog> createState() => _DsKeyDialogState();
+}
+
+class _DsKeyDialogState extends State<_DsKeyDialog> {
+  late final _key = TextEditingController(text: widget.current.apiKey);
+  late final _client = TextEditingController(text: widget.current.client);
+
+  @override
+  void dispose() {
+    _key.dispose();
+    _client.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('DanbooruSearch Key'),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              '不填也能用：走对方的公共试用池，全网无 Key 调用每天共用 '
+              '15000 点，搜一次 3 点，忙时排在持 Key 请求后面。\n'
+              '自己申请一把（Hugging Face 账号登录，个人默认 3000 点/日）'
+              '更稳。Client 要和申请时登记的一字不差。',
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.open_in_new, size: 16),
+                label: const Text('去申请'),
+                onPressed: () => launchUrl(
+                  Uri.parse(kDanbooruSearchApplyUrl),
+                  mode: LaunchMode.externalApplication,
+                ),
+              ),
+            ),
+            TextField(
+              controller: _key,
+              autocorrect: false,
+              enableSuggestions: false,
+              obscureText: true,
+              decoration: const InputDecoration(
+                isDense: true,
+                labelText: 'API Key',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _client,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(
+                isDense: true,
+                labelText: 'Client',
+                hintText: kDanbooruSearchDefaultClient,
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        if (widget.current.hasKey)
+          TextButton(
+            onPressed: () =>
+                Navigator.of(context).pop(const DanbooruSearchConfig()),
+            child: const Text('清除'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(
+            DanbooruSearchConfig(
+              apiKey: _key.text.trim(),
+              client: _client.text.trim(),
+            ),
+          ),
+          child: const Text('保存'),
+        ),
+      ],
     );
   }
 }

@@ -15,6 +15,7 @@ import 'package:http/testing.dart';
 import 'package:plana_app/features/editor/data/artist_oc_library.dart';
 import 'package:plana_app/features/editor/data/danbooru_search.dart';
 import 'package:plana_app/features/editor/data/local_tag_db.dart';
+import 'package:plana_app/features/editor/data/semantic_cache_store.dart';
 import 'package:plana_app/features/editor/data/suggestions.dart';
 import 'package:plana_app/features/editor/data/tag_completion.dart';
 import 'package:plana_app/features/editor/data/tag_index.dart';
@@ -156,12 +157,14 @@ void main() {
     TagCompletion make({
       DanbooruSearchConfig? ds = const DanbooruSearchConfig(),
       bool semantic = true,
+      SemanticCacheStore? saved,
     }) => TagCompletion(
       baseUrl: _base,
       localDb: LocalTagDb(),
       artistOcLib: const ArtistOcLibrary(),
       semanticSearch: semantic,
       danbooruSearch: ds,
+      semanticCache: saved,
       client: client(),
     );
 
@@ -202,16 +205,16 @@ void main() {
       expect(DanbooruSearchApi.pausedUntil, DateTime.utc(2026, 11, 29, 16));
 
       calls.clear();
-      await make().query('双马尾');
+      await make().query('银发');
       expect(calls, ['backend'], reason: '歇着的时候不再去撞 429');
     });
 
     test('Key 被拒:歇着,直接问后端', () async {
       hf = (_) async => _json({'detail': 'invalid_api_key'}, 401);
-      await make(ds: const DanbooruSearchConfig(apiKey: 'bad')).query('猫耳');
+      await make(ds: const DanbooruSearchConfig(apiKey: 'bad')).query('长筒袜');
       expect(DanbooruSearchApi.lastProblem, DanbooruSearchProblem.keyRejected);
       calls.clear();
-      await make().query('双马尾');
+      await make().query('银发');
       expect(calls, ['backend']);
     });
 
@@ -234,8 +237,8 @@ void main() {
           (req) async => throw const SocketException('network down'),
         ),
       );
-      final res = await tc.query('猫耳');
-      expect(res.tags.first.text, 'cat ears');
+      final res = await tc.query('长筒袜');
+      expect(texts(res.tags), contains('hiphighs'));
       expect(DanbooruSearchApi.lastProblem, DanbooruSearchProblem.offline);
     });
 
@@ -251,12 +254,12 @@ void main() {
     });
 
     test('请求头:不填 Key 只报 Client,填了带 Bearer 与登记的 Client', () async {
-      await make().query('猫耳');
+      await make().query('长筒袜');
       expect(hfHeaders['x-danboorusearch-client'], kDanbooruSearchDefaultClient);
       expect(hfHeaders.containsKey('authorization'), isFalse);
       await make(
         ds: const DanbooruSearchConfig(apiKey: 'k-123', client: 'my-plana'),
-      ).query('双马尾');
+      ).query('银发');
       expect(hfHeaders['authorization'], 'Bearer k-123');
       expect(hfHeaders['x-danboorusearch-client'], 'my-plana');
     });
@@ -267,6 +270,131 @@ void main() {
       expect(res.tags.first.text, 'white hair');
       expect(all.map((s) => s.text), contains('yf-19'), reason: '英文的照样在');
       expect(calls, isEmpty, reason: '英文 / 拼音不问在线语义搜索');
+    });
+
+    test('整句被拆出的单个字(「里」)搜回来的角色 / 作品丢掉', () async {
+      hf = (_) async => _json({
+        'results': [
+          for (final (tag, src, cat) in [
+            ('messy_room', '凌乱的房间', 'General'),
+            ('1girl', '女孩', 'General'),
+            ('riesz', '里', 'Character'),
+            ('urasekai_picnic', '里', 'Copyright'),
+            ('bedroom', '女孩在凌乱的房间里', 'General'),
+          ])
+            {
+              'tag': tag,
+              'cn_name': '',
+              'count': 1000,
+              'category': cat,
+              'source': src,
+            },
+        ],
+      });
+      final res = await make().query('女孩在凌乱的房间里');
+      final all = [...res.tags, ...res.characters, ...res.works];
+      expect(all.map((s) => s.text), containsAll(['messy room', 'bedroom']));
+      expect(all.map((s) => s.text), isNot(contains('riesz')));
+      expect(all.map((s) => s.text), isNot(contains('urasekai picnic')));
+      expect(res.tags.first.natural, isTrue, reason: '整句照旧有翻译那行');
+    });
+
+    test('省额度:单个汉字、本地有同名译名的不上网', () async {
+      final one = await make().query('银');
+      expect(one.isEmpty, isFalse, reason: '本地照出');
+      final exact = await make().query('猫耳');
+      expect(exact.tags.first.text, 'cat ears');
+      expect(calls, isEmpty);
+    });
+
+    test('online: false 只给本地的、不进缓存;之后上网那次照常问', () async {
+      final tc = make();
+      final first = await tc.watch('长筒袜', online: false).toList();
+      expect(first, hasLength(1));
+      expect(texts(first.single.tags), isNot(contains('thighhighs')));
+      expect(calls, isEmpty);
+      final res = await tc.query('长筒袜');
+      expect(texts(res.tags).first, 'thighhighs');
+      expect(calls, ['hf']);
+    });
+
+    test('问回来的存到本机:重开(换个引擎)再打同一个词不花额度,没上网也并进来', () async {
+      final dir = Directory.systemTemp.createTempSync('sem_cache');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final saved = SemanticCacheStore(dir);
+      await make(saved: saved).query('长筒袜');
+      expect(calls, ['hf']);
+      saved.flush();
+      await saved.idle;
+
+      final reopened = SemanticCacheStore(dir);
+      await reopened.load();
+      calls.clear();
+      final res = await make(saved: reopened)
+          .watch('长筒袜', online: false)
+          .last;
+      expect(calls, isEmpty);
+      expect(texts(res.tags).first, 'thighhighs');
+      expect(texts(res.characters), contains('hatsune miku'));
+      expect(
+        res.tags.firstWhere((s) => s.text == 'thighhighs').trans,
+        '过膝袜',
+      );
+    });
+
+    test('本机存的过了 30 天就作废重问', () async {
+      final dir = Directory.systemTemp.createTempSync('sem_cache');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final saved = SemanticCacheStore(dir);
+      var t = DateTime(2026, 11, 1);
+      saved.now = () => t;
+      await make(saved: saved).query('长筒袜');
+      t = t.add(const Duration(days: 31));
+      calls.clear();
+      await make(saved: saved).query('长筒袜');
+      expect(calls, ['hf']);
+    });
+
+    test('记下对方报的剩余额度', () async {
+      hf = (_) async => _json({
+        ..._semantic([('thighhighs', '过膝袜', 1500000, 'General')]),
+        'api_key_notice': 'API Key 限流已启用。本次消耗 3 点，公共试用池今日剩余 9461 点。',
+      });
+      await make().query('长筒袜');
+      expect(DanbooruSearchApi.lastQuota?.remaining, 9461);
+      expect(DanbooruSearchApi.lastQuota?.keyed, isFalse);
+    });
+
+    test('测试连接:歇着也真问一次;成功报用时、条数、余额,失败说清楚为什么', () async {
+      DanbooruSearchApi.now = () => DateTime.utc(2026, 11, 29, 14);
+      final api = DanbooruSearchApi(
+        const DanbooruSearchConfig(apiKey: 'k'),
+        client(),
+      );
+      hf = (_) async => _json({'detail': 'invalid_api_key'}, 401);
+      final bad = await api.check();
+      expect(bad.ok, isFalse);
+      expect(bad.problem, DanbooruSearchProblem.keyRejected);
+      expect(bad.summary, contains('Key 被拒'));
+      expect(DanbooruSearchApi.pausedUntil, isNotNull);
+
+      hf = (_) async => _json({
+        ..._semantic([('white_hair', '白发,银发', 900000, 'General')]),
+        'api_key_notice': '本次消耗 3 点，当前 Key今日剩余 2997 点。',
+      });
+      final ok = await api.check();
+      expect(ok.ok, isTrue);
+      expect(ok.results, 1);
+      expect(ok.remaining, 2997);
+      expect(ok.summary, contains('自己的 Key今日还剩 2997 点'));
+      expect(DanbooruSearchApi.pausedUntil, isNull, reason: '问成了就不歇了');
+
+      final down = await DanbooruSearchApi(
+        const DanbooruSearchConfig(),
+        MockClient((_) async => throw const SocketException('down')),
+      ).check();
+      expect(down.problem, DanbooruSearchProblem.offline);
+      expect(down.summary, startsWith('没连上'));
     });
 
     test('拼音:常用英文前缀凑满了就只出英文', () async {
