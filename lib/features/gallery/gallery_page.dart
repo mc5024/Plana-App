@@ -1134,7 +1134,6 @@ class _TabletHistoryItem extends StatelessWidget {
                 height: height,
                 radius: 10,
                 fit: BoxFit.contain,
-                useOriginal: true,
               ),
               Positioned(
                 left: 7,

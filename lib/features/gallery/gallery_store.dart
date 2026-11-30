@@ -76,6 +76,25 @@ class GalleryStore {
   /// 云端图库挂进来的远端来源;null = 没连云端。
   GalleryRemote? remote;
 
+  /// 云端图库还在连(启动时读钥匙串、账本)就是那次连接,连完置回 null。
+  ///
+  /// 本机没有的原图 / 缩略图先等它再判「云端有没有」:启动头一两百毫秒 [remote]
+  /// 还没挂上,直接判的话只在云端的图会被当成「没有」—— 画布挂上「拉不下来」,
+  /// 历史栏一直是斜纹,非得划走再划回来才重新读。
+  Future<void>? remoteReady;
+
+  /// 等 [remoteReady](最多 10 秒),返回能取 [id] 的远端;取不了给 null。
+  Future<GalleryRemote?> _remoteFor(String id) async {
+    final ready = remoteReady;
+    if (ready != null) {
+      try {
+        await ready.timeout(const Duration(seconds: 10));
+      } catch (_) {}
+    }
+    final r = remote;
+    return r != null && r.has(id) ? r : null;
+  }
+
   Directory get _imagesDir => Directory('${_root.path}/images');
   Directory get _thumbsDir => Directory('${_root.path}/thumbs');
   Directory get _inputsDir => Directory('${_root.path}/inputs');
@@ -575,31 +594,52 @@ class GalleryStore {
     // already owned by this store, so returning them is still single-source.
     final pending = _pendingImages[id];
     if (pending != null) return pending;
-    final r = this.remote;
-    if (!remote || r == null || !r.has(id)) return null;
-    return r.fetch(id);
+    if (!remote) return null;
+    return (await _remoteFor(id))?.fetch(id);
   }
 
   /// 本机有这张的原图(不算云端)。
   Future<bool> hasLocalOriginal(String id) async =>
       _pendingImages.containsKey(id) || await _existingImage(id) != null;
 
+  /// 本机有原图的全部 id(不算云端)。列一遍 images/,比逐张查文件快得多 ——
+  /// 连云端时据此算哪些只在云端,图多时逐张查要好几千次文件系统调用。
+  Future<Set<String>> localOriginalIds() async {
+    final out = <String>{..._pendingImages.keys};
+    try {
+      await for (final ent in _imagesDir.list()) {
+        if (ent is File &&
+            (ent.path.endsWith('.png') || ent.path.endsWith('.webp'))) {
+          out.add(_idOf(ent));
+        }
+      }
+    } catch (_) {}
+    return out;
+  }
+
   /// 缩略图;缺失(旧数据/生成失败)退回原图。旧版小缩略图从原图重做。
-  Future<Uint8List?> readThumb(String id) async {
+  ///
+  /// [width] / [height] 是这张图的尺寸(给了更好):原图只在云端时,靠它认出
+  /// 旧版方形裁切的缩略图 —— 只有那种才值得去云端拉原图重做。
+  Future<Uint8List?> readThumb(
+    String id, {
+    int width = 0,
+    int height = 0,
+  }) async {
     try {
       final jpg = _thumbJpg(id);
       if (await jpg.exists()) return await jpg.readAsBytes();
       final png = _thumbPng(id);
       if (await png.exists()) {
         final bytes = await png.readAsBytes();
-        if (!await _isOutdated(id, bytes)) return bytes;
+        if (!await _isOutdated(id, bytes, width, height)) return bytes;
         return await _refitThumb(id) ?? bytes;
       }
     } catch (_) {}
     // 原图只在云端:拉云端那份缩略图,别为一格网格把原图整张拉下来
-    final r = remote;
-    if (r != null && r.has(id) && !await hasLocalOriginal(id)) {
-      return r.fetchThumb(id);
+    if (!await hasLocalOriginal(id)) {
+      final r = await _remoteFor(id);
+      if (r != null) return r.fetchThumb(id);
     }
     return readImage(id);
   }
@@ -682,12 +722,28 @@ class GalleryStore {
       });
 
   /// 旧版缩略图:短边 256(方形居中裁或等比),原图比它大就该重做。
-  Future<bool> _isOutdated(String id, Uint8List png) async {
+  /// [width] / [height]:这张图的尺寸,原图只在云端时用。
+  Future<bool> _isOutdated(
+    String id,
+    Uint8List png, [
+    int width = 0,
+    int height = 0,
+  ]) async {
     if (png.length < 24) return false;
     final bd = ByteData.sublistView(png);
     final tw = bd.getUint32(16), th = bd.getUint32(20);
     if (math.min(tw, th) >= kThumbShortSide) return false;
-    final (w, h) = await _imageSize(await _existingImage(id));
+    final local = await _existingImage(id);
+    if (local == null) {
+      // 原图只在云端:只有方形裁切的(构图不对)才去拉原图重做;等比的
+      // 小一号将就着用,别为了清楚一点把整张原图拉下来
+      return tw == th &&
+          width > 0 &&
+          height > 0 &&
+          width != height &&
+          await _remoteFor(id) != null;
+    }
+    final (w, h) = await _imageSize(local);
     if (w <= 0 || h <= 0) return false;
     return math.min(w, h) > math.min(tw, th) || (tw == th && w != h);
   }
@@ -713,10 +769,13 @@ class GalleryStore {
       final src = await readImage(id);
       if (src == null) return null;
       final thumb = await makeThumb(src);
-      // 单独排队,不挡新图落盘;排队期间图被删了就不写,免得留下孤儿缩略图
+      // 单独排队,不挡新图落盘;排队期间图被删了就不写,免得留下孤儿缩略图。
+      // 原图只在云端的也写:下次直接读本机这张,不用再拉原图
       _refitWrites = _refitWrites.then((_) async {
         try {
-          if (await _existingImage(id) != null) await _writeThumb(id, thumb);
+          if (await _existingImage(id) != null || remote?.has(id) == true) {
+            await _writeThumb(id, thumb);
+          }
         } catch (_) {}
       });
       return thumb.bytes;

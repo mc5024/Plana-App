@@ -252,10 +252,12 @@ class CloudGalleryEngine extends GalleryRemote {
     if (!identical(_client, client)) _client?.close();
     _client = client;
     _prefix = prefix;
-    _remoteOnly.clear();
-    for (final id in _linked.keys.toList()) {
-      if (!await gallery.hasLocalOriginal(id)) _remoteOnly.add(id);
-    }
+    // 列一遍本机原图目录就够,别逐张查文件:图多时那是几千次文件系统调用,
+    // 启动时图库读不在本机的图都要等这一步
+    final local = await gallery.localOriginalIds();
+    _remoteOnly
+      ..clear()
+      ..addAll(_linked.keys.where((id) => !local.contains(id)));
     onChanged?.call();
   }
 
@@ -305,7 +307,9 @@ class CloudGalleryEngine extends GalleryRemote {
     if (l == null || client == null) return null;
     try {
       final cached = await cache.read(l.name);
-      final bytes = cached ?? await client.get(_imageKey(l.name));
+      // 有人正看着等:插到后台同步的请求前面
+      final bytes =
+          cached ?? await client.get(_imageKey(l.name), urgent: true);
       if (bytes == null) return null;
       if (cached == null && (await _digest(bytes)).sha != l.sha) {
         logd('[cloud-gallery] 原图校验不一致: ${l.name}');
@@ -318,7 +322,8 @@ class CloudGalleryEngine extends GalleryRemote {
         if (cached != null) await cache.remove(l.name);
         if (_remoteOnly.remove(id)) onChanged?.call();
       } else if (cached == null) {
-        await cache.put(l.name, bytes);
+        // 落缓存(还要顺手裁上限、扫一遍目录)不挡显示
+        unawaited(cache.put(l.name, bytes));
       }
       return bytes;
     } catch (e) {
@@ -327,14 +332,28 @@ class CloudGalleryEngine extends GalleryRemote {
     }
   }
 
+  final Map<String, Future<Uint8List?>> _thumbFetching = {};
+
+  /// 同一张的缩略图同时只拉一次(画布垫图和历史栏常常同时要)。
   @override
-  Future<Uint8List?> fetchThumb(String id) async {
+  Future<Uint8List?> fetchThumb(String id) {
+    final running = _thumbFetching[id];
+    if (running != null) return running;
+    final work = _fetchThumb(id);
+    _thumbFetching[id] = work;
+    return work.whenComplete(() => _thumbFetching.remove(id));
+  }
+
+  Future<Uint8List?> _fetchThumb(String id) async {
     final l = _linked[id];
     final client = _client;
     if (l == null || client == null) return null;
     try {
       if (l.thumb.isNotEmpty) {
-        final bytes = await client.get(_thumbKey(l.base, l.thumb));
+        final bytes = await client.get(
+          _thumbKey(l.base, l.thumb),
+          urgent: true,
+        );
         if (bytes != null) {
           await gallery.writeThumb(id, bytes, jpeg: l.thumb == 'jpg');
           return bytes;

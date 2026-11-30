@@ -291,6 +291,26 @@ void main() {
     expect(peak, 3);
   });
 
+  test('前台等着看的 GET 插到排队的后台请求前面', () async {
+    final started = <String>[];
+    final c = fast(
+      MockClient((req) async {
+        started.add(req.url.pathSegments.last);
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        return http.Response.bytes([1], 200);
+      }),
+      maxInFlight: 1,
+    );
+    await Future.wait([
+      c.get('a'),
+      c.get('b'),
+      c.get('c'),
+      c.get('x', urgent: true),
+      c.get('y', urgent: true),
+    ]);
+    expect(started, ['a', 'x', 'y', 'b', 'c']);
+  });
+
   test('列目录自动翻页', () async {
     final c = _r2(
       client: MockClient((req) async {

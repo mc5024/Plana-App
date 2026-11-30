@@ -140,9 +140,15 @@ class S3Client {
     return res.headers['etag']?.replaceAll('"', '');
   }
 
-  /// 下载;对象不存在返回 null。
-  Future<Uint8List?> get(String key) async {
-    final res = await _send('GET', key, timeout: const Duration(minutes: 3));
+  /// 下载;对象不存在返回 null。[urgent]:有人正看着等(点开的大图、
+  /// 历史栏的缩略图),排队时插到后台同步的请求前面。
+  Future<Uint8List?> get(String key, {bool urgent = false}) async {
+    final res = await _send(
+      'GET',
+      key,
+      timeout: const Duration(minutes: 3),
+      urgent: urgent,
+    );
     if (res.statusCode == 404) return null;
     _check(res, key);
     return res.bodyBytes;
@@ -264,6 +270,7 @@ class S3Client {
     Map<String, String> headers = const {},
     Map<String, String> query = const {},
     Duration timeout = const Duration(seconds: 30),
+    bool urgent = false,
   }) async {
     final url = urlFor(key, query);
     final payload = body ?? Uint8List(0);
@@ -276,7 +283,7 @@ class S3Client {
       final last = attempt >= _retries;
       Duration? wait;
       Object? failure;
-      await _gate.acquire();
+      await _gate.acquire(urgent: urgent);
       // 超时就真的掐掉这个请求,别让它在后台接着占带宽
       final abort = Completer<void>();
       try {
@@ -433,19 +440,25 @@ class _Gate {
   var _busy = 0;
   final _waiters = Queue<Completer<void>>();
 
-  Future<void> acquire() {
+  /// 前台等着看的(见 [acquire] 的 urgent),先于 [_waiters] 放行,彼此按先来后到。
+  final _urgent = Queue<Completer<void>>();
+
+  /// [urgent] 的先放:前台等着看的图不该排在一整轮后台上传后面。
+  Future<void> acquire({bool urgent = false}) {
     if (_busy < max) {
       _busy++;
       return Future.value();
     }
     final c = Completer<void>();
-    _waiters.add(c);
+    (urgent ? _urgent : _waiters).add(c);
     return c.future;
   }
 
   /// 放一个出来:有人排队就直接把名额交给他。
   void release() {
-    if (_waiters.isNotEmpty) {
+    if (_urgent.isNotEmpty) {
+      _urgent.removeFirst().complete();
+    } else if (_waiters.isNotEmpty) {
       _waiters.removeFirst().complete();
     } else {
       _busy--;
