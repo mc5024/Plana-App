@@ -300,7 +300,7 @@ class _CodexViewState extends ConsumerState<CodexView>
                 filled: true,
                 fillColor: context.pageControlFill,
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(99),
                   borderSide: BorderSide.none,
                 ),
                 contentPadding: EdgeInsets.zero,

@@ -1007,7 +1007,7 @@ class _CategoryPageState extends ConsumerState<_CategoryPage>
                       filled: true,
                       fillColor: context.pageControlFill,
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(99),
                         borderSide: BorderSide.none,
                       ),
                       contentPadding: EdgeInsets.zero,

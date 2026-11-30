@@ -10,3 +10,4 @@ export 'wavy_progress.dart';
 export 'list_group.dart';
 export 'navigation.dart';
 export 'pressed_builder.dart';
+export 'thumb_stretch.dart';

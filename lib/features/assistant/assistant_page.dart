@@ -1021,24 +1021,91 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
                   ),
                   const SizedBox(width: 8),
                   // 跑着的时候:输入框空着是停止,写了东西是发送(排进队里)
-                  SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: running && !hasDraft
-                        ? IconButton.filledTonal(
-                            tooltip: context.l10n.stop,
-                            onPressed: _stop,
-                            icon: const Icon(Icons.stop, size: 20),
-                          )
-                        : IconButton.filled(
-                            tooltip: context.l10n.send,
-                            onPressed: canSend ? () => _send() : null,
-                            icon: const Icon(Icons.arrow_upward, size: 20),
-                          ),
+                  _SendStopButton(
+                    stop: running && !hasDraft,
+                    onSend: canSend ? () => _send() : null,
+                    onStop: _stop,
                   ),
                 ],
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 发送 / 停止合在一颗按钮里。M3 Expressive:发送是实心主色的圆;停止时收成
+/// 次级色的圆角方块(和停止图标本身的方块呼应)。形状走快速空间弹簧(略过头
+/// 再落定),颜色只淡入淡出,图标转着换。
+class _SendStopButton extends StatelessWidget {
+  const _SendStopButton({
+    required this.stop,
+    required this.onSend,
+    required this.onStop,
+  });
+
+  final bool stop;
+  final VoidCallback? onSend;
+  final VoidCallback onStop;
+
+  static const double _size = 44;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.scheme;
+    final reduced = Motion.reduced(context);
+    return SizedBox.square(
+      dimension: _size,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(end: stop ? 1 : 0),
+        duration: reduced ? Duration.zero : Motion.medium,
+        curve: Motion.spatialFast,
+        builder: (context, s, _) => TweenAnimationBuilder<double>(
+          tween: Tween(end: stop ? 1 : 0),
+          duration: Motion.fast,
+          curve: Motion.standard,
+          builder: (context, f, _) => IconButton(
+            tooltip: stop ? context.l10n.stop : context.l10n.send,
+            onPressed: stop ? onStop : onSend,
+            style: IconButton.styleFrom(
+              backgroundColor: Color.lerp(
+                scheme.primary,
+                scheme.secondaryContainer,
+                f,
+              ),
+              foregroundColor: Color.lerp(
+                scheme.onPrimary,
+                scheme.onSecondaryContainer,
+                f,
+              ),
+              disabledBackgroundColor: scheme.onSurface.withValues(alpha: .12),
+              disabledForegroundColor: scheme.onSurface.withValues(alpha: .38),
+              // 圆(22)→ 圆角方块(12);弹簧过冲时别越过整圆
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(
+                  (_size / 2 - (_size / 2 - Corners.medium) * s).clamp(
+                    0,
+                    _size / 2,
+                  ),
+                ),
+              ),
+              // 形状已经逐帧给出,Material 不要再补一层插值
+              animationDuration: Duration.zero,
+            ),
+            icon: AnimatedSwitcher(
+              duration: reduced ? Duration.zero : Motion.fast,
+              transitionBuilder: (child, a) => RotationTransition(
+                turns: Tween(begin: -.25, end: 0.0).animate(a),
+                child: ScaleTransition(scale: a, child: child),
+              ),
+              child: Icon(
+                stop ? Icons.stop_rounded : Icons.arrow_upward_rounded,
+                key: ValueKey(stop),
+                size: 20,
+              ),
+            ),
           ),
         ),
       ),

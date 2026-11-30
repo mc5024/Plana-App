@@ -35,6 +35,7 @@ import '../../l10n/l10n.dart';
 import '../generate/display_names.dart';
 import '../../core/ui/expressive/loading_indicator.dart';
 import '../../core/ui/expressive/empty_art.dart';
+import '../../core/ui/expressive/thumb_stretch.dart';
 
 // 状态圆点:压在缩略图上,不能跟种子色走 —— 单一来源见 [FixedSemantic]
 const _dotOk = FixedSemantic.ok; // 当前模型可用
@@ -977,7 +978,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
                 filled: true,
                 fillColor: context.pageControlFill,
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(99),
                   borderSide: BorderSide.none,
                 ),
                 contentPadding: const EdgeInsets.symmetric(vertical: 8),
@@ -1020,7 +1021,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: context.pageControlFill,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(99),
         ),
         child: Stack(
           children: [
@@ -1033,18 +1034,22 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
                   return LayoutBuilder(
                     builder: (context, c) {
                       final segW = c.maxWidth / 2;
+                      // 滑块走在两格之间时略微拉长、到位缩回
+                      final stretch = Motion.reduced(context)
+                          ? 0.0
+                          : segW * .22 * thumbStretch(t);
                       return Stack(
                         alignment: Alignment.center,
                         children: [
                           Positioned(
                             top: 3,
                             bottom: 3,
-                            left: 3 + t * segW,
-                            width: segW - 6,
+                            left: 3 + t * segW - stretch / 2,
+                            width: segW - 6 + stretch,
                             child: DecoratedBox(
                               decoration: BoxDecoration(
                                 color: context.segThumb,
-                                borderRadius: BorderRadius.circular(9),
+                                borderRadius: BorderRadius.circular(99),
                                 boxShadow: [
                                   BoxShadow(
                                     color: Colors.black.withValues(alpha: .06),
