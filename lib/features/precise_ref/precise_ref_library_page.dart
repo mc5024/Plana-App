@@ -14,6 +14,7 @@ import '../generate/widgets/common.dart' show confirmDialog, hintSnack;
 import '../shell/shell_state.dart';
 import 'precise_ref_library.dart';
 import '../../core/ui/expressive/loading_indicator.dart';
+import '../../core/ui/expressive/empty_art.dart';
 
 /// Reusable Precise Reference image library.
 class PreciseRefLibraryPage extends ConsumerStatefulWidget {
@@ -227,8 +228,8 @@ class _PreciseRefLibraryPageState extends ConsumerState<PreciseRefLibraryPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.center_focus_strong, size: 52, color: context.scheme.outlineVariant),
-            const SizedBox(height: 10),
+            EmptyArt(Icons.center_focus_strong, size: 88),
+            const SizedBox(height: 16),
             Text(_query.isEmpty && !_favoritesOnly ? '还没有精准参考图' : '没有匹配的资源', style: context.texts.titleSmall!.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(height: 14),
             if (_query.isEmpty && !_favoritesOnly)

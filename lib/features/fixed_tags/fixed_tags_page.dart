@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/ui/app_modals.dart';
 import '../../core/theme/app_theme.dart';
 import 'fixed_tags.dart';
+import '../../core/ui/expressive/empty_art.dart';
 
 /// Reusable positive/negative prompt fragments.
 class FixedTagsPage extends ConsumerStatefulWidget {
@@ -94,8 +95,8 @@ class _FixedTagsPageState extends ConsumerState<FixedTagsPage>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.push_pin_outlined, size: 48, color: context.scheme.outlineVariant),
-            const SizedBox(height: 10),
+            EmptyArt(Icons.push_pin_outlined, size: 88),
+            const SizedBox(height: 16),
             Text('还没有固定词', style: context.texts.titleSmall!.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(height: 5),
             Text('固定词会在每次生成时自动拼入提示词', style: context.texts.bodySmall!.copyWith(color: context.scheme.outline)),

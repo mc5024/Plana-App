@@ -15,6 +15,7 @@ import '../util/image_pick.dart' show PickedImage, readAssetImage;
 import '../util/log.dart';
 import 'selection_bar.dart';
 import 'expressive/loading_indicator.dart';
+import 'expressive/empty_art.dart';
 
 /// 上次选过的相册 id,存 `settings.json`。
 ///
@@ -1146,8 +1147,8 @@ class _NoAccessView extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.photo_library_outlined, size: 40, color: scheme.outline),
-          const SizedBox(height: 12),
+          EmptyArt(Icons.photo_library_outlined, size: 80),
+          const SizedBox(height: 16),
           Text(
             context.l10n.needPhotoPermission,
             style: context.texts.bodyMedium!.copyWith(

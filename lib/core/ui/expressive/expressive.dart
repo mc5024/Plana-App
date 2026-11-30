@@ -3,6 +3,7 @@
 library;
 
 export 'button_group.dart';
+export 'empty_art.dart';
 export 'loading_indicator.dart';
 export 'press_morph_border.dart';
 export 'wavy_progress.dart';

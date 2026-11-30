@@ -2,11 +2,16 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/ui/expressive/pressed_builder.dart';
 import 'common.dart';
 
 /// 创作页折叠卡的统一骨架:
 /// 头部一行(图标·标题·徽章·内联元素·动作按钮·chevron),
 /// 展开体用 AnimatedSize + FadeTransition 过渡。
+///
+/// M3 Expressive:形状跟着状态走 —— 收起时是接近胶囊的大圆角([collapsedRadius]),
+/// 展开后收成 [expandedRadius] 装内容;圆角和 chevron 的翻转都走快速空间弹簧,
+/// 展开时 chevron 落进一个色块里、标题换强调字重。
 class SectionCard extends StatelessWidget {
   const SectionCard({
     super.key,
@@ -44,10 +49,15 @@ class SectionCard extends StatelessWidget {
   /// 让卡头与其它可展开卡在视觉上对齐(如空角色卡)。不接手势、不旋转。
   final bool chevronPlaceholder;
 
+  /// 收起 / 展开时的圆角。提示词卡、拖动调序时的投影跟着用这两个数。
+  static const double collapsedRadius = Corners.extraLarge;
+  static const double expandedRadius = Corners.largeIncreased;
+
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
     final titleColor = muted ? scheme.onSurfaceVariant : scheme.onSurface;
+    final open = expanded && body != null;
     Widget header = InkWell(
       onTap: onHeaderTap,
       child: Padding(
@@ -76,7 +86,9 @@ class SectionCard extends StatelessWidget {
                             softWrap: false,
                             overflow: TextOverflow.ellipsis,
                             style: context.texts.bodyLarge!.copyWith(
-                              fontWeight: FontWeight.w600,
+                              fontWeight: open
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
                               color: titleColor,
                             ),
                           ),
@@ -100,14 +112,12 @@ class SectionCard extends StatelessWidget {
             ),
             for (final a in actions) ...[a, const SizedBox(width: 6)],
             if (onHeaderTap != null)
-              AnimatedRotation(
-                turns: expanded ? .5 : 0,
-                duration: Motion.medium,
-                curve: Motion.emphasized,
-                child: Icon(Icons.expand_more, size: 22, color: scheme.outline),
-              )
+              _Chevron(open: expanded)
             else if (chevronPlaceholder)
-              Icon(Icons.expand_more, size: 22, color: scheme.outline),
+              SizedBox.square(
+                dimension: _Chevron.size,
+                child: Icon(Icons.expand_more, size: 22, color: scheme.outline),
+              ),
           ],
         ),
       ),
@@ -116,24 +126,67 @@ class SectionCard extends StatelessWidget {
     if (idx != null) {
       header = ReorderableDelayedDragStartListener(index: idx, child: header);
     }
-    return Lifted(
-      radius: BorderRadius.circular(16),
-      child: Material(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(16),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            header,
-            ExpandBody(
-              expanded: expanded && body != null,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-                child: body ?? const SizedBox(width: double.infinity),
-              ),
+    return SpringRadius(
+      radius: open ? expandedRadius : collapsedRadius,
+      max: collapsedRadius,
+      builder: (context, r, child) => Lifted(
+        radius: BorderRadius.circular(r),
+        child: Material(
+          color: scheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(r),
+          clipBehavior: Clip.antiAlias,
+          child: child,
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          header,
+          ExpandBody(
+            expanded: open,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+              child: body ?? const SizedBox(width: double.infinity),
             ),
-          ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 卡头右端的展开箭头。展开时落进一个次级色的圆里、翻转 180°;翻转走空间弹簧
+/// (略过头再落定),色块淡入走效果曲线(不弹)。
+class _Chevron extends StatelessWidget {
+  const _Chevron({required this.open});
+
+  final bool open;
+
+  static const double size = 30;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.scheme;
+    final reduced = Motion.reduced(context);
+    return AnimatedContainer(
+      duration: Motion.fast,
+      curve: Motion.standard,
+      width: size,
+      height: size,
+      decoration: ShapeDecoration(
+        color: open
+            ? scheme.secondaryContainer
+            : scheme.secondaryContainer.withValues(alpha: 0),
+        shape: const CircleBorder(),
+      ),
+      child: AnimatedRotation(
+        turns: open ? .5 : 0,
+        duration: reduced ? Duration.zero : Motion.medium,
+        curve: Motion.spatial,
+        child: Icon(
+          Icons.expand_more,
+          size: 22,
+          color: open ? scheme.onSecondaryContainer : scheme.outline,
         ),
       ),
     );

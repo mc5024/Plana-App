@@ -34,6 +34,7 @@ import '../../core/util/haptics.dart';
 import '../../l10n/l10n.dart';
 import '../generate/display_names.dart';
 import '../../core/ui/expressive/loading_indicator.dart';
+import '../../core/ui/expressive/empty_art.dart';
 
 // 状态圆点:压在缩略图上,不能跟种子色走 —— 单一来源见 [FixedSemantic]
 const _dotOk = FixedSemantic.ok; // 当前模型可用
@@ -1252,12 +1253,8 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.palette_outlined,
-              size: 40,
-              color: scheme.outlineVariant,
-            ),
-            const SizedBox(height: 10),
+            EmptyArt(Icons.palette_outlined, size: 88),
+            const SizedBox(height: 16),
             Text(
               _search.isEmpty && _tagFilter == null
                   ? context.l10n.noLocalVibes
@@ -1318,8 +1315,8 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 44, color: scheme.outlineVariant),
-          const SizedBox(height: 12),
+          EmptyArt(icon, size: 88),
+          const SizedBox(height: 16),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 40),
             child: Text(

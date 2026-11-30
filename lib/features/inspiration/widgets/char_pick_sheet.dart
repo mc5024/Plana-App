@@ -22,6 +22,7 @@ import 'tag_card.dart';
 import 'tag_filter_chips.dart';
 import 'tag_sheets.dart';
 import '../../../l10n/l10n.dart';
+import '../../../core/ui/expressive/empty_art.dart';
 
 /// 选中的一个条目:条目 + 它该显示的预览(按 publicId 补过,见 [tagPreviewOf])。
 typedef PickedChar = ({TagEntry entry, String? preview});
@@ -534,8 +535,8 @@ class _PickSheetState extends ConsumerState<_PickSheet> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 44, color: scheme.outlineVariant),
-          const SizedBox(height: 10),
+          EmptyArt(icon, size: 72),
+          const SizedBox(height: 16),
           Text(
             text,
             style: context.texts.bodyMedium!.copyWith(

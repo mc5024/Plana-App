@@ -19,6 +19,7 @@ import 'lora_stacks.dart';
 import 'lora_upload_sheet.dart';
 import 'lora_upload_task.dart';
 import '../../core/ui/expressive/loading_indicator.dart';
+import '../../core/ui/expressive/empty_art.dart';
 
 /// LoRA 管理器(anima / krea 出图渠道,结构对齐 web LoraManagerModal):
 /// 我的(我下载过的 + 我上传的,🗑=移出;无人拥有的 web 条目由后端回收)
@@ -1942,8 +1943,8 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 44, color: scheme.outlineVariant),
-          const SizedBox(height: 10),
+          EmptyArt(icon, size: 88),
+          const SizedBox(height: 16),
           Text(
             text,
             style: context.texts.bodyMedium!.copyWith(
