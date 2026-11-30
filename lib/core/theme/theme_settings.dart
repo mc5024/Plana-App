@@ -40,6 +40,20 @@ const _retiredSeeds = {
 /// 默认主题色(未选过时的档位)。
 const kDefaultSeedKey = 'sky';
 
+/// 「配色风格」可选的几种取色方式(M3 动态配色的变体),第一项是默认。
+/// 只作用于种子档位;浮卡是固定配色,不受影响。
+const kSchemeVariants = <DynamicSchemeVariant>[
+  DynamicSchemeVariant.tonalSpot,
+  DynamicSchemeVariant.vibrant,
+  DynamicSchemeVariant.expressive,
+  DynamicSchemeVariant.fidelity,
+];
+
+DynamicSchemeVariant _variantOf(Object? v) => kSchemeVariants.firstWhere(
+  (x) => x.name == v,
+  orElse: () => kSchemeVariants.first,
+);
+
 /// 浮卡主题:固定配色 + 组件外观,不走种子取色。和种子档位共用
 /// [ThemeSettings.seedKey]:蓝色是 `float`,其余 `float:<档位>`。
 const kFloatThemeKey = 'float';
@@ -71,10 +85,14 @@ class ThemeSettings {
     this.compactCharCards = false,
     this.systemPicker,
     this.language = '',
+    this.variant = DynamicSchemeVariant.tonalSpot,
   });
 
   final ThemeMode mode;
   final String seedKey;
+
+  /// 配色风格(见 [kSchemeVariants])。
+  final DynamicSchemeVariant variant;
 
   /// 关掉后 app 内所有振动静默(实际拦在 [Haptics])。
   final bool haptics;
@@ -117,6 +135,7 @@ class ThemeSettings {
     bool? compactCharCards,
     bool? systemPicker,
     String? language,
+    DynamicSchemeVariant? variant,
   }) => ThemeSettings(
     mode: mode ?? this.mode,
     seedKey: seedKey ?? this.seedKey,
@@ -125,6 +144,7 @@ class ThemeSettings {
     compactCharCards: compactCharCards ?? this.compactCharCards,
     systemPicker: systemPicker ?? this.systemPicker,
     language: language ?? this.language,
+    variant: variant ?? this.variant,
   );
 
   /// 脏数据(旧版本/早先那档深蓝等)回退默认。
@@ -143,6 +163,7 @@ class ThemeSettings {
         v,
       _ => '',
     },
+    variant: _variantOf(j['variant']),
   );
 
   Map<String, dynamic> toJson() => {
@@ -153,6 +174,7 @@ class ThemeSettings {
     'compactCharCards': compactCharCards,
     'systemPicker': ?systemPicker,
     if (language.isNotEmpty) 'language': language,
+    if (variant != kSchemeVariants.first) 'variant': variant.name,
   };
 
   @override
@@ -164,7 +186,8 @@ class ThemeSettings {
       other.showAssistant == showAssistant &&
       other.compactCharCards == compactCharCards &&
       other.systemPicker == systemPicker &&
-      other.language == language;
+      other.language == language &&
+      other.variant == variant;
 
   @override
   int get hashCode => Object.hash(
@@ -175,6 +198,7 @@ class ThemeSettings {
     compactCharCards,
     systemPicker,
     language,
+    variant,
   );
 }
 

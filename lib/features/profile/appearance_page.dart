@@ -73,6 +73,32 @@ class AppearancePage extends ConsumerWidget {
               Padding(padding: EdgeInsets.all(16), child: ThemeSwatches()),
             ],
           ),
+          // 配色风格只对种子档位生效;浮卡是固定配色,选浮卡时收起来
+          AnimatedSize(
+            duration: Motion.medium,
+            curve: Motion.emphasized,
+            alignment: Alignment.topCenter,
+            child: ts.float
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.only(top: 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SettingsLabel(context.l10n.colorStyle),
+                        SettingsCard(
+                          children: [
+                            _ColorStyleRow(
+                              value: ts.variant,
+                              onChanged: (v) =>
+                                  notifier.patch((x) => x.copyWith(variant: v)),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
           const SizedBox(height: 16),
           SettingsLabel(context.l10n.bottomNav),
           SettingsCard(
@@ -154,6 +180,85 @@ class AppearancePage extends ConsumerWidget {
               ],
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 配色风格:同一个种子色按不同的 M3 动态配色变体取色。下面一排色点是当前
+/// 配色的几个主要角色,选完立刻跟着整个 app 一起变。
+class _ColorStyleRow extends StatelessWidget {
+  const _ColorStyleRow({required this.value, required this.onChanged});
+
+  final DynamicSchemeVariant value;
+  final ValueChanged<DynamicSchemeVariant> onChanged;
+
+  static String _name(BuildContext context, DynamicSchemeVariant v) =>
+      switch (v) {
+        DynamicSchemeVariant.vibrant => context.l10n.styleVibrant,
+        DynamicSchemeVariant.expressive => context.l10n.styleExpressive,
+        DynamicSchemeVariant.fidelity => context.l10n.styleFaithful,
+        _ => context.l10n.styleSoft,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.scheme;
+    final dots = [
+      scheme.primary,
+      scheme.primaryContainer,
+      scheme.secondary,
+      scheme.secondaryContainer,
+      scheme.tertiary,
+      scheme.tertiaryContainer,
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: double.infinity,
+            child: ButtonGroup<DynamicSchemeVariant>(
+              segments: [
+                for (final v in kSchemeVariants)
+                  ButtonSegment(value: v, label: Text(_name(context, v))),
+              ],
+              selected: {value},
+              onSelectionChanged: (s) => onChanged(s.first),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              for (final c in dots) ...[
+                AnimatedContainer(
+                  duration: Motion.medium,
+                  curve: Motion.standard,
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: c,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: scheme.outlineVariant.withValues(alpha: .6),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  context.l10n.colorStyleSub,
+                  style: context.texts.bodySmall!.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );

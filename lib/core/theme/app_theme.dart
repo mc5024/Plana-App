@@ -1,7 +1,14 @@
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:material_color_utilities/material_color_utilities.dart'
-    show Hct, SchemeTonalSpot;
+    show
+        DynamicScheme,
+        Hct,
+        SchemeContent,
+        SchemeExpressive,
+        SchemeFidelity,
+        SchemeTonalSpot,
+        SchemeVibrant;
 
 import '../ui/expressive/press_morph_border.dart';
 import '../ui/ios_page_transitions.dart';
@@ -79,11 +86,16 @@ abstract final class AppTheme {
   /// 默认种子色:浅蓝(与「外观」页 sky 档一致,可在那里换其他种子)。
   static const Color seed = Color(0xFF4FA3E3);
 
-  static ThemeData light([Color? seedColor]) =>
-      _build(Brightness.light, seedColor ?? seed);
+  /// [variant] 是「配色风格」:同一个种子色按不同的 M3 动态配色变体取色。
+  static ThemeData light([
+    Color? seedColor,
+    DynamicSchemeVariant variant = DynamicSchemeVariant.tonalSpot,
+  ]) => _build(Brightness.light, seedColor ?? seed, variant);
 
-  static ThemeData dark([Color? seedColor]) =>
-      _build(Brightness.dark, seedColor ?? seed);
+  static ThemeData dark([
+    Color? seedColor,
+    DynamicSchemeVariant variant = DynamicSchemeVariant.tonalSpot,
+  ]) => _build(Brightness.dark, seedColor ?? seed, variant);
 
   /// 浮卡:固定配色,不走种子取色,[accent] 只换主色。
   /// 浅色:页面浅灰,卡片 / 弹层白(Low);卡内凹槽 / 按钮(Container / High /
@@ -308,11 +320,20 @@ abstract final class AppTheme {
         inversePrimary: kFloatBlue.light,
       );
 
-  static ThemeData _build(Brightness brightness, Color seedColor) => _theme(
+  static ThemeData _build(
+    Brightness brightness,
+    Color seedColor,
+    DynamicSchemeVariant variant,
+  ) => _theme(
     _widenSurfaces(
-      ColorScheme.fromSeed(seedColor: seedColor, brightness: brightness),
+      ColorScheme.fromSeed(
+        seedColor: seedColor,
+        brightness: brightness,
+        dynamicSchemeVariant: variant,
+      ),
       seedColor,
       brightness,
+      variant,
     ),
   );
 
@@ -420,13 +441,40 @@ abstract final class AppTheme {
     ColorScheme s,
     Color seedColor,
     Brightness brightness,
+    DynamicSchemeVariant variant,
   ) {
-    // 与 fromSeed 同源:默认变体 tonalSpot 的中性调色板
-    final neutral = SchemeTonalSpot(
-      sourceColorHct: Hct.fromInt(seedColor.toARGB32()),
-      isDark: brightness == Brightness.dark,
-      contrastLevel: 0.0,
-    ).neutralPalette;
+    // 与 fromSeed 同源:取同一个变体的中性调色板(鲜明 / 表现力这几种的中性色
+    // 带的色度不一样,混用会让底色和组件色调对不上)
+    final hct = Hct.fromInt(seedColor.toARGB32());
+    final isDark = brightness == Brightness.dark;
+    final DynamicScheme scheme = switch (variant) {
+      DynamicSchemeVariant.vibrant => SchemeVibrant(
+        sourceColorHct: hct,
+        isDark: isDark,
+        contrastLevel: 0.0,
+      ),
+      DynamicSchemeVariant.expressive => SchemeExpressive(
+        sourceColorHct: hct,
+        isDark: isDark,
+        contrastLevel: 0.0,
+      ),
+      DynamicSchemeVariant.fidelity => SchemeFidelity(
+        sourceColorHct: hct,
+        isDark: isDark,
+        contrastLevel: 0.0,
+      ),
+      DynamicSchemeVariant.content => SchemeContent(
+        sourceColorHct: hct,
+        isDark: isDark,
+        contrastLevel: 0.0,
+      ),
+      _ => SchemeTonalSpot(
+        sourceColorHct: hct,
+        isDark: isDark,
+        contrastLevel: 0.0,
+      ),
+    };
+    final neutral = scheme.neutralPalette;
     Color t(int tone) => Color(neutral.get(tone));
     return brightness == Brightness.dark
         ? s.copyWith(
