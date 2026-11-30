@@ -28,6 +28,7 @@ import '../tools/tool_registry.dart';
 import '../tools/tool_settings.dart';
 import '../tools_page.dart';
 import '../../../l10n/l10n.dart';
+import '../../../core/ui/expressive/loading_indicator.dart';
 
 Future<void> showAssistantSettings(BuildContext context) async {
   await showAppSheet<void>(
@@ -58,7 +59,7 @@ class _SettingsSheet extends ConsumerWidget {
         if (s == null)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 40),
-            child: Center(child: CircularProgressIndicator()),
+            child: CenteredLoading(),
           )
         else ...[
           settingSection(context, context.l10n.settingDisplay),

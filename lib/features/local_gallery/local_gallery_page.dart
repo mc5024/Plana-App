@@ -29,6 +29,8 @@ import '../inspiration/prompt_library_save.dart';
 import '../shell/shell_state.dart';
 import 'local_gallery_state.dart';
 import 'local_gallery_store.dart';
+import '../../core/ui/expressive/loading_indicator.dart';
+import '../../core/ui/expressive/wavy_progress.dart';
 
 /// Full local-work gallery inspired by NAI Launcher.
 ///
@@ -527,10 +529,13 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
         children: [
           _toolbar(state, scheme),
           if (state.scanning) ...[
-            LinearProgressIndicator(
-              value: state.scanTotal > 0
-                  ? state.scanDone / state.scanTotal
-                  : null,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: WavyLinearProgressIndicator(
+                value: state.scanTotal > 0
+                    ? state.scanDone / state.scanTotal
+                    : null,
+              ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 5, 14, 0),
@@ -1324,7 +1329,7 @@ class LocalGalleryDetailPage extends ConsumerWidget {
         borderRadius: BorderRadius.circular(14),
       ),
       child: bytes == null
-          ? const Center(child: CircularProgressIndicator())
+          ? const CenteredLoading()
           : ClipRRect(
               borderRadius: BorderRadius.circular(14),
               child: Image.memory(bytes, fit: BoxFit.contain),

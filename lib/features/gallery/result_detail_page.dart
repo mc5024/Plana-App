@@ -15,6 +15,7 @@ import '../import/import_panel.dart';
 import '../inspiration/prompt_library_save.dart';
 import 'models.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/loading_indicator.dart';
 
 /// Detail view for a generated result, including its exact generation snapshot.
 class ResultDetailPage extends ConsumerStatefulWidget {
@@ -140,7 +141,7 @@ class _ResultDetailPageState extends ConsumerState<ResultDetailPage> {
         ),
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const CenteredLoading()
           : LayoutBuilder(
               builder: (context, constraints) {
                 final tablet = constraints.maxWidth >= 700;

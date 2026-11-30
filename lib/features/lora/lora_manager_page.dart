@@ -18,6 +18,7 @@ import 'lora_stack_ui.dart';
 import 'lora_stacks.dart';
 import 'lora_upload_sheet.dart';
 import 'lora_upload_task.dart';
+import '../../core/ui/expressive/loading_indicator.dart';
 
 /// LoRA 管理器(anima / krea 出图渠道,结构对齐 web LoraManagerModal):
 /// 我的(我下载过的 + 我上传的,🗑=移出;无人拥有的 web 条目由后端回收)
@@ -842,7 +843,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
         if (_matchSearch(x)) x,
     ];
     if (error != null) return _errorBody(error);
-    if (firstLoad) return const Center(child: CircularProgressIndicator());
+    if (firstLoad) return const CenteredLoading();
     return Column(
       children: [
         Padding(
@@ -1109,7 +1110,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
     required String? error,
   }) {
     if (error != null) return _errorBody(error);
-    if (firstLoad) return const Center(child: CircularProgressIndicator());
+    if (firstLoad) return const CenteredLoading();
     final items =
         [
             for (final x in all)
@@ -1219,7 +1220,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
         ),
         Expanded(
           child: !_onlineLoadedOnce && _onlineError == null
-              ? const Center(child: CircularProgressIndicator())
+              ? const CenteredLoading()
               : items.isEmpty && !_loadingOnline && _onlineCursor == null
               ? (_onlineError != null
                     // 搜不通和真没有,得能一眼分清(以前都写「没有结果」)

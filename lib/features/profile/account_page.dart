@@ -18,6 +18,7 @@ import 'bot_auth_panel.dart';
 import 'token_manage_page.dart';
 import '../../core/util/haptics.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/button_group.dart';
 
 /// 账号与接入(我的页二级):接入方式切换、Token / Bot 凭据、直连代理、标签补全来源。
 class AccountPage extends ConsumerStatefulWidget {
@@ -591,7 +592,7 @@ class _RouteCard extends StatelessWidget {
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
-                child: SegmentedButton<AuthMode>(
+                child: ButtonGroup<AuthMode>(
                   segments: [
                     ButtonSegment(
                       value: AuthMode.token,

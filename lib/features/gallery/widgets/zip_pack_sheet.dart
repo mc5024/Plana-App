@@ -10,6 +10,7 @@ import '../models.dart';
 import '../save_settings.dart';
 import '../zip_pipeline.dart';
 import '../../../l10n/l10n.dart';
+import '../../../core/ui/expressive/wavy_progress.dart';
 
 /// 打好的包 + 用户定的文件名。`file` 为 null = 打包失败(提示由调用方给)。
 typedef ZipPacked = ({File? file, String fileName, int packed, int failed});
@@ -224,12 +225,8 @@ class _ZipPackSheetState extends State<_ZipPackSheet> {
                         ],
                       ),
                       const SizedBox(height: 8),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: LinearProgressIndicator(
-                          value: total == 0 ? null : _done / total,
-                          minHeight: 6,
-                        ),
+                      WavyLinearProgressIndicator(
+                        value: total == 0 ? null : _done / total,
                       ),
                     ],
                   ),

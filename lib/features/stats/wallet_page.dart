@@ -11,6 +11,7 @@ import '../../core/theme/app_theme.dart';
 import '../generate/widgets/common.dart' show hintSnack;
 import 'stats_providers.dart';
 import 'stats_widgets.dart';
+import '../../core/ui/expressive/button_group.dart';
 
 /// 钱包二级页(Bot):余额 + 一本流水 + 充值入口。
 ///
@@ -713,7 +714,7 @@ class _TopUpSheetState extends ConsumerState<_TopUpSheet> {
             ),
           ),
           const SizedBox(height: 12),
-          SegmentedButton<String>(
+          ButtonGroup<String>(
             segments: const [
               ButtonSegment(value: 'wechat', label: Text('微信')),
               ButtonSegment(value: 'alipay', label: Text('支付宝')),

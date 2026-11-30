@@ -3,12 +3,17 @@ import 'package:flutter/material.dart';
 import 'package:material_color_utilities/material_color_utilities.dart'
     show Hct, SchemeTonalSpot;
 
+import '../ui/expressive/press_morph_border.dart';
 import '../ui/ios_page_transitions.dart';
 import '../ui/slide_back_transitions.dart';
 import 'app_skin.dart';
+import 'expressive.dart';
+import 'motion.dart';
 
 // 动效令牌原先就定义在这里,调用点都引的是 app_theme;挪走后原样转出去。
 export 'motion.dart';
+// M3 Expressive 的弹簧 / 圆角 / 强调字重令牌
+export 'expressive.dart';
 
 /// 浮卡主题的一档主色。主色的色度、明度与蓝色对齐,只换色相;深色底是把
 /// 「夜空」各层转到同一色相。
@@ -152,17 +157,21 @@ abstract final class AppTheme {
         ),
       ),
       // 下面几处 M3 默认取 Container / High,在这套里是凹槽灰,改成卡片白
-      dialogTheme: DialogThemeData(backgroundColor: scheme.surfaceContainerLow),
+      dialogTheme: base.dialogTheme.copyWith(
+        backgroundColor: scheme.surfaceContainerLow,
+      ),
       datePickerTheme: DatePickerThemeData(
         backgroundColor: scheme.surfaceContainerLow,
       ),
-      popupMenuTheme: PopupMenuThemeData(color: scheme.surfaceContainerLow),
+      popupMenuTheme: base.popupMenuTheme.copyWith(
+        color: scheme.surfaceContainerLow,
+      ),
       menuTheme: MenuThemeData(
-        style: MenuStyle(
+        style: base.menuTheme.style!.copyWith(
           backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerLow),
         ),
       ),
-      progressIndicatorTheme: ProgressIndicatorThemeData(
+      progressIndicatorTheme: base.progressIndicatorTheme.copyWith(
         linearTrackColor: scheme.surfaceContainerHighest,
         circularTrackColor: Colors.transparent,
       ),
@@ -333,10 +342,53 @@ abstract final class AppTheme {
         backgroundColor: scheme.surfaceContainerLow,
         modalBackgroundColor: scheme.surfaceContainerLow,
         showDragHandle: true,
+        // M3 Expressive:弹层用 extraLarge(28)
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(Corners.extraLarge),
+          ),
         ),
       ),
+      // ---- M3 Expressive 组件外观 ----
+      // 按钮平时胶囊,按下圆角收成圆角矩形、松手弹回;可切换的图标按钮选中后
+      // 停在半方(见 PressMorphBorder)。调用点自己给了 shape 的不受影响。
+      filledButtonTheme: const FilledButtonThemeData(style: _morphButton),
+      outlinedButtonTheme: const OutlinedButtonThemeData(style: _morphButton),
+      textButtonTheme: const TextButtonThemeData(style: _morphButton),
+      elevatedButtonTheme: const ElevatedButtonThemeData(style: _morphButton),
+      iconButtonTheme: IconButtonThemeData(
+        style: ButtonStyle(
+          shape: pressMorphShape(toggle: true),
+          animationDuration: Motion.fast,
+        ),
+      ),
+      // 新版进度条:圆头、进度段与底轨之间留缝、底轨末端停止点
+      progressIndicatorTheme: const ProgressIndicatorThemeData(
+        // 标了弃用只是因为将来默认就是 false;现在不写还是旧样式
+        // ignore: deprecated_member_use
+        year2023: false,
+      ),
+      dialogTheme: const DialogThemeData(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(Corners.extraLarge)),
+        ),
+      ),
+      // 菜单:large(16)圆角
+      popupMenuTheme: const PopupMenuThemeData(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(Corners.large)),
+        ),
+      ),
+      menuTheme: const MenuThemeData(
+        style: MenuStyle(
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.all(Radius.circular(Corners.large)),
+            ),
+          ),
+        ),
+      ),
+
       snackBarTheme: const SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
       ),
@@ -351,6 +403,15 @@ abstract final class AppTheme {
       ),
     );
   }
+
+  /// 文字 / 实心 / 描边按钮共用的 M3 Expressive 形状:按下收角、松手弹回。
+  static const ButtonStyle _morphButton = ButtonStyle(
+    shape: WidgetStateProperty<OutlinedBorder>.fromMap({
+      WidgetState.pressed: PressMorphBorder.pressed,
+      WidgetState.any: PressMorphBorder.rest,
+    }),
+    animationDuration: Motion.fast,
+  );
 
   /// M3 默认 surface 阶梯太贴(暗色 背景N6/卡片N10,亮色 背景N98/卡片N96),
   /// 层级观感弱。用种子的中性调色板重排一条间距更大的阶梯:

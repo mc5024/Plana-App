@@ -14,6 +14,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/util/haptics.dart';
 import 'token_status.dart';
 import '../../../l10n/l10n.dart';
+import '../../../core/ui/expressive/button_group.dart';
 
 /// 添加令牌弹层。返回 true = 加进去了。
 ///
@@ -264,7 +265,7 @@ class _TokenAddSheetState extends ConsumerState<_TokenAddSheet> {
             const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,
-              child: SegmentedButton<_AddMode>(
+              child: ButtonGroup<_AddMode>(
                 segments: [
                   ButtonSegment(
                     value: _AddMode.paste,
@@ -405,7 +406,7 @@ class _TokenAddSheetState extends ConsumerState<_TokenAddSheet> {
     key: const ValueKey('third'),
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      SegmentedButton<NaiApiFormat>(
+      ButtonGroup<NaiApiFormat>(
         segments: [
           for (final f in NaiApiFormat.values)
             ButtonSegment(value: f, label: Text(f.label)),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'online_gallery_models.dart';
 import 'online_gallery_tag_chips.dart';
 import 'ai_tag_metadata.dart';
+import '../../core/ui/expressive/button_group.dart';
 
 Color galleryTagColor(OnlineGalleryTagCategory category, ColorScheme scheme) =>
     switch (category) {
@@ -121,7 +122,7 @@ class _OnlineGalleryImportSheetState extends State<OnlineGalleryImportSheet> {
                   if (_positive &&
                       widget.item.prompt.trim().isNotEmpty &&
                       widget.item.importTags.isNotEmpty)
-                    SegmentedButton<bool>(
+                    ButtonGroup<bool>(
                       segments: const [
                         ButtonSegment(value: false, label: Text('原始提示词')),
                         ButtonSegment(value: true, label: Text('按标签选择')),

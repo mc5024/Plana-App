@@ -6,6 +6,7 @@ import '../generate/widgets/common.dart' show confirmDialog, hintSnack;
 import '../profile/widgets/settings_ui.dart';
 import 'cloud_sync_progress.dart';
 import 'cloud_sync_state.dart';
+import '../../core/ui/expressive/wavy_progress.dart';
 
 /// iCloud 同步:选一个 iCloud Drive 文件夹,作品原图备份进去,
 /// 其他设备选同一个文件夹即可互通。机制见 cloud_sync_engine.dart。
@@ -248,7 +249,7 @@ class _StatusCard extends StatelessWidget {
             ],
             if (state.running) ...[
               const SizedBox(height: 12),
-              LinearProgressIndicator(value: cloudSyncProgressValue(state)),
+              WavyLinearProgressIndicator(value: cloudSyncProgressValue(state)),
             ],
             const SizedBox(height: 14),
             if (ready)

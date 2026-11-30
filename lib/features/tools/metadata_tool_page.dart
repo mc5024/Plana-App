@@ -13,6 +13,7 @@ import '../generate/widgets/common.dart' show hintSnack, sharedAxisRoute;
 import '../import/image_metadata.dart';
 import '../import/metadata_detail_page.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/button_group.dart';
 
 class _Item {
   _Item({required this.name, required this.bytes, this.meta});
@@ -367,7 +368,7 @@ class _MetadataToolViewState extends ConsumerState<MetadataToolView> {
                 ],
                 Row(
                   children: [
-                    SegmentedButton<_BatchMode>(
+                    ButtonGroup<_BatchMode>(
                       segments: [
                         ButtonSegment(
                           value: _BatchMode.clean,

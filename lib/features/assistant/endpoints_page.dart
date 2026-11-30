@@ -39,6 +39,7 @@ import 'agent_model.dart'
 import 'custom_endpoint.dart';
 import 'llm/http_provider.dart' show llmProviderFor;
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/button_group.dart';
 
 /// [editId] 为空 = 展开「添加接口」那张;否则展开那一条。
 Future<void> openEndpointsPage(BuildContext context, {String? editId}) =>
@@ -763,7 +764,7 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
           _row(
             context.l10n.formatField,
             top: 12,
-            SegmentedButton<AgentApiFormat>(
+            ButtonGroup<AgentApiFormat>(
               segments: [
                 for (final f in AgentApiFormat.values)
                   ButtonSegment(value: f, label: Text(agentApiFormatLabel(f))),

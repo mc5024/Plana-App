@@ -10,6 +10,7 @@ import '../../core/util/haptics.dart';
 import '../../core/util/harmony_compat.dart';
 import '../../l10n/l10n.dart';
 import 'widgets/settings_ui.dart';
+import '../../core/ui/expressive/button_group.dart';
 
 class AppearancePage extends ConsumerWidget {
   const AppearancePage({super.key});
@@ -41,7 +42,7 @@ class AppearancePage extends ConsumerWidget {
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
                 child: SizedBox(
                   width: double.infinity,
-                  child: SegmentedButton<ThemeMode>(
+                  child: ButtonGroup<ThemeMode>(
                     segments: [
                       ButtonSegment(
                         value: ThemeMode.system,
@@ -125,7 +126,7 @@ class AppearancePage extends ConsumerWidget {
                       future: isHarmonyCompatContainer,
                       builder: (context, snap) {
                         final system = ts.systemPicker ?? snap.data;
-                        return SegmentedButton<bool>(
+                        return ButtonGroup<bool>(
                           segments: [
                             ButtonSegment(
                               value: false,

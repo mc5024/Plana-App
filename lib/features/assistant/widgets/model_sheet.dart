@@ -35,6 +35,7 @@ import '../image_gen/image_models.dart'
         imageModelChoicesProvider,
         planaImageChannelsProvider;
 import '../../../l10n/l10n.dart';
+import '../../../core/ui/expressive/loading_indicator.dart';
 
 Future<void> showModelSheet(BuildContext context) async {
   await showAppSheet<void>(
@@ -151,7 +152,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
             ),
             _ => const Padding(
               padding: EdgeInsets.symmetric(vertical: 26),
-              child: Center(child: CircularProgressIndicator()),
+              child: CenteredLoading(),
             ),
           },
           for (final m in images)

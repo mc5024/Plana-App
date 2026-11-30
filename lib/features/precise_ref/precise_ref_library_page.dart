@@ -13,6 +13,7 @@ import '../generate/models.dart' show CharRefMode, crSupportsModel;
 import '../generate/widgets/common.dart' show confirmDialog, hintSnack;
 import '../shell/shell_state.dart';
 import 'precise_ref_library.dart';
+import '../../core/ui/expressive/loading_indicator.dart';
 
 /// Reusable Precise Reference image library.
 class PreciseRefLibraryPage extends ConsumerStatefulWidget {
@@ -172,7 +173,7 @@ class _PreciseRefLibraryPageState extends ConsumerState<PreciseRefLibraryPage> {
         ],
       ),
       body: async.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const CenteredLoading(),
         error: (error, _) => Center(child: Text('加载失败：$error')),
         data: (entries) => Column(
           children: [

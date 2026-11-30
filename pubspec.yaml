@@ -65,6 +65,9 @@ dependencies:
   url_launcher: ^6.3.2
   image: ^4.8.0
   material_color_utilities: ^0.13.0
+  # M3 Expressive 形状(lib/core/ui/shapes,移植自官方 material_ui)的矩阵运算。
+  # Flutter 本身就依赖它,这里只是写明直接引用。
+  vector_math: ^2.2.0
   unorm_dart: ^0.3.2
   share_plus: ^12.0.2
   # AI 助手规则文件的导入导出。写法与服务端预设 yaml 一致,两边的段能直接互相复制。

@@ -36,6 +36,7 @@ import 'tag_preview_gen.dart';
 import 'widgets/image_prompt_card.dart';
 import 'widgets/tag_sheets.dart' show confirmDeleteTagEntries, pickTagSheet;
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/wavy_progress.dart';
 
 /// 新建时预填的名字、正负向与标签(创作页「存到灵感库」带进来的,或新建页换类别时
 /// 带到新类别的)。
@@ -1834,14 +1835,10 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     if (_genProgress != null && _genProgress!.$2 > 0) ...[
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(3),
-                        child: LinearProgressIndicator(
-                          value: _genProgress!.$1 / _genProgress!.$2,
-                          minHeight: 5,
-                          backgroundColor: Colors.white24,
-                          color: scheme.primary,
-                        ),
+                      WavyLinearProgressIndicator(
+                        value: _genProgress!.$1 / _genProgress!.$2,
+                        trackColor: Colors.white24,
+                        color: scheme.primary,
                       ),
                       const SizedBox(height: 7),
                       Text(

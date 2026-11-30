@@ -33,6 +33,7 @@ import 'vibe_library.dart';
 import '../../core/util/haptics.dart';
 import '../../l10n/l10n.dart';
 import '../generate/display_names.dart';
+import '../../core/ui/expressive/loading_indicator.dart';
 
 // 状态圆点:压在缩略图上,不能跟种子色走 —— 单一来源见 [FixedSemantic]
 const _dotOk = FixedSemantic.ok; // 当前模型可用
@@ -996,9 +997,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
             child: TabBarView(
               controller: _tab,
               children: [
-                all == null
-                    ? const Center(child: CircularProgressIndicator())
-                    : _localTab(all),
+                all == null ? const CenteredLoading() : _localTab(all),
                 // 公共页没有标签筛选行顶开间距,自己补一档 —— 放在页内、
                 // 滚动区之外:既不影响本地页,滚动时这道缝也留得住。
                 Padding(
@@ -1353,7 +1352,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
     }
     final async = ref.watch(publicVibesProvider);
     return async.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const CenteredLoading(),
       error: (e, _) => e is StateError
           ? _publicHint(Icons.cloud_off, context.l10n.publicVibeUnavailable)
           : _publicHint(

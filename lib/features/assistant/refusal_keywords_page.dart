@@ -10,6 +10,7 @@ import '../../l10n/l10n.dart';
 import '../generate/widgets/common.dart' show confirmDialog;
 import 'assistant_settings.dart';
 import 'runtime/refusal.dart' show kRefusalKeywords;
+import '../../core/ui/expressive/loading_indicator.dart';
 
 /// 一次粘贴多个时的分隔:换行、中英文逗号、顿号。
 final _separators = RegExp(r'[\n,，、]');
@@ -73,7 +74,7 @@ class _RefusalKeywordsPageState extends ConsumerState<RefusalKeywordsPage> {
         ],
       ),
       body: s == null
-          ? const Center(child: CircularProgressIndicator())
+          ? const CenteredLoading()
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
               children: [

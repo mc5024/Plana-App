@@ -10,6 +10,7 @@ import '../../core/util/image_ops.dart';
 import '../../core/util/image_pick.dart';
 import '../../core/util/image_scramble.dart';
 import '../generate/widgets/common.dart' show hintSnack;
+import '../../core/ui/expressive/loading_indicator.dart';
 
 enum _ResultKind { scrambled, restored }
 
@@ -291,7 +292,7 @@ class _ImageScramblePageState extends State<ImageScramblePage> {
               if (_processing)
                 ColoredBox(
                   color: scheme.scrim.withValues(alpha: .22),
-                  child: const Center(child: CircularProgressIndicator()),
+                  child: const CenteredLoading(contained: true),
                 ),
             ],
           ),

@@ -14,6 +14,7 @@ import '../theme/app_theme.dart';
 import '../util/image_pick.dart' show PickedImage, readAssetImage;
 import '../util/log.dart';
 import 'selection_bar.dart';
+import 'expressive/loading_indicator.dart';
 
 /// 上次选过的相册 id,存 `settings.json`。
 ///
@@ -631,7 +632,7 @@ class _GalleryPickerPageState extends ConsumerState<GalleryPickerPage>
                   if (list == null) {
                     return const SizedBox(
                       height: 96,
-                      child: Center(child: CircularProgressIndicator()),
+                      child: CenteredLoading(),
                     );
                   }
                   if (list.isEmpty) {

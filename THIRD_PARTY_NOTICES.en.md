@@ -31,6 +31,12 @@ and can be shown in the app via `showLicensePage()`.
 Build-time-only dependencies that are not shipped (`flutter_lints`, `flutter_launcher_icons`) are not listed —
 this file is the notice shipped with the package and only covers what actually goes into the APK.
 
+The rounded-polygon, Material 3 Expressive shape catalog and shape-morphing code under `lib/core/ui/shapes/`
+is ported from Flutter's official [`material_ui`](https://pub.dev/packages/material_ui) 1.11.1
+(BSD 3-Clause, Copyright 2013 The Flutter Authors; itself a Dart port of AndroidX graphics-shapes and the
+Compose Material 3 `MaterialShapes`). The original copyright headers are kept as-is. `vector_math`
+(BSD / zlib) is its matrix dependency.
+
 ---
 
 ## Bundled data files

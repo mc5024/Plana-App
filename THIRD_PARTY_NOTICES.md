@@ -30,6 +30,12 @@ Flutter SDK 及其自带组件遵循 BSD 3-Clause(Copyright 2014 The Flutter Aut
 仅构建期使用、不进包的依赖(`flutter_lints`、`flutter_launcher_icons`)不在此列 ——
 本文件是随包分发的声明载体,只覆盖真正打进 APK 的东西。
 
+`lib/core/ui/shapes/` 下的圆角多边形、M3 Expressive 预置形状与形状变形代码移植自
+Flutter 官方 [`material_ui`](https://pub.dev/packages/material_ui) 1.11.1
+(BSD 3-Clause,Copyright 2013 The Flutter Authors;其本身是 AndroidX
+graphics-shapes 与 Compose Material 3 `MaterialShapes` 的 Dart 移植),
+原文件头的版权声明照原样保留。`vector_math`(BSD / zlib)为其矩阵运算依赖。
+
 ---
 
 ## 功能移植说明

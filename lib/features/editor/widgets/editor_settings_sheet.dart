@@ -11,6 +11,7 @@ import '../data/danbooru_search.dart';
 import '../editor_settings.dart';
 import '../prompt_blacklist.dart';
 import '../../../l10n/l10n.dart';
+import '../../../core/ui/expressive/button_group.dart';
 
 /// 编辑器设置弹层:行为开关 + 档位选择 + 加减调节,改动即时生效并持久化。
 /// 按模块分组;子项跟随所属功能开关置灰(补全关了实体/逗号无意义)。
@@ -444,7 +445,7 @@ class _ChoiceRow<T> extends StatelessWidget {
             const SizedBox(width: 8),
             IgnorePointer(
               ignoring: !enabled,
-              child: SegmentedButton<T>(
+              child: ButtonGroup<T>(
                 segments: [
                   for (final option in options)
                     ButtonSegment<T>(
