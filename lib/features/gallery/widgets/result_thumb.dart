@@ -12,9 +12,12 @@ import '../gallery_store.dart';
 import '../models.dart';
 
 /// 缩略图:内存有字节直接用;没有(重启水合/RAM 减负)按 id 懒读盘上
-/// 缩略图,读到并解码出来之前垫斜纹占位。胶片条与网格共用,尺寸由外部给定。
-/// 按格子大小解码,不按原图 / 缩略图文件的尺寸。
-/// [useOriginal] 读原图,用于必须展示完整构图的平板历史栏。
+/// 缩略图,读到并解码出来之前垫斜纹占位。胶片条、网格、平板历史栏共用,
+/// 尺寸由外部给定。按格子大小解码,不按原图 / 缩略图文件的尺寸。
+///
+/// 一律读缩略图,不读原图:缩略图是等比的(短边 512,不裁切),构图完整,
+/// 平板历史栏那么大也够清楚。读原图的话,只留云端时每次重启历史栏都要把
+/// 一张张原图从云端重新拉下来(放大过的一张几十 MB),本机有原图也要整张解码。
 class ResultThumb extends ConsumerWidget {
   const ResultThumb({
     super.key,
@@ -23,7 +26,6 @@ class ResultThumb extends ConsumerWidget {
     required this.height,
     this.radius = 10,
     this.fit = BoxFit.cover,
-    this.useOriginal = false,
   });
 
   final ResultImage result;
@@ -31,7 +33,6 @@ class ResultThumb extends ConsumerWidget {
   final double height;
   final double radius;
   final BoxFit fit;
-  final bool useOriginal;
 
   /// 解码宽度按 64px 一档取整:捏合换列时不至于每一帧都换一份解码。
   static int _bucket(double px) => math.max(64, (px / 64).ceil() * 64);
@@ -44,7 +45,8 @@ class ResultThumb extends ConsumerWidget {
         : GalleryThumbImage(
             result.id,
             ref.watch(appStoresProvider).gallery,
-            original: useOriginal,
+            width: result.width,
+            height: result.height,
           );
     final dpr = MediaQuery.devicePixelRatioOf(context);
     // cover:按图的长宽比算出铺满格子所需的解码宽度;contain 等只要放得下
@@ -92,13 +94,20 @@ class ResultThumb extends ConsumerWidget {
 }
 
 /// 图库缩略图(按 id 认)。同一张反复进出视野直接命中 ImageCache,
-/// 不再每次重读文件、换一份字节就换一份解码。[original] 读原图而非缩略图。
+/// 不再每次重读文件、换一份字节就换一份解码。
+/// [width] / [height] 是这张图的尺寸(只用来认旧版方形裁切的缩略图,不进缓存键)。
 class GalleryThumbImage extends ImageProvider<GalleryThumbImage> {
-  const GalleryThumbImage(this.id, this.store, {this.original = false});
+  const GalleryThumbImage(
+    this.id,
+    this.store, {
+    this.width = 0,
+    this.height = 0,
+  });
 
   final String id;
   final GalleryStore store;
-  final bool original;
+  final int width;
+  final int height;
 
   @override
   Future<GalleryThumbImage> obtainKey(ImageConfiguration configuration) =>
@@ -111,13 +120,11 @@ class GalleryThumbImage extends ImageProvider<GalleryThumbImage> {
   ) => MultiFrameImageStreamCompleter(
     codec: _load(decode),
     scale: 1,
-    debugLabel: '${original ? 'gallery-image' : 'gallery-thumb'}:$id',
+    debugLabel: 'gallery-thumb:$id',
   );
 
   Future<ui.Codec> _load(ImageDecoderCallback decode) async {
-    final bytes = original
-        ? await store.readImage(id)
-        : await store.readThumb(id);
+    final bytes = await store.readThumb(id, width: width, height: height);
     if (bytes == null) throw StateError('缩略图读不到: $id');
     return decode(await ui.ImmutableBuffer.fromUint8List(bytes));
   }
@@ -126,9 +133,8 @@ class GalleryThumbImage extends ImageProvider<GalleryThumbImage> {
   bool operator ==(Object other) =>
       other is GalleryThumbImage &&
       other.id == id &&
-      other.original == original &&
       identical(other.store, store);
 
   @override
-  int get hashCode => Object.hash(id, original, identityHashCode(store));
+  int get hashCode => Object.hash(id, identityHashCode(store));
 }

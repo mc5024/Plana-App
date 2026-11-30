@@ -6,7 +6,7 @@ import 'package:plana_app/features/gallery/models.dart';
 import 'package:plana_app/features/gallery/widgets/result_thumb.dart';
 
 void main() {
-  Future<Image> pumpThumb(WidgetTester tester, {required bool original}) async {
+  Future<Image> pumpThumb(WidgetTester tester, {required BoxFit fit}) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [appStoresProvider.overrideWithValue(AppStores.ephemeral())],
@@ -21,8 +21,7 @@ void main() {
               ),
               width: 158,
               height: 218,
-              fit: original ? BoxFit.contain : BoxFit.cover,
-              useOriginal: original,
+              fit: fit,
             ),
           ),
         ),
@@ -34,15 +33,25 @@ void main() {
   GalleryThumbImage source(Image img) =>
       (img.image as ResizeImage).imageProvider as GalleryThumbImage;
 
-  testWidgets('平板历史缩略图读取原图而非方形裁切图', (tester) async {
-    final img = await pumpThumb(tester, original: true);
-    expect(source(img).original, isTrue);
+  testWidgets('平板历史栏读等比缩略图(不读原图),完整构图靠 contain', (tester) async {
+    final img = await pumpThumb(tester, fit: BoxFit.contain);
+    final src = source(img);
+    expect(src.id, 'history-test');
+    expect((src.width, src.height), (832, 1216), reason: '认旧版方形缩略图要用');
     expect(img.fit, BoxFit.contain);
   });
 
-  testWidgets('网格/胶片条照旧读方形缩略图', (tester) async {
-    final img = await pumpThumb(tester, original: false);
-    expect(source(img).original, isFalse);
+  testWidgets('网格/胶片条照旧读缩略图', (tester) async {
+    final img = await pumpThumb(tester, fit: BoxFit.cover);
+    expect(source(img).id, 'history-test');
     expect(img.fit, BoxFit.cover);
+  });
+
+  test('缓存键只认 id 和图库,尺寸不进键', () {
+    final store = AppStores.ephemeral().gallery;
+    expect(
+      GalleryThumbImage('a', store, width: 2, height: 3),
+      GalleryThumbImage('a', store),
+    );
   });
 }

@@ -143,7 +143,18 @@ class CloudGalleryNotifier extends Notifier<CloudGalleryState> {
       lifecycle.dispose();
       _engine?.onChanged = null;
     });
-    Future.microtask(_init);
+    // 连上之前,图库读不在本机的图先等这一步(见 GalleryStore.remoteReady):
+    // 否则启动那一刻只在云端的图都被当成「没有」,画布、历史栏要等重读才出来
+    final gallery = ref.read(appStoresProvider).gallery;
+    final ready = Future.microtask(_init).catchError((Object e) {
+      logd('[cloud-gallery] 启动连接失败: $e');
+    });
+    gallery.remoteReady = ready;
+    unawaited(
+      ready.whenComplete(() {
+        if (identical(gallery.remoteReady, ready)) gallery.remoteReady = null;
+      }),
+    );
     return CloudGalleryState(settings: _readSettings());
   }
 

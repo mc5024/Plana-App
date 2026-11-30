@@ -109,10 +109,12 @@ Future<Directory> _temp(String name) async {
 
 /// 一台设备:真的 GalleryStore + 引擎,图库列表自己维护(代替 GalleryNotifier)。
 class _Device {
-  _Device(this.stores, this.engine);
+  _Device(this.stores, this.engine, this.root, this.cacheRoot);
 
   final AppStores stores;
   final CloudGalleryEngine engine;
+  final Directory root;
+  final Directory cacheRoot;
   final results = <ResultImage>[];
   final vanished = <String>[];
   var _restored = 0;
@@ -136,12 +138,17 @@ class _Device {
       cacheCapBytes: cacheCap,
     );
     stores.gallery.remote = engine;
-    final d = _Device(stores, engine);
+    final d = _Device(stores, engine, root, cache);
     await d.attach(bucket, prefix: prefix);
     return d;
   }
 
-  Future<void> attach(_FakeBucket bucket, {String prefix = 'plana'}) {
+  /// [into]:接到另一个引擎上(模拟重启后新开的那个)。
+  Future<void> attach(
+    _FakeBucket bucket, {
+    String prefix = 'plana',
+    CloudGalleryEngine? into,
+  }) {
     final cfg = CloudGalleryConfig(
       endpoint: 'https://acc.r2.cloudflarestorage.com',
       bucket: 'bucket',
@@ -149,7 +156,7 @@ class _Device {
       secretAccessKey: 'SK',
       prefix: prefix,
     );
-    return engine.attach(
+    return (into ?? engine).attach(
       S3Client(
         cfg.toS3()!,
         client: bucket.client(),
@@ -454,6 +461,46 @@ void main() {
     await a.gallery.idle;
     final gets = bucket.gets;
     expect(await a.gallery.readThumb(id), thumb!.bytes);
+    expect(bucket.gets, gets + 1);
+  });
+
+  test('重启后认得出哪些只在云端;点开先读本机缓存,不再下载', () async {
+    final bucket = _FakeBucket();
+    final a = await _Device.open('restart', bucket);
+    await a.generate('gen0', _png(1), 1000);
+    await a.generate('gen1', _png(2), 2000);
+    await a.sync();
+    expect(a.engine.remoteOnlyIds, {'gen0', 'gen1'});
+
+    // 模拟重启:新开一个引擎,读同一份账本和原图缓存
+    final engine = CloudGalleryEngine(
+      gallery: a.gallery,
+      blobs: a.stores.blobs,
+      supportRoot: a.root,
+      cacheRoot: a.cacheRoot,
+    );
+    a.gallery.remote = engine;
+    await a.attach(bucket, into: engine);
+    expect(engine.remoteOnlyIds, {'gen0', 'gen1'});
+
+    final gets = bucket.gets;
+    expect(await a.gallery.readImage('gen1'), _png(2));
+    expect(await a.gallery.readThumb('gen0'), isNotNull);
+    expect(bucket.gets, gets, reason: '原图在缓存、缩略图在本机,一个请求都不发');
+  });
+
+  test('同一张的缩略图同时要两次只拉一次', () async {
+    final bucket = _FakeBucket()..delay = const Duration(milliseconds: 20);
+    final a = await _Device.open('thumb_once', bucket);
+    await a.generate('gen0', _png(1), 1000);
+    await a.sync();
+    final gets = bucket.gets;
+    final got = await Future.wait([
+      a.engine.fetchThumb('gen0'),
+      a.engine.fetchThumb('gen0'),
+    ]);
+    expect(got[0], isNotNull);
+    expect(got[1], got[0]);
     expect(bucket.gets, gets + 1);
   });
 }
