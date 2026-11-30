@@ -308,8 +308,7 @@ class CloudGalleryEngine extends GalleryRemote {
     try {
       final cached = await cache.read(l.name);
       // 有人正看着等:插到后台同步的请求前面
-      final bytes =
-          cached ?? await client.get(_imageKey(l.name), urgent: true);
+      final bytes = cached ?? await client.get(_imageKey(l.name), urgent: true);
       if (bytes == null) return null;
       if (cached == null && (await _digest(bytes)).sha != l.sha) {
         logd('[cloud-gallery] 原图校验不一致: ${l.name}');
