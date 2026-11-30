@@ -128,6 +128,8 @@ class CloudSyncNotifier extends Notifier<CloudSyncState> {
     });
     Future.microtask(() async {
       await refreshStatus();
+      // 读状态期间 provider 可能已经被丢掉(测试里收得快),那就不排了
+      if (!ref.mounted) return;
       // 避开启动高峰:图库水合、blob GC 都在头几秒
       _scheduleAuto(const Duration(seconds: 8));
     });
