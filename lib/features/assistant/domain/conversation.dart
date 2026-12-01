@@ -496,8 +496,9 @@ class DrawProposal {
   }
 }
 
-/// 两份画面画的是不是同一张:正向和各角色的正向按 tag / 句子比,不计先后,负向不算
-/// (只换负向不是另一个画面)。用来认出「本体照抄了某个变体」。
+/// 两份画面画的是不是同一张:正向和各角色的正向按 tag / 句子比,不计先后;角色名和
+/// 站位也要一样(站位跟着请求发出去,挪了位置就是另一张构图)。负向不算(只换负向
+/// 不是另一个画面)。用来认出「本体照抄了某个变体」。
 bool _sameFrame(DrawProposal a, DrawProposal b) {
   Set<String> units(String s) => {for (final u in promptUnits(s)) u.key};
   bool same(String x, String y) {
@@ -509,7 +510,9 @@ bool _sameFrame(DrawProposal a, DrawProposal b) {
   if (a.characters.length != b.characters.length) return false;
   for (final (i, c) in a.characters.indexed) {
     final d = b.characters[i];
-    if (c.name.trim() != d.name.trim() || !same(c.positive, d.positive)) {
+    if (c.name.trim() != d.name.trim() ||
+        c.position.trim() != d.position.trim() ||
+        !same(c.positive, d.positive)) {
       return false;
     }
   }

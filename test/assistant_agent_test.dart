@@ -257,7 +257,11 @@ void main() {
           DrawProposal(positive: '1girl, angry'),
         ],
       );
-      expect(positives(copied), ['smile,1girl ', '1girl, crying', '1girl, angry']);
+      expect(positives(copied), [
+        'smile,1girl ',
+        '1girl, crying',
+        '1girl, angry',
+      ]);
       // 抄的不是第一个也认得出,画面顺序照变体
       const middle = DrawProposal(
         positive: 'b',
@@ -279,6 +283,22 @@ void main() {
         ],
       );
       expect(chars.frames, hasLength(2));
+      // 角色一样、只挪了站位:也是另一张
+      const moved = DrawProposal(
+        positive: '2girls',
+        characters: [
+          AgentCharacter(name: 'A', positive: 'smile', position: '0.3,0.5'),
+        ],
+        variants: [
+          DrawProposal(
+            positive: '2girls',
+            characters: [
+              AgentCharacter(name: 'A', positive: 'smile', position: '0.7,0.5'),
+            ],
+          ),
+        ],
+      );
+      expect(moved.frames, hasLength(2));
     });
 
     test('外层 + 变体也最多 16 个画面', () {
