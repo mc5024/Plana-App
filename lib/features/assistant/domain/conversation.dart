@@ -385,22 +385,29 @@ class DrawProposal {
     return freeSizeOf(width, height);
   }
 
-  /// 要连出的画面:有变体就是变体(尺寸、锁、授权跟着本体),没有就是本体自己。
-  List<DrawProposal> get frames => variants.isEmpty
-      ? [this]
-      : [
-          for (final v in variants)
-            DrawProposal(
-              positive: v.positive,
-              negative: v.negative,
-              characters: v.characters,
-              width: width,
-              height: height,
-              locked: locked,
-              hidden: hidden,
-              approval: approval,
-            ),
-        ];
+  /// 要连出的画面(尺寸、锁、授权跟着本体),最多 [kMaxAgentBatch] 个。
+  ///
+  /// 本体就是第 1 个画面,变体是其余的。模型也常把全部画面都写进变体、本体照抄其中一个,
+  /// 那时本体和那个变体画的是同一张([_sameFrame]),只算一次 —— 不然要 3 张出 4 张。
+  /// 早先只出变体、本体不出:模型照「外层 = 第 1 张,变体 = 其余」写的时候,
+  /// 要 3 张只出 2 张,第 1 张导进了创作页却没人出。
+  List<DrawProposal> get frames {
+    if (variants.isEmpty) return [this];
+    DrawProposal frame(DrawProposal v) => DrawProposal(
+      positive: v.positive,
+      negative: v.negative,
+      characters: v.characters,
+      width: width,
+      height: height,
+      locked: locked,
+      hidden: hidden,
+      approval: approval,
+    );
+    return [
+      if (!variants.any((v) => _sameFrame(v, this))) frame(this),
+      for (final v in variants) frame(v),
+    ].take(kMaxAgentBatch).toList();
+  }
 
   /// 连出一共几张;1 = 不是连出。
   int get total =>
@@ -487,6 +494,26 @@ class DrawProposal {
       approval: Approval.of(j['approval']),
     );
   }
+}
+
+/// 两份画面画的是不是同一张:正向和各角色的正向按 tag / 句子比,不计先后,负向不算
+/// (只换负向不是另一个画面)。用来认出「本体照抄了某个变体」。
+bool _sameFrame(DrawProposal a, DrawProposal b) {
+  Set<String> units(String s) => {for (final u in promptUnits(s)) u.key};
+  bool same(String x, String y) {
+    final ux = units(x), uy = units(y);
+    return ux.length == uy.length && ux.containsAll(uy);
+  }
+
+  if (!same(a.positive, b.positive)) return false;
+  if (a.characters.length != b.characters.length) return false;
+  for (final (i, c) in a.characters.indexed) {
+    final d = b.characters[i];
+    if (c.name.trim() != d.name.trim() || !same(c.positive, d.positive)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /// 一次**已经落到创作页**的写回:改了什么 + 回滚要用的两份快照。
