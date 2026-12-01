@@ -206,3 +206,95 @@ int _int(Object? v) => switch (v) {
 };
 
 Map _map(Object? v) => v is Map ? v : const {};
+
+/// 一个模型名下的用量(见 [UsageSummary.models])。
+class ModelUsage {
+  const ModelUsage({
+    required this.model,
+    this.usage = const TokenUsage(),
+    this.requests = 0,
+    this.unreported = 0,
+  });
+
+  /// 空串 = 没记下名字的那几轮。
+  final String model;
+
+  /// 报了用量的那几次加起来。
+  final TokenUsage usage;
+
+  /// 报了用量的请求次数。
+  final int requests;
+
+  /// 请求了、接口没报用量的次数。
+  final int unreported;
+}
+
+/// 一段或几段对话的用量汇总:「用量」页上一个范围(这个会话 / 全部会话)的全部数字。
+class UsageSummary {
+  const UsageSummary({
+    this.total = const TokenUsage(),
+    this.turns = 0,
+    this.requests = 0,
+    this.unreported = 0,
+    this.models = const [],
+  });
+
+  /// 报了用量的请求加起来。
+  final TokenUsage total;
+
+  /// 记了用量的轮数(接口没报的也算一轮)。
+  final int turns;
+
+  /// 报了用量的请求次数。
+  final int requests;
+
+  /// 请求了、接口没报用量的次数。
+  final int unreported;
+
+  /// 按模型分,输入多的在前;一样多按名字。
+  final List<ModelUsage> models;
+
+  bool get isEmpty => turns == 0;
+
+  /// 每轮一份(见 `AssistantMsg.usage`),没记用量的轮不用传进来。
+  factory UsageSummary.of(Iterable<TurnUsage> turns) {
+    var total = const TokenUsage();
+    var n = 0, requests = 0, unreported = 0;
+    final by = <String, ModelUsage>{};
+    for (final t in turns) {
+      n++;
+      final m = by[t.model] ?? ModelUsage(model: t.model);
+      var u = m.usage;
+      var req = m.requests, miss = m.unreported;
+      for (final r in t.requests) {
+        if (r == null) {
+          miss++;
+          unreported++;
+        } else {
+          u += r;
+          total += r;
+          req++;
+          requests++;
+        }
+      }
+      by[t.model] = ModelUsage(
+        model: t.model,
+        usage: u,
+        requests: req,
+        unreported: miss,
+      );
+    }
+    final models = by.values.toList()
+      ..sort((a, b) {
+        final c = b.usage.input.compareTo(a.usage.input);
+        return c != 0 ? c : a.model.compareTo(b.model);
+      });
+    return UsageSummary(
+      total: total,
+      turns: n,
+      requests: requests,
+      unreported: unreported,
+      models: models,
+    );
+  }
+}

@@ -187,7 +187,12 @@ abstract class HttpLlmProvider implements LlmProvider {
         throw AgentFailure(data);
       }
       // 用量多半单独一帧(OpenAI 兼容最后那帧 choices 是空的),不带字也得看
-      if (TokenUsage.of(frame) case final u?) usage = usage?.merge(u) ?? u;
+      // 每收到一份就报一次:流半路断了,开头那帧报的输入也不丢
+      if (TokenUsage.of(frame) case final u?) {
+        final merged = usage?.merge(u) ?? u;
+        usage = merged;
+        onUsage?.call(merged);
+      }
       final d = parseDelta(frame);
       if (d.text.isEmpty && d.reasoning.isEmpty) continue;
       text.write(d.text);
@@ -197,7 +202,6 @@ abstract class HttpLlmProvider implements LlmProvider {
       lastFrame = now;
       yield (text: text.toString(), reasoning: reasoning.toString());
     }
-    if (usage != null) onUsage?.call(usage);
     // 收尾补一帧:最后几个字多半还卡在上面那道攒帧里
     yield (text: text.toString(), reasoning: reasoning.toString());
   }

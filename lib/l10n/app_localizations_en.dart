@@ -5994,7 +5994,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get contextTurns => 'Context Turns';
 
   @override
-  String get contextTurnsDesc => 'How many recent turns to include each time';
+  String get contextTurnsDesc =>
+      'Send at most this many recent turns each time';
 
   @override
   String get failRetries => 'Retry on error';
@@ -7042,4 +7043,68 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get usageNotReported =>
       'This model\'s API didn\'t report token usage, so cache hits can\'t be shown.';
+
+  @override
+  String get usageTitle => 'Usage & cache';
+
+  @override
+  String get usageNavDesc =>
+      'Tokens and cache hits for this chat and all chats';
+
+  @override
+  String get usageOpen => 'Chat usage';
+
+  @override
+  String get usageThisChat => 'This chat';
+
+  @override
+  String get usageAllChats => 'All chats';
+
+  @override
+  String get usageHitLabel => 'Cache hit';
+
+  @override
+  String usageHitSub(String input, String read) {
+    return '$read of $input input tokens came from cache';
+  }
+
+  @override
+  String get usageInputLabel => 'Input';
+
+  @override
+  String get usageOutputLabel => 'Output';
+
+  @override
+  String get usageRequestsLabel => 'Requests';
+
+  @override
+  String usageTimesN(int n) {
+    return '$n';
+  }
+
+  @override
+  String get usageUnreportedLabel => 'No usage reported';
+
+  @override
+  String get usageByModel => 'By model';
+
+  @override
+  String get usageByChat => 'By chat';
+
+  @override
+  String get usageCurrentChat => 'Current';
+
+  @override
+  String get usageUnknownModel => 'Unnamed model';
+
+  @override
+  String get usageEmptyTitle => 'No usage yet';
+
+  @override
+  String get usageEmptyBody =>
+      'Every reply records its usage from this version on. Send a few messages and check back.';
+
+  @override
+  String get usageScopeNote =>
+      'All chats covers the current chat and the chats still kept in history (up to 30). Deleted chats and chats from before this update have no records, and requests whose API reported no usage aren\'t counted.';
 }

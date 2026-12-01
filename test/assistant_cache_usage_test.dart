@@ -8,9 +8,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:plana_app/features/assistant/application/assistant_controller.dart';
 import 'package:plana_app/features/assistant/assistant_settings.dart'
     show ThinkLevel;
 import 'package:plana_app/features/assistant/custom_endpoint.dart';
@@ -24,6 +26,7 @@ import 'package:plana_app/features/assistant/llm/llm_provider.dart';
 import 'package:plana_app/features/assistant/llm/plana_channel_provider.dart';
 import 'package:plana_app/features/assistant/runtime/local_runtime.dart';
 import 'package:plana_app/features/assistant/runtime/prompt_assets.dart';
+import 'package:plana_app/features/assistant/usage_page.dart';
 import 'package:plana_app/features/assistant/widgets/usage_line.dart';
 import 'package:plana_app/l10n/app_localizations.dart';
 
@@ -106,6 +109,51 @@ class _MeteredLlm implements LlmProvider {
     if (usages[i] case final u?) onUsage?.call(u);
     yield (text: replies[i], reasoning: '');
   }
+}
+
+/// 头 [broken] 次请求答到一半断线(或一连上就被拒),之后正常答。
+class _FlakyLlm implements LlmProvider {
+  _FlakyLlm({required this.broken, required this.started});
+
+  final int broken;
+
+  /// 断线前有没有开始答(报了开头那帧的用量)。
+  final bool started;
+  var calls = 0;
+
+  @override
+  LlmCapabilities get capabilities =>
+      const LlmCapabilities(streaming: false, thinking: false);
+
+  @override
+  String? thinkNote(ThinkLevel level) => null;
+
+  @override
+  Stream<LlmText> chat(
+    LlmRequest request, {
+    required http.Client client,
+    bool stream = true,
+    Duration? timeout,
+    void Function(TokenUsage usage)? onUsage,
+  }) async* {
+    calls++;
+    if (calls <= broken) {
+      if (started) {
+        onUsage?.call(const TokenUsage(input: 5000, cacheRead: 4000));
+      }
+      throw AgentFailure('connection reset', retryable: true);
+    }
+    onUsage?.call(const TokenUsage(input: 5000, cacheRead: 4800, output: 20));
+    yield (text: '好的', reasoning: '');
+  }
+}
+
+class _StateFake extends AssistantController {
+  _StateFake(this.initial);
+  final AssistantState initial;
+
+  @override
+  AssistantState build() => initial;
 }
 
 void main() {
@@ -705,6 +753,35 @@ void main() {
       expect(result.usage.first!.cacheWrite, 8000);
       expect(result.usage.last, isNull);
     });
+
+    Future<AgentResult?> flaky(_FlakyLlm llm) async {
+      AgentResult? result;
+      await for (final e in LocalAgentRuntime(provider: llm).run(
+        const AgentTurnRequest(
+          userText: '画个猫',
+          imageModel: 'nai_v45_full',
+          stream: false,
+          retries: 1,
+        ),
+      )) {
+        if (e is AgentDone) result = e.result;
+      }
+      return result;
+    }
+
+    test('答到一半断了重发:断的那次也记上(开头报的输入不丢)', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final r = await flaky(_FlakyLlm(broken: 1, started: true));
+      expect(r!.usage, hasLength(2));
+      expect(r.usage.first!.cacheRead, 4000);
+      expect(r.usage.last!.cacheRead, 4800);
+    });
+
+    test('一连上就被拒(没开始答)的不记,那种不计费', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final r = await flaky(_FlakyLlm(broken: 1, started: false));
+      expect(r!.usage, hasLength(1));
+    });
   });
 
   group('回复底下那行', () {
@@ -763,6 +840,111 @@ void main() {
       expect(formatTokens(1250000), '1.3M');
       expect(formatRate(.004), '<1%');
       expect(formatRate(0), '0%');
+    });
+  });
+
+  group('用量页', () {
+    AssistantMsg ai(String id, TurnUsage? u, {String text = '好的'}) =>
+        AssistantMsg(id: id, role: MsgRole.ai, text: text, at: 1, usage: u);
+    AssistantMsg user(String id, String text) =>
+        AssistantMsg(id: id, role: MsgRole.user, text: text, at: 1);
+    const opus = TurnUsage(
+      requests: [
+        TokenUsage(input: 10000, cacheRead: 9000, output: 100),
+        TokenUsage(input: 11000, cacheRead: 10000, output: 200),
+      ],
+      model: 'Claude Opus 5.5',
+    );
+    const glm = TurnUsage(
+      requests: [TokenUsage(input: 4000, output: 50), null],
+      model: 'GLM 5.3',
+    );
+
+    test('按模型分:输入多的在前,没报的次数单独数', () {
+      final s = UsageSummary.of([opus, glm, opus]);
+      expect(s.turns, 3);
+      expect(s.requests, 5);
+      expect(s.unreported, 1);
+      expect(s.total.input, 46000);
+      expect(s.total.cacheRead, 38000);
+      expect(
+        [for (final m in s.models) m.model],
+        ['Claude Opus 5.5', 'GLM 5.3'],
+      );
+      expect(s.models.first.requests, 4);
+      expect(s.models.last.unreported, 1);
+      expect(UsageSummary.of(const []).isEmpty, isTrue);
+    });
+
+    test('没记用量的消息(用户的、老存档的)不算一轮', () {
+      final s = usageOfMsgs([
+        user('u1', '画个猫'),
+        ai('a1', opus),
+        ai('a2', null),
+      ]);
+      expect(s.turns, 1);
+      expect(s.requests, 2);
+    });
+
+    Future<void> pump(WidgetTester t, AssistantState st) async {
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [assistantProvider.overrideWith(() => _StateFake(st))],
+          child: MaterialApp(
+            locale: const Locale('zh'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: const AssistantUsagePage(),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('这个会话 / 全部会话:切过去多出各会话,当前那段排第一', (t) async {
+      await pump(
+        t,
+        AssistantState(
+          msgs: [user('u1', '画个猫'), ai('a1', opus)],
+          sessions: [
+            ArchivedSession(
+              id: 1,
+              at: DateTime(2026, 11, 2).millisecondsSinceEpoch,
+              msgs: [user('u2', '海边的芙兰'), ai('a2', glm)],
+            ),
+            ArchivedSession(id: 2, at: 1, msgs: [user('u3', '没用量的老会话')]),
+          ],
+        ),
+      );
+      // 这个会话:19000 / 21000
+      expect(find.text('90%'), findsNWidgets(2)); // 大字 + 按模型那行
+      expect(find.text('各会话'), findsNothing);
+      expect(find.text('GLM 5.3'), findsNothing);
+
+      await t.tap(find.text('全部会话'));
+      await t.pumpAndSettle();
+      // 全部:19000 / 25000
+      expect(find.text('76%'), findsOneWidget);
+      expect(find.text('各会话'), findsOneWidget);
+      expect(find.text('当前'), findsOneWidget);
+      expect(find.text('海边的芙兰'), findsOneWidget);
+      expect(find.text('没用量的老会话'), findsNothing);
+      expect(find.text('GLM 5.3'), findsOneWidget);
+      expect(find.text('没报用量'), findsOneWidget);
+    });
+
+    testWidgets('一条用量都没有:空状态,说从哪个版本起记', (t) async {
+      await pump(t, AssistantState(msgs: [user('u1', '画个猫'), ai('a1', null)]));
+      expect(find.text('还没有用量记录'), findsOneWidget);
+    });
+
+    test('时间写法:今天写钟点,昨天写昨天,更早写月/日', () {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day, 0, 5);
+      expect(relativeWhen(today.millisecondsSinceEpoch), anyOf('00:05', '刚刚'));
+      expect(relativeWhen(0), '');
+      final old = DateTime(now.year - 1, 3, 9);
+      expect(relativeWhen(old.millisecondsSinceEpoch), '3/9');
     });
   });
 

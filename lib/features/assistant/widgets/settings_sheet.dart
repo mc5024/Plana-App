@@ -27,6 +27,8 @@ import '../rules_page.dart';
 import '../tools/tool_registry.dart';
 import '../tools/tool_settings.dart';
 import '../tools_page.dart';
+import '../usage_page.dart';
+import 'usage_line.dart' show formatRate;
 import '../../../l10n/l10n.dart';
 import '../../../core/ui/expressive/loading_indicator.dart';
 
@@ -182,6 +184,13 @@ class _SettingsSheet extends ConsumerWidget {
               ),
             ),
           ),
+          SettingNavRow(
+            icon: Icons.data_usage_rounded,
+            title: context.l10n.usageTitle,
+            desc: context.l10n.usageNavDesc,
+            value: _usageValue(context, ref),
+            onTap: () => openUsagePage(context),
+          ),
           settingSection(context, context.l10n.settingLibrary),
           SettingNavRow(
             icon: Icons.handyman_outlined,
@@ -233,6 +242,15 @@ class _SettingsSheet extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// 用量那一行右边:全部会话的缓存命中率;还没记过用量就空着。
+String _usageValue(BuildContext context, WidgetRef ref) {
+  final st = ref.watch(assistantProvider);
+  final u = usageOfMsgs([...st.msgs, for (final s in st.sessions) ...s.msgs]);
+  return u.requests == 0
+      ? ''
+      : context.l10n.usageCacheHit(formatRate(u.total.hitRate));
 }
 
 String _countLabel(BuildContext context, double v) =>

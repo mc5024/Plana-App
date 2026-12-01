@@ -35,9 +35,12 @@ String formatRate(double r) =>
 String _secs(int ms) => (ms / 1000).toStringAsFixed(1);
 
 class UsageLine extends StatefulWidget {
-  const UsageLine({super.key, required this.usage});
+  const UsageLine({super.key, required this.usage, this.onOpenAll});
 
   final TurnUsage usage;
+
+  /// 展开后最底下「会话用量 ›」:去看这个会话 / 全部会话加起来。null = 不给。
+  final VoidCallback? onOpenAll;
 
   @override
   State<UsageLine> createState() => _UsageLineState();
@@ -167,32 +170,9 @@ class _UsageLineState extends State<UsageLine> {
         else ...[
           Padding(
             padding: const EdgeInsets.only(top: 6, bottom: 6),
-            child: _CacheBar(usage: t),
+            child: CacheBar(usage: t, maxWidth: 260),
           ),
-          Wrap(
-            spacing: 12,
-            runSpacing: 2,
-            children: [
-              if (t.cacheRead > 0)
-                _legend(
-                  scheme.primary,
-                  l.usageCacheRead(formatTokens(t.cacheRead)),
-                  small,
-                ),
-              if (t.cacheWrite > 0)
-                _legend(
-                  scheme.tertiary,
-                  l.usageCacheWrite(formatTokens(t.cacheWrite)),
-                  small,
-                ),
-              if (t.fresh > 0)
-                _legend(
-                  scheme.outlineVariant,
-                  l.usageFresh(formatTokens(t.fresh)),
-                  small,
-                ),
-            ],
-          ),
+          CacheLegend(usage: t, style: small),
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text.rich(
@@ -240,11 +220,52 @@ class _UsageLineState extends State<UsageLine> {
               ),
             ),
         ],
+        if (widget.onOpenAll case final open?)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: TextButton(
+              onPressed: open,
+              style: TextButton.styleFrom(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(0, 32),
+                visualDensity: VisualDensity.compact,
+                textStyle: context.texts.labelMedium,
+              ),
+              child: Text('${l.usageOpen} ›'),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// [CacheBar] 的图例:缓存读取 · 写入缓存 · 全价,是 0 的那段不列。
+class CacheLegend extends StatelessWidget {
+  const CacheLegend({super.key, required this.usage, required this.style});
+
+  final TokenUsage usage;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.scheme;
+    final l = context.l10n;
+    final u = usage;
+    return Wrap(
+      spacing: 12,
+      runSpacing: 2,
+      children: [
+        if (u.cacheRead > 0)
+          _item(scheme.primary, l.usageCacheRead(formatTokens(u.cacheRead))),
+        if (u.cacheWrite > 0)
+          _item(scheme.tertiary, l.usageCacheWrite(formatTokens(u.cacheWrite))),
+        if (u.fresh > 0)
+          _item(scheme.outlineVariant, l.usageFresh(formatTokens(u.fresh))),
       ],
     );
   }
 
-  Widget _legend(Color color, String label, TextStyle style) => Row(
+  Widget _item(Color color, String label) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
       Container(
@@ -266,11 +287,18 @@ List<InlineSpan> _dotted(List<InlineSpan> parts) => [
   ],
 ];
 
-/// 输入的构成:缓存读的、写进缓存的、全价的,按比例排成一根细条。展开时从左往右长出来。
-class _CacheBar extends StatelessWidget {
-  const _CacheBar({required this.usage});
+/// 输入的构成:缓存读的、写进缓存的、全价的,按比例排成一根细条。出现时从左往右长出来。
+class CacheBar extends StatelessWidget {
+  const CacheBar({
+    super.key,
+    required this.usage,
+    this.maxWidth = double.infinity,
+    this.height = 6,
+  });
 
   final TokenUsage usage;
+  final double maxWidth;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
@@ -283,7 +311,7 @@ class _CacheBar extends StatelessWidget {
     ].where((s) => s.$1 > 0).toList();
     if (total <= 0 || segs.isEmpty) return const SizedBox.shrink();
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 260),
+      constraints: BoxConstraints(maxWidth: maxWidth),
       child: TweenAnimationBuilder<double>(
         tween: Tween(begin: 0, end: 1),
         duration: Motion.reduced(context) ? Duration.zero : Motion.slow,
@@ -297,9 +325,9 @@ class _CacheBar extends StatelessWidget {
           ),
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(3),
+          borderRadius: BorderRadius.circular(height / 2),
           child: SizedBox(
-            height: 6,
+            height: height,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

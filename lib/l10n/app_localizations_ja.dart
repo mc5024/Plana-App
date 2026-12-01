@@ -5513,7 +5513,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get contextTurns => '上下文轮数';
 
   @override
-  String get contextTurnsDesc => '每次发送带上最近几轮对话';
+  String get contextTurnsDesc => '每次发送最多带上最近几轮对话';
 
   @override
   String get failRetries => '失败重试';
@@ -6415,23 +6415,23 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String usageCacheHit(String pct) {
-    return '缓存命中 $pct';
+    return 'キャッシュヒット $pct';
   }
 
   @override
-  String get usageCacheWritten => '已写入缓存';
+  String get usageCacheWritten => 'キャッシュに書き込み済み';
 
   @override
-  String get usageCacheMiss => '没命中缓存';
+  String get usageCacheMiss => 'キャッシュ未ヒット';
 
   @override
   String usageInput(String n) {
-    return '输入 $n';
+    return '入力 $n';
   }
 
   @override
   String usageOutput(String n) {
-    return '输出 $n';
+    return '出力 $n';
   }
 
   @override
@@ -6441,34 +6441,97 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String usageRequests(int n) {
-    return '请求 $n 次';
+    return 'リクエスト $n 回';
   }
 
   @override
   String usageRequestN(int n) {
-    return '第 $n 次';
+    return '$n 回目';
   }
 
   @override
   String usageCacheRead(String n) {
-    return '缓存读取 $n';
+    return 'キャッシュ読み取り $n';
   }
 
   @override
   String usageCacheWrite(String n) {
-    return '写入缓存 $n';
+    return 'キャッシュ書き込み $n';
   }
 
   @override
   String usageFresh(String n) {
-    return '全价 $n';
+    return '通常料金 $n';
   }
 
   @override
   String usageThinking(String n) {
-    return '其中思考 $n';
+    return 'うち思考 $n';
   }
 
   @override
-  String get usageNotReported => '这个模型的接口没在回复里报用量,看不出有没有命中缓存。';
+  String get usageNotReported =>
+      'このモデルの API は応答に使用量を含めていないため、キャッシュにヒットしたかは分かりません。';
+
+  @override
+  String get usageTitle => '使用量とキャッシュ';
+
+  @override
+  String get usageNavDesc => 'この会話と全会話のトークン使用量とキャッシュヒット率';
+
+  @override
+  String get usageOpen => '会話の使用量';
+
+  @override
+  String get usageThisChat => 'この会話';
+
+  @override
+  String get usageAllChats => 'すべての会話';
+
+  @override
+  String get usageHitLabel => 'キャッシュヒット';
+
+  @override
+  String usageHitSub(String input, String read) {
+    return '入力 $input のうち $read がキャッシュから';
+  }
+
+  @override
+  String get usageInputLabel => '入力';
+
+  @override
+  String get usageOutputLabel => '出力';
+
+  @override
+  String get usageRequestsLabel => 'リクエスト';
+
+  @override
+  String usageTimesN(int n) {
+    return '$n 回';
+  }
+
+  @override
+  String get usageUnreportedLabel => '使用量の報告なし';
+
+  @override
+  String get usageByModel => 'モデル別';
+
+  @override
+  String get usageByChat => '会話別';
+
+  @override
+  String get usageCurrentChat => '現在';
+
+  @override
+  String get usageUnknownModel => '名前のないモデル';
+
+  @override
+  String get usageEmptyTitle => 'まだ使用量の記録がありません';
+
+  @override
+  String get usageEmptyBody => 'このバージョンから返信ごとに使用量を記録します。何回か話してからまた見てください。';
+
+  @override
+  String get usageScopeNote =>
+      'すべての会話には、現在の会話と履歴に残っている会話（最大 30 件）が含まれます。削除した会話やアップデート前の会話は記録されません。使用量を報告しなかったリクエストも含まれません。';
 }

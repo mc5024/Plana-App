@@ -919,3 +919,20 @@ class ArchivedSession {
     );
   }
 }
+
+/// 历史会话列表、用量页上的相对时间:今天报时分,昨天报「昨天 HH:mm」,更早报「M/d」。
+String relativeWhen(int ms) {
+  if (ms <= 0) return '';
+  final t = DateTime.fromMillisecondsSinceEpoch(ms);
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final that = DateTime(t.year, t.month, t.day);
+  String two(int v) => v.toString().padLeft(2, '0');
+  final hm = '${two(t.hour)}:${two(t.minute)}';
+  final diff = today.difference(that).inDays;
+  if (diff == 0) {
+    return now.difference(t).inMinutes < 3 ? l10nNow.justNow : hm;
+  }
+  if (diff == 1) return l10nNow.dateYesterday(hm);
+  return '${t.month}/${t.day}';
+}

@@ -325,22 +325,31 @@ class _Turn {
       var raw = '';
       var native = '';
       TokenUsage? used;
-      await for (final c in provider.chat(
-        LlmRequest(
-          system: system,
-          messages: msgs,
-          think: req.think,
-          turnStart: base.length - 1,
-          stable: req.historyStable.clamp(0, req.history.length),
-        ),
-        client: client,
-        stream: live,
-        onUsage: (u) => used = u,
-      )) {
-        raw = c.text;
-        native = c.reasoning;
-        // 关着逐字显示时一帧都不推:气泡老老实实转圈到出结果
-        if (live) yield liveDeltaOf(c);
+      var heard = false;
+      try {
+        await for (final c in provider.chat(
+          LlmRequest(
+            system: system,
+            messages: msgs,
+            think: req.think,
+            turnStart: base.length - 1,
+            stable: req.historyStable.clamp(0, req.history.length),
+          ),
+          client: client,
+          stream: live,
+          onUsage: (u) => used = u,
+        )) {
+          heard = true;
+          raw = c.text;
+          native = c.reasoning;
+          // 关着逐字显示时一帧都不推:气泡老老实实转圈到出结果
+          if (live) yield liveDeltaOf(c);
+        }
+      } catch (_) {
+        // 答到一半断了、要重发:这次也记上,模型已经开始答,钱多半花了。
+        // 连上就被拒(429、5xx)的不记 —— 那种不计费
+        if (heard || used != null) usage.add(used);
+        rethrow;
       }
       final think = joinThoughts([native, streamView(raw).think]);
       usage.add(used);
