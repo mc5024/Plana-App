@@ -216,6 +216,32 @@ void main() {
       expect(u.cacheRead, 9000);
     });
 
+    test('中转搬来 Claude 原生的读写字段、没带 cached_tokens:缓存比输入少也加回去', () {
+      final u = TokenUsage.parse({
+        'prompt_tokens': 5000,
+        'completion_tokens': 30,
+        'cache_read_input_tokens': 4000,
+        'cache_creation_input_tokens': 200,
+      })!;
+      expect(u.input, 9200);
+      expect(u.cacheRead, 4000);
+      expect(u.cacheWrite, 200);
+      expect(u.fresh, 5000);
+    });
+
+    test('两种字段都带(LiteLLM 这类):按 OpenAI 口径,prompt_tokens 已含缓存', () {
+      final u = TokenUsage.parse({
+        'prompt_tokens': 9000,
+        'completion_tokens': 30,
+        'prompt_tokens_details': {'cached_tokens': 4000},
+        'cache_read_input_tokens': 4000,
+        'cache_creation_input_tokens': 200,
+      })!;
+      expect(u.input, 9000);
+      expect(u.cacheRead, 4000);
+      expect(u.fresh, 4800);
+    });
+
     test('Responses:input_tokens 含缓存', () {
       final u = TokenUsage.parse({
         'input_tokens': 7000,

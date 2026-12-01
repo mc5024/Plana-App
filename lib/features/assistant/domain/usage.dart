@@ -86,7 +86,8 @@ class TokenUsage {
   ///     思考 `thoughtsTokenCount` 不算在 `candidatesTokenCount` 里。
   ///
   /// 中转把 Claude 转成 OpenAI 格式时,有的照 Claude 的口径报 `prompt_tokens`(不含缓存):
-  /// 读到的缓存比整段输入还多时就当是这种,加回去。
+  /// 带着 Claude 原生的读写字段、却没有 OpenAI 的 `cached_tokens` 的,或者读到的缓存比
+  /// 整段输入还多的,都当是这种,加回去。
   static TokenUsage? parse(Object? raw) {
     if (raw is! Map) return null;
     final TokenUsage u;
@@ -122,9 +123,13 @@ class TokenUsage {
             raw['cache_write_tokens'],
       );
       var input = _int(raw['prompt_tokens'] ?? raw['input_tokens']);
+      // Claude 原生的读写字段:原生接口一定不含缓存;中转转成 OpenAI 格式时,只带这两项、
+      // 没带 OpenAI 的 `prompt_tokens_details.cached_tokens` 的,多半是把 Claude 的数原样
+      // 搬过来(`prompt_tokens` = Claude 的 `input_tokens`,不含缓存)。两种都带的
+      // (LiteLLM 这类)按 OpenAI 的口径,`prompt_tokens` 已经含了。
       final claude =
-          !raw.containsKey('prompt_tokens') &&
-          (claudeRead != null || claudeWrite != null);
+          (claudeRead != null || claudeWrite != null) &&
+          (!raw.containsKey('prompt_tokens') || inD['cached_tokens'] == null);
       if (claude || read + write > input) input += read + write;
       u = TokenUsage(
         input: input,
