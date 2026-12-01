@@ -6412,4 +6412,63 @@ class AppLocalizationsJa extends AppLocalizations {
   String stPrevPtsToday(String n) {
     return '昨日 $n';
   }
+
+  @override
+  String usageCacheHit(String pct) {
+    return '缓存命中 $pct';
+  }
+
+  @override
+  String get usageCacheWritten => '已写入缓存';
+
+  @override
+  String get usageCacheMiss => '没命中缓存';
+
+  @override
+  String usageInput(String n) {
+    return '输入 $n';
+  }
+
+  @override
+  String usageOutput(String n) {
+    return '输出 $n';
+  }
+
+  @override
+  String usageSecs(String s) {
+    return '$s 秒';
+  }
+
+  @override
+  String usageRequests(int n) {
+    return '请求 $n 次';
+  }
+
+  @override
+  String usageRequestN(int n) {
+    return '第 $n 次';
+  }
+
+  @override
+  String usageCacheRead(String n) {
+    return '缓存读取 $n';
+  }
+
+  @override
+  String usageCacheWrite(String n) {
+    return '写入缓存 $n';
+  }
+
+  @override
+  String usageFresh(String n) {
+    return '全价 $n';
+  }
+
+  @override
+  String usageThinking(String n) {
+    return '其中思考 $n';
+  }
+
+  @override
+  String get usageNotReported => '这个模型的接口没在回复里报用量,看不出有没有命中缓存。';
 }

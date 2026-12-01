@@ -37,6 +37,7 @@ class AgentTurnRequest {
     required this.imageModel,
     this.images = const [],
     this.history = const [],
+    this.historyStable = 0,
     this.canvas,
     this.customRules,
     this.modeKeys = const [],
@@ -68,6 +69,9 @@ class AgentTurnRequest {
 
   /// 已完成回合的历史 `[{role, content}]`,已按上下文轮数截好。
   final List<Map<String, String>> history;
+
+  /// [history] 开头这么多条以后几轮都逐字不变,缓存点打在它末尾(见 `LlmRequest.stable`)。
+  final int historyStable;
 
   /// null = 这轮不给画布。
   final CanvasSnapshot? canvas;
@@ -115,6 +119,7 @@ class AgentTurnRequest {
   final Set<AgentField> hidden;
 
   /// 创作页当前的尺寸,告诉模型「不写 size 就是这个」;0 = 不告诉。
+  /// 跟着本轮那条消息发,不进系统提示:AI 给的尺寸一导入它就变,系统提示一变整段缓存作废。
   final int canvasWidth;
   final int canvasHeight;
 

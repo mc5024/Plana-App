@@ -51,20 +51,27 @@ class AnthropicProvider extends HttpLlmProvider {
       ],
     'messages': [
       for (final (i, m) in r.messages.indexed)
-        {
-          'role': m.role,
-          'content': _content(m, cache: i >= r.messages.length - 2),
-        },
+        {'role': m.role, 'content': _content(m, cache: cachePoint(r, i))},
     ],
     if (stream) 'stream': true,
     ...thinkFields(r.think),
   };
 
-  /// 一条消息的 content。[cache] = 挂缓存标记,只给最后两条:
-  ///   · 最后一条是这一跳新加的,下一跳(查完资料回来)从它接着读;
-  ///   · 倒数第二条在每轮第一跳是历史的最后一条 —— 本轮那条用户消息带着画布和资料块,
-  ///     下一轮回带时只剩原话,对不上;历史末尾这个点下一轮还在,从这儿读。
-  /// 一共三个缓存点,上限是四个。标记只能挂在块上,所以带标记的纯文字也得换成分段数组。
+  /// 第 [i] 条消息挂不挂缓存标记。挂在这几条上:
+  ///   · 最后一条:这一跳新加的,下一跳(查完资料回来)从它接着读;
+  ///   · 倒数第二条:每轮第一跳是历史的最后一条 —— 本轮那条用户消息带着画布和资料块,
+  ///     下一轮回带时只剩原话,对不上;历史末尾这个点下一轮还在,从这儿读;
+  ///   · 不变的那截历史的最后一条([LlmRequest.stable]):AI 又出了一版图,最早那份
+  ///     提示词代码块就从历史里剥掉了,剥掉的那条往后全对不上 —— 这个点在它前面,
+  ///     下一轮照样读得到。
+  /// 加上系统提示一共最多四个点,正好是上限。
+  static bool cachePoint(LlmRequest r, int i) {
+    final n = r.messages.length;
+    return i >= n - 2 || (r.stable > 0 && r.stable < n && i == r.stable - 1);
+  }
+
+  /// 一条消息的 content。[cache] = 挂缓存标记(见 [cachePoint])。
+  /// 标记只能挂在块上,所以带标记的纯文字也得换成分段数组。
   static Object _content(LlmMessage m, {required bool cache}) {
     if (!cache && m.images.isEmpty) return m.content;
     final blocks = <Map<String, dynamic>>[

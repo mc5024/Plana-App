@@ -1638,7 +1638,7 @@
   "settingAuto": "Automation",
   "settingChat": "Chat",
   "contextTurns": "Context Turns",
-  "contextTurnsDesc": "How many recent turns to include each time",
+  "contextTurnsDesc": "Send at most this many recent turns each time",
   "failRetries": "Retry on error",
   "failRetriesDesc": "Resend on errors",
   "retryStripImage": "Drop images on last retry",
@@ -1902,5 +1902,18 @@
   "stNoGallery": "No works in the gallery yet",
   "stWorksN": "{n}",
   "stPrevPts": "Prev. period {n}",
-  "stPrevPtsToday": "Yesterday {n}"
+  "stPrevPtsToday": "Yesterday {n}",
+  "usageCacheHit": "Cache hit {pct}",
+  "usageCacheWritten": "Cached for next time",
+  "usageCacheMiss": "No cache hit",
+  "usageInput": "In {n}",
+  "usageOutput": "Out {n}",
+  "usageSecs": "{s}s",
+  "usageRequests": "{n, plural, =1{1 request} other{{n} requests}}",
+  "usageRequestN": "#{n}",
+  "usageCacheRead": "Cache read {n}",
+  "usageCacheWrite": "Cache write {n}",
+  "usageFresh": "Uncached {n}",
+  "usageThinking": "{n} thinking",
+  "usageNotReported": "This model's API didn't report token usage, so cache hits can't be shown."
 }

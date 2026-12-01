@@ -11193,6 +11193,84 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'昨天 {n}'**
   String stPrevPtsToday(String n);
+
+  /// No description provided for @usageCacheHit.
+  ///
+  /// In zh, this message translates to:
+  /// **'缓存命中 {pct}'**
+  String usageCacheHit(String pct);
+
+  /// No description provided for @usageCacheWritten.
+  ///
+  /// In zh, this message translates to:
+  /// **'已写入缓存'**
+  String get usageCacheWritten;
+
+  /// No description provided for @usageCacheMiss.
+  ///
+  /// In zh, this message translates to:
+  /// **'没命中缓存'**
+  String get usageCacheMiss;
+
+  /// No description provided for @usageInput.
+  ///
+  /// In zh, this message translates to:
+  /// **'输入 {n}'**
+  String usageInput(String n);
+
+  /// No description provided for @usageOutput.
+  ///
+  /// In zh, this message translates to:
+  /// **'输出 {n}'**
+  String usageOutput(String n);
+
+  /// No description provided for @usageSecs.
+  ///
+  /// In zh, this message translates to:
+  /// **'{s} 秒'**
+  String usageSecs(String s);
+
+  /// No description provided for @usageRequests.
+  ///
+  /// In zh, this message translates to:
+  /// **'请求 {n} 次'**
+  String usageRequests(int n);
+
+  /// No description provided for @usageRequestN.
+  ///
+  /// In zh, this message translates to:
+  /// **'第 {n} 次'**
+  String usageRequestN(int n);
+
+  /// No description provided for @usageCacheRead.
+  ///
+  /// In zh, this message translates to:
+  /// **'缓存读取 {n}'**
+  String usageCacheRead(String n);
+
+  /// No description provided for @usageCacheWrite.
+  ///
+  /// In zh, this message translates to:
+  /// **'写入缓存 {n}'**
+  String usageCacheWrite(String n);
+
+  /// No description provided for @usageFresh.
+  ///
+  /// In zh, this message translates to:
+  /// **'全价 {n}'**
+  String usageFresh(String n);
+
+  /// No description provided for @usageThinking.
+  ///
+  /// In zh, this message translates to:
+  /// **'其中思考 {n}'**
+  String usageThinking(String n);
+
+  /// No description provided for @usageNotReported.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个模型的接口没在回复里报用量,看不出有没有命中缓存。'**
+  String get usageNotReported;
 }
 
 class _AppLocalizationsDelegate

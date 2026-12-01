@@ -17,6 +17,7 @@ import '../domain/agent_event.dart';
 import '../domain/agent_result.dart';
 import '../domain/agent_scope.dart';
 import '../domain/turn_request.dart';
+import '../domain/usage.dart';
 import '../llm/llm_image.dart';
 import '../llm/llm_provider.dart';
 import '../presets/default_rules.dart';
@@ -156,14 +157,19 @@ class LocalAgentRuntime implements AgentRuntime {
         placeholders ? collapse(req.userText) : req.userText,
         collapse(canvasBlock),
       ].where((s) => s.isNotEmpty);
+      // 当前尺寸跟着本轮这条走,不进系统提示(见 [sizeNote])
+      final size = sizeNote(req, texts);
 
       // 本轮这条用户消息。剥图重发时去掉附图,末尾补一句说明
       List<LlmMessage> messagesFor({required bool noImage}) {
-        final parts = [...asked, if (block.isNotEmpty) block];
-        if (noImage) {
-          if (parts.isEmpty) parts.add(texts.get('retry_image_only'));
-          parts.add(texts.get('retry_no_image'));
-        }
+        final parts = [
+          ...asked,
+          if (noImage && asked.isEmpty && block.isEmpty)
+            texts.get('retry_image_only'),
+          if (size.isNotEmpty) size,
+          if (block.isNotEmpty) block,
+          if (noImage) texts.get('retry_no_image'),
+        ];
         return [
           ...history,
           (
@@ -300,6 +306,10 @@ class _Turn {
   /// 拒绝重掷已用的次数。
   var rerolls = 0;
 
+  /// 这一轮每次请求模型的用量,按先后,出错重发、拒绝重掷的那几次也算(钱一样花了)。
+  /// null = 那次接口没报。
+  final usage = <TokenUsage?>[];
+
   /// 一次尝试:从 [base] 起一跳跳问模型,直到交出能用的回复。
   Stream<AgentEvent> attempt(List<LlmMessage> base) async* {
     final msgs = List.of(base);
@@ -314,15 +324,18 @@ class _Turn {
       final hopStart = trace?.sinceStart() ?? 0;
       var raw = '';
       var native = '';
+      TokenUsage? used;
       await for (final c in provider.chat(
         LlmRequest(
           system: system,
           messages: msgs,
           think: req.think,
           turnStart: base.length - 1,
+          stable: req.historyStable.clamp(0, req.history.length),
         ),
         client: client,
         stream: live,
+        onUsage: (u) => used = u,
       )) {
         raw = c.text;
         native = c.reasoning;
@@ -330,11 +343,13 @@ class _Turn {
         if (live) yield liveDeltaOf(c);
       }
       final think = joinThoughts([native, streamView(raw).think]);
+      usage.add(used);
       final hop = <String, Object?>{
         't': hopStart,
         'ms': (trace?.sinceStart() ?? 0) - hopStart,
         'reply': raw,
         if (think.isNotEmpty) 'reasoning': think,
+        if (used case final u?) 'usage': u.toJson(),
       };
       trace?.hops.add(hop);
       if (raw.trim().isEmpty) throw AgentFailure(l10nNow.modelEmptyReply);
@@ -549,12 +564,22 @@ class _Turn {
       if (draw != parsed.draw) 'draw_expanded': draw,
       'resources': ledger,
     });
-    return _resultOf(reply, draw, ledger, reasoning: reasoning, ask: ask);
+    return _resultOf(
+      reply,
+      draw,
+      ledger,
+      reasoning: reasoning,
+      ask: ask,
+      usage: List.of(usage),
+    );
   }
 }
 
-/// 编辑范围与当前尺寸的说明,补在系统提示末尾。真正的拦截在写回那头(见
+/// 编辑范围的说明,补在系统提示末尾。真正的拦截在写回那头(见
 /// `proposalSendState`),这里只是让模型别白写。
+///
+/// 只放设置(改得少):当前尺寸这种一轮一变的放在本轮那条消息里(见 [sizeNote]),
+/// 不然系统提示一变,后面整段历史的缓存全作废。
 ///
 /// 隐藏的提示词单独一句(别猜、留空),锁定那句只列看得见的 —— 「照画面原样抄回来」
 /// 对看不见的那几样做不到。
@@ -568,19 +593,23 @@ List<String> scopeNotes(AgentTurnRequest req, PromptTexts texts) {
     for (final f in kPromptFields)
       if (req.hidden.contains(f)) texts.get('scope_${f.name}'),
   ];
-  final w = req.canvasWidth, h = req.canvasHeight;
   return [
     if (locked.isNotEmpty)
       texts.get('scope_locked', {'fields': locked.join('、')}),
     if (hidden.isNotEmpty)
       texts.get('scope_hidden', {'fields': hidden.join('、')}),
-    if (w > 0 && h > 0 && !req.locked.contains(AgentField.size))
-      texts.get('current_size', {
-        'width': '$w',
-        'height': '$h',
-        'tier': texts.get(isFreeSize(w, h) ? 'size_free' : 'size_paid'),
-      }),
   ];
+}
+
+/// 当前尺寸那句,接在本轮那条用户消息里;尺寸锁着、不知道尺寸时是空串。
+String sizeNote(AgentTurnRequest req, PromptTexts texts) {
+  final w = req.canvasWidth, h = req.canvasHeight;
+  if (w <= 0 || h <= 0 || req.locked.contains(AgentField.size)) return '';
+  return texts.get('current_size', {
+    'width': '$w',
+    'height': '$h',
+    'tier': texts.get(isFreeSize(w, h) ? 'size_free' : 'size_paid'),
+  });
 }
 
 /// 同工具同参数的认法:参数按键排好再编码,键序不同也算同一次。
@@ -614,9 +643,11 @@ AgentResult _resultOf(
   Map<String, Map<String, String>> resources, {
   String reasoning = '',
   AgentAsk? ask,
+  List<TokenUsage?> usage = const [],
 }) {
   final d = draw ?? const <String, dynamic>{};
   return AgentResult(
+    usage: usage,
     // 只有出图块没有正文时空着,界面按有没有出图补一句
     replyText: reply,
     // 正面锁着 / 隐藏时模型可以留空,有没有出图块不能再只看 positive

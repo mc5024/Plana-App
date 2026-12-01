@@ -11,6 +11,7 @@ import '../../../l10n/l10n.dart';
 import '../assistant_settings.dart' show ThinkLevel;
 import '../custom_endpoint.dart';
 import '../domain/agent_event.dart' show AgentFailure;
+import '../domain/usage.dart';
 import 'anthropic_provider.dart';
 import 'gemini_provider.dart';
 import 'llm_provider.dart';
@@ -95,6 +96,7 @@ abstract class HttpLlmProvider implements LlmProvider {
     required http.Client client,
     bool stream = true,
     Duration? timeout,
+    void Function(TokenUsage usage)? onUsage,
   }) async* {
     final uri = chatUri(stream: stream);
     http.Request requestOf(Map<String, dynamic> body) =>
@@ -161,6 +163,7 @@ abstract class HttpLlmProvider implements LlmProvider {
       final j = _tryJson(raw);
       final text = parseResponse(j);
       if (text.isNotEmpty || !stream || !raw.contains('data:')) {
+        if (TokenUsage.of(j) case final u?) onUsage?.call(u);
         yield (text: text, reasoning: parseResponseReasoning(j));
         return;
       }
@@ -170,6 +173,7 @@ abstract class HttpLlmProvider implements LlmProvider {
 
     final text = StringBuffer();
     final reasoning = StringBuffer();
+    TokenUsage? usage;
     var lastFrame = 0;
     await for (final line in lines) {
       // `event:` 行与 `:` 心跳不看:三家的 data 自带类型
@@ -182,6 +186,8 @@ abstract class HttpLlmProvider implements LlmProvider {
           (frame['type'] == 'error' || frame['type'] == 'response.failed')) {
         throw AgentFailure(data);
       }
+      // 用量多半单独一帧(OpenAI 兼容最后那帧 choices 是空的),不带字也得看
+      if (TokenUsage.of(frame) case final u?) usage = usage?.merge(u) ?? u;
       final d = parseDelta(frame);
       if (d.text.isEmpty && d.reasoning.isEmpty) continue;
       text.write(d.text);
@@ -191,6 +197,7 @@ abstract class HttpLlmProvider implements LlmProvider {
       lastFrame = now;
       yield (text: text.toString(), reasoning: reasoning.toString());
     }
+    if (usage != null) onUsage?.call(usage);
     // 收尾补一帧:最后几个字多半还卡在上面那道攒帧里
     yield (text: text.toString(), reasoning: reasoning.toString());
   }

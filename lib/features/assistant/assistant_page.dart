@@ -59,6 +59,7 @@ import 'widgets/result_strip.dart';
 import 'widgets/settings_sheet.dart';
 import 'widgets/think_sheet.dart';
 import 'widgets/tool_trail.dart';
+import 'widgets/usage_line.dart';
 import '../../l10n/l10n.dart';
 
 /// 对话列表里「正在跑」那一条的 key。消息 id 是时间戳拼的,撞不上。
@@ -1521,6 +1522,14 @@ class _MsgTile extends ConsumerWidget {
             ),
           ),
         ),
+        // 这一轮花了多少、缓存读到多少:一行注解,点开看每次请求
+        if (msg.usage case final u?)
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: handoffSecs != null
+                ? _Handoff(open: true, child: UsageLine(usage: u))
+                : UsageLine(usage: u),
+          ),
         InlineImages(msg: msg),
       ],
     );

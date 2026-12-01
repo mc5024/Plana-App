@@ -6976,4 +6976,70 @@ class AppLocalizationsEn extends AppLocalizations {
   String stPrevPtsToday(String n) {
     return 'Yesterday $n';
   }
+
+  @override
+  String usageCacheHit(String pct) {
+    return 'Cache hit $pct';
+  }
+
+  @override
+  String get usageCacheWritten => 'Cached for next time';
+
+  @override
+  String get usageCacheMiss => 'No cache hit';
+
+  @override
+  String usageInput(String n) {
+    return 'In $n';
+  }
+
+  @override
+  String usageOutput(String n) {
+    return 'Out $n';
+  }
+
+  @override
+  String usageSecs(String s) {
+    return '${s}s';
+  }
+
+  @override
+  String usageRequests(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n requests',
+      one: '1 request',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String usageRequestN(int n) {
+    return '#$n';
+  }
+
+  @override
+  String usageCacheRead(String n) {
+    return 'Cache read $n';
+  }
+
+  @override
+  String usageCacheWrite(String n) {
+    return 'Cache write $n';
+  }
+
+  @override
+  String usageFresh(String n) {
+    return 'Uncached $n';
+  }
+
+  @override
+  String usageThinking(String n) {
+    return '$n thinking';
+  }
+
+  @override
+  String get usageNotReported =>
+      'This model\'s API didn\'t report token usage, so cache hits can\'t be shown.';
 }

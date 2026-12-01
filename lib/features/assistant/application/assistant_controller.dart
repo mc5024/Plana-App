@@ -47,6 +47,7 @@ import '../domain/conversation.dart';
 import '../domain/image_gen.dart';
 import '../domain/image_model.dart';
 import '../domain/turn_request.dart';
+import '../domain/usage.dart';
 import '../../editor/data/tag_completion.dart' show tagCompletionProvider;
 import '../image_gen/image_gen_client.dart';
 import '../image_gen/image_models.dart';
@@ -356,36 +357,12 @@ class AssistantController extends Notifier<AssistantState> {
 
   // ---- 发一轮 ----
 
-  /// 已完成回合的对话历史,按「上下文轮数」截好。
-  ///
-  /// AI 轮带上当初那个 `nai_draw` 围栏(见 [replayText]),但只留最近 [_keepFences] 个:
-  /// 围栏装的是完整提示词,最新那条是「现在什么样」,上一条是「刚才那版」,再往前只留正文。
-  /// 失败的那一轮连同它的提问一起丢掉。
-  List<Map<String, String>> _history() {
-    final withFence = historyFenceIds(state.msgs, _keepFences);
-    final out = <Map<String, String>>[];
-    String? pendingUser;
-    for (final m in state.msgs) {
-      switch (m.role) {
-        case MsgRole.user:
-          pendingUser = m.text;
-        case MsgRole.ai:
-          if (pendingUser != null) {
-            out.add({'role': 'user', 'content': pendingUser});
-            pendingUser = null;
-          }
-          final replay = withFence.contains(m.id)
-              ? replayText(m)
-              : withAskText(m, m.text);
-          if (replay.trim().isNotEmpty) {
-            out.add({'role': 'assistant', 'content': replay});
-          }
-        case MsgRole.error:
-          pendingUser = null;
-      }
-    }
-    return recentTurns(out, assistantSettingsOf(ref).historyTurns);
-  }
+  /// 已完成回合的对话历史,按「上下文轮数」截好(见 [replayHistory])。
+  ReplayHistory _history() => replayHistory(
+    state.msgs,
+    turns: assistantSettingsOf(ref).historyTurns,
+    keepFences: _keepFences,
+  );
 
   /// 用户自己那份画师串 / OC,和灵感页「我的」同一份:本机条目 + 公共库里我发布、
   /// 本机没副本的(见 [mergeMineTags])。
@@ -521,7 +498,7 @@ class AssistantController extends Notifier<AssistantState> {
     }
 
     // 历史必须在把这条 user 消息追进去之前取
-    final history = _history();
+    final (entries: history, :stable) = _history();
 
     ToolSettings toolSettings;
     try {
@@ -606,6 +583,9 @@ class AssistantController extends Notifier<AssistantState> {
     );
     // 记录跟着这条提问一起开:下面还要等灵感库、规则,这期间按了停止也得收尾
     final trace = _traces.begin(route: runtime.route, userText: trimmed);
+    // 回复底下那行用量注明是哪个模型回的:中途换了模型,前面的照旧
+    final modelName =
+        ref.read(assistantModelProvider)?.name ?? endpoint?.model ?? '';
 
     final lib = await _webLibrary();
 
@@ -656,6 +636,7 @@ class AssistantController extends Notifier<AssistantState> {
       userText: trimmed,
       images: images,
       history: history,
+      historyStable: stable,
       canvas: canvas ? canvasSnapshotOf(g, hidden: hidden) : null,
       imageModel: imageModel,
       customRules: custom,
@@ -728,6 +709,11 @@ class AssistantController extends Notifier<AssistantState> {
                   noDraw,
                   sourceCanvasId,
                   scope,
+                  usage: TurnUsage(
+                    requests: result.usage,
+                    model: modelName,
+                    ms: _now - trace.startedAt,
+                  ),
                 );
             }
           },
@@ -773,7 +759,7 @@ class AssistantController extends Notifier<AssistantState> {
       ..._modelSnapshot(ref.read(assistantEndpointProvider)),
       ...assistantSettingsOf(ref).toJson()..remove('introVersion'),
     },
-    nextHistory: _history(),
+    nextHistory: _history().entries,
     resources: latestResources(state.msgs),
     messages: [for (final m in state.msgs) m.toJson()],
     now: _now,
@@ -908,8 +894,9 @@ class AssistantController extends Notifier<AssistantState> {
     AssistantMode mode,
     bool noDraw,
     String sourceCanvasId,
-    _Scope scope,
-  ) {
+    _Scope scope, {
+    TurnUsage? usage,
+  }) {
     LiveProgress.instance.endAssistant(success: true, keep: !_appForeground);
     // 产出先当成一份「提议」挂在这条消息上,用户在结果卡上点「导入」才落地。
     final draw = r.hasDraw ? _proposalOf(r, scope) : null;
@@ -940,6 +927,7 @@ class AssistantController extends Notifier<AssistantState> {
             mode: mode,
             noDraw: noDraw,
             ask: r.ask,
+            usage: usage,
           ),
         ],
         running: false,
