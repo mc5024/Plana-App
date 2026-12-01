@@ -21,6 +21,7 @@ import 'presets/default_rules.dart';
 import 'presets/preset_rule.dart';
 import 'presets/rules_file.dart';
 import 'presets/rules_library.dart';
+import '../../core/ui/expressive/loading_indicator.dart';
 
 class RulesPresetDetailPage extends ConsumerStatefulWidget {
   /// [family] 给了就是那个模型的默认规则,否则是 [presetId] 那份预设。
@@ -66,7 +67,7 @@ class _RulesPresetDetailPageState extends ConsumerState<RulesPresetDetailPage> {
         ],
       ),
       body: lib == null || rules == null
-          ? const Center(child: CircularProgressIndicator())
+          ? const CenteredLoading()
           : _body(lib, p, d, rules),
     );
   }

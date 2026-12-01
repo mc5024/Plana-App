@@ -7,6 +7,7 @@ import 'package:plana_app/core/net/anlas_provider.dart';
 import 'package:plana_app/core/net/nai_client.dart';
 import 'package:plana_app/core/store/app_stores.dart';
 import 'package:plana_app/core/store/gen_settings.dart';
+import 'package:plana_app/core/ui/expressive/navigation.dart';
 import 'package:plana_app/features/generate/models.dart';
 import 'package:plana_app/features/generate/widgets/prompt_card.dart';
 import 'package:plana_app/main.dart';
@@ -151,8 +152,8 @@ void main() {
 
     await _pumpApp(tester, const Locale('zh'));
 
-    expect(find.byType(NavigationRail), findsOneWidget);
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byType(ExpressiveNavigationRail), findsOneWidget);
+    expect(find.byType(ExpressiveNavigationBar), findsNothing);
     expect(find.text('提示词'), findsOneWidget);
     expect(find.text('还没有作品'), findsWidgets);
     expect(find.text('历史记录  0'), findsOneWidget);

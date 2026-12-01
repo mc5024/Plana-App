@@ -12,6 +12,7 @@ import '../gallery/save_settings.dart';
 import '../generate/gen_modules.dart';
 import 'widgets/settings_ui.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/button_group.dart';
 
 class GenSettingsPage extends ConsumerWidget {
   const GenSettingsPage({super.key});
@@ -121,7 +122,7 @@ class GenSettingsPage extends ConsumerWidget {
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
                 child: SizedBox(
                   width: double.infinity,
-                  child: SegmentedButton<bool>(
+                  child: ButtonGroup<bool>(
                     segments: const [
                       ButtonSegment(value: false, label: Text('PNG')),
                       ButtonSegment(value: true, label: Text('WebP')),
@@ -249,7 +250,7 @@ class _ModulesSectionState extends ConsumerState<_ModulesSection> {
             ],
           ),
         ),
-        SegmentedButton<GenProvider>(
+        ButtonGroup<GenProvider>(
           showSelectedIcon: false,
           segments: [
             for (final p in GenProvider.values)
@@ -464,7 +465,7 @@ class _SaveDefaultsCard extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SegmentedButton<SaveFormat>(
+              ButtonGroup<SaveFormat>(
                 segments: [
                   ButtonSegment(
                     value: SaveFormat.png,
@@ -482,7 +483,7 @@ class _SaveDefaultsCard extends ConsumerWidget {
               ),
               if (s.format == SaveFormat.png) ...[
                 const SizedBox(height: 8),
-                SegmentedButton<SaveMeta>(
+                ButtonGroup<SaveMeta>(
                   segments: [
                     ButtonSegment(
                       value: SaveMeta.original,

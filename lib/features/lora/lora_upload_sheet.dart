@@ -6,6 +6,7 @@ import '../../core/store/storage_stats.dart' show fmtBytes;
 import '../../core/theme/app_theme.dart';
 import '../generate/models.dart' show loraTypeLabel;
 import '../generate/widgets/common.dart' show hintSnack;
+import '../../core/ui/expressive/button_group.dart';
 
 /// 服务端单文件上限(app.py `_LORA_UPLOAD_MAX_BYTES`),先在本地挡一道,
 /// 省得几百兆传上去才被拒。
@@ -218,7 +219,7 @@ class _LoraUploadSheetState extends State<_LoraUploadSheet> {
             Row(
               children: [
                 Expanded(child: Text('分类', style: context.texts.bodyMedium)),
-                SegmentedButton<String>(
+                ButtonGroup<String>(
                   segments: [
                     for (final t in const ['character', 'style', 'concept'])
                       ButtonSegment(value: t, label: Text(loraTypeLabel(t))),
@@ -237,7 +238,7 @@ class _LoraUploadSheetState extends State<_LoraUploadSheet> {
             Row(
               children: [
                 Expanded(child: Text('可见性', style: context.texts.bodyMedium)),
-                SegmentedButton<bool>(
+                ButtonGroup<bool>(
                   segments: const [
                     ButtonSegment(
                       value: false,

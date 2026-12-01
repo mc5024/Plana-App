@@ -11,6 +11,7 @@ import '../res_presets.dart';
 import '../res_rules.dart';
 import 'common.dart';
 import '../../../l10n/l10n.dart';
+import '../../../core/ui/expressive/button_group.dart';
 
 const _customTab = '自定义';
 const _mineTab = '我的';
@@ -183,7 +184,7 @@ class _ResolutionSheetState extends ConsumerState<_ResolutionSheet> {
             ],
           ),
           const SizedBox(height: 6),
-          SegmentedButton<String>(
+          ButtonGroup<String>(
             // 英文段名长,五段时窄屏挤不下的那段缩字号
             segments: [
               for (final t in sizeTabs.keys)

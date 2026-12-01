@@ -27,6 +27,7 @@ import '../profile/widgets/token_status.dart';
 import '../shell/float_theme_intro.dart';
 import '../../core/util/haptics.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/button_group.dart';
 
 /// 首启欢迎流程:欢迎 → 外观 → 接入 → 通知 → 完成,共 5 页。
 /// 内容居中,页间横滑,元素错峰浮现;凭据在本页内就地配完,不再跳出去。
@@ -452,7 +453,7 @@ class _AppearanceStep extends ConsumerWidget {
         children: [
           SizedBox(
             width: double.infinity,
-            child: SegmentedButton<ThemeMode>(
+            child: ButtonGroup<ThemeMode>(
               segments: [
                 ButtonSegment(
                   value: ThemeMode.system,
@@ -753,7 +754,7 @@ class _AccessStepState extends ConsumerState<_AccessStep> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SegmentedButton<NaiApiFormat>(
+                    ButtonGroup<NaiApiFormat>(
                       segments: [
                         for (final f in NaiApiFormat.values)
                           ButtonSegment(value: f, label: Text(f.label)),

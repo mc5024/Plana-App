@@ -43,6 +43,9 @@ import '../upscale_model_store.dart';
 import 'save_sheet.dart';
 import '../result_detail_page.dart';
 import '../../../l10n/l10n.dart';
+import '../../../core/ui/expressive/button_group.dart';
+import '../../../core/ui/expressive/pressed_builder.dart';
+import '../../../core/ui/expressive/wavy_progress.dart';
 
 /// 持久大图层:有字节 → `Image.memory`(gaplessPlayback);否则画一个目标尺寸的空画框。
 /// 生成/查看全程复用同一个 Image widget,借 gaplessPlayback 桥接逐帧预览与终图,消除切换闪烁。
@@ -241,18 +244,14 @@ class ProgressPill extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // 条细一点(原先 11 粗、116 长):粗的条压过了旁边的读数,看着像个
-          // 进度块而不是一条进度。长度跟着胶囊一起收一点,免得细了之后显得太长。
+          // M3 Expressive 波浪进度:出图这几十秒是全 app 最常盯着看的进度,
+          // 已走的那段缓缓流动,一眼看得出「还在跑」。线宽仍是细的 4(原先 11
+          // 粗时压过了旁边的读数),整体高 10,在 38 高的胶囊里居中。
           SizedBox(
-            width: 104,
-            height: 6,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: LinearProgressIndicator(
-                value: p, // null = 准备中,走不确定动画
-                backgroundColor: scheme.surfaceContainerHighest,
-                valueColor: AlwaysStoppedAnimation(scheme.primary),
-              ),
+            width: 108,
+            child: WavyLinearProgressIndicator(
+              value: p, // null = 准备中,走不确定动画
+              trackColor: scheme.surfaceContainerHighest,
             ),
           ),
           const SizedBox(width: 10),
@@ -1043,31 +1042,45 @@ class _RailButton extends StatelessWidget {
     // 次要按钮是半透明底 + 细描边;不给阴影 —— 半透明底会把底下的阴影透出来,
     // 发脏。主按钮照旧实心。
     final Color iconColor = primary ? scheme.onPrimary : scheme.onSurface;
+    // M3 Expressive:主按钮是圆角方块的 FAB 形;次要按钮平时是圆,按下收成
+    // 圆角方块。形状走快速空间弹簧,松手略过头再落定。
+    final rest = primary ? d * .3 : d / 2;
+    final down = primary ? d * .2 : d * .3;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Material(
-          color: primary ? scheme.primary : _railFill(context),
-          shape: primary
-              ? const CircleBorder()
-              : CircleBorder(side: _railEdge(context)),
-          elevation: primary ? 3 : 0,
-          shadowColor: scheme.shadow,
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            onLongPress: onLongPress,
-            // 按住类动作走 highlight 回调:onTapDown/Up 收不到「手指划走」,
-            // 划出去之后图就一直糊在那儿了。
-            onHighlightChanged: onHold,
-            child: SizedBox(
-              width: d,
-              height: d,
-              child: Icon(
-                icon,
-                size: compact ? 22 : (primary ? 27 : 22),
-                color: iconColor,
+        PressedBuilder(
+          builder: (context, pressed) => SpringRadius(
+            radius: pressed ? down : rest,
+            max: d / 2,
+            builder: (context, r, child) => Material(
+              color: primary ? scheme.primary : _railFill(context),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(r),
+                side: primary ? BorderSide.none : _railEdge(context),
+              ),
+              elevation: primary ? 3 : 0,
+              shadowColor: scheme.shadow,
+              clipBehavior: Clip.antiAlias,
+              // 形状已经由弹簧逐帧给出,别让 Material 再补一层插值
+              animationDuration: Duration.zero,
+              child: child,
+            ),
+            child: InkWell(
+              onTap: onTap,
+              onLongPress: onLongPress,
+              // 按住类动作走 highlight 回调:onTapDown/Up 收不到「手指划走」,
+              // 划出去之后图就一直糊在那儿了。
+              onHighlightChanged: onHold,
+              child: SizedBox(
+                width: d,
+                height: d,
+                child: Icon(
+                  icon,
+                  size: compact ? 22 : (primary ? 27 : 22),
+                  color: iconColor,
+                ),
               ),
             ),
           ),
@@ -1511,7 +1524,7 @@ class _UpscalePanelState extends ConsumerState<_UpscalePanel> {
     ];
     return [
       if (segments.length > 1) ...[
-        SegmentedButton<UpscaleMethod>(
+        ButtonGroup<UpscaleMethod>(
           segments: segments,
           selected: {_method},
           showSelectedIcon: false,
@@ -1602,7 +1615,7 @@ class _UpscalePanelState extends ConsumerState<_UpscalePanel> {
             ),
           ),
           Expanded(
-            child: SegmentedButton<int>(
+            child: ButtonGroup<int>(
               segments: [
                 for (final k in kLocalUpscaleScales)
                   ButtonSegment(

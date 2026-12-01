@@ -17,6 +17,7 @@ import 'common.dart';
 import '../display_names.dart';
 import 'section_card.dart';
 import '../../../l10n/l10n.dart';
+import '../../../core/ui/expressive/button_group.dart';
 
 /// 后台 isolate 算图片内容哈希(sha256 hex)。
 String _sha256Hex(Uint8List bytes) => sha256.convert(bytes).toString();
@@ -308,7 +309,7 @@ class _CharRefDetail extends ConsumerWidget {
           enableToggle: RefEnableToggle(enabled: item.enabled, onTap: onToggle),
         ),
         const SizedBox(height: 10),
-        SegmentedButton<CharRefBaseMode>(
+        ButtonGroup<CharRefBaseMode>(
           segments: [
             for (final m in baseModes)
               ButtonSegment(

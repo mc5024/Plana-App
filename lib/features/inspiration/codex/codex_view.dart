@@ -20,6 +20,8 @@ import 'codex_models.dart';
 import 'codex_providers.dart';
 import 'codex_sheets.dart';
 import '../../../l10n/l10n.dart';
+import '../../../core/ui/expressive/loading_indicator.dart';
+import '../../../core/ui/expressive/empty_art.dart';
 
 /// 法典浏览器:灵感页选中「法典」分类时的正文。
 /// 顶部选法典 + 来源;下面搜索 + 顶级分类筛选 + 双列瀑布流。只读,点词条看详情。
@@ -155,7 +157,7 @@ class _CodexViewState extends ConsumerState<CodexView>
     });
     final indexAsync = ref.watch(codexIndexProvider);
     return indexAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const CenteredLoading(),
       error: (e, _) => _error(
         context.l10n.codexIndexFailed,
         () => ref.invalidate(codexIndexProvider),
@@ -225,7 +227,7 @@ class _CodexViewState extends ConsumerState<CodexView>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const CircularProgressIndicator(),
+            const LoadingIndicator(),
             const SizedBox(height: 12),
             Text(
               context.l10n.loadingEntries(meta.entryCount),
@@ -298,7 +300,7 @@ class _CodexViewState extends ConsumerState<CodexView>
                 filled: true,
                 fillColor: context.pageControlFill,
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(99),
                   borderSide: BorderSide.none,
                 ),
                 contentPadding: EdgeInsets.zero,
@@ -569,12 +571,8 @@ class _CodexViewState extends ConsumerState<CodexView>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Icons.cloud_off_outlined,
-            size: 44,
-            color: scheme.outlineVariant,
-          ),
-          const SizedBox(height: 10),
+          EmptyArt(Icons.cloud_off_outlined, size: 80),
+          const SizedBox(height: 16),
           Text(
             text,
             style: context.texts.bodyMedium!.copyWith(

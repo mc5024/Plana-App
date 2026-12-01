@@ -12,6 +12,7 @@ import 'widgets/img2img_card.dart';
 import 'widgets/krea_style_ref_card.dart';
 import 'widgets/lora_card.dart';
 import 'widgets/prompt_card.dart';
+import 'widgets/section_card.dart';
 import 'widgets/top_bar.dart';
 import 'widgets/vibe_card.dart';
 
@@ -48,9 +49,12 @@ class GeneratePage extends ConsumerWidget {
                         itemCount: visible.length,
                         onReorderItem: (from, to) =>
                             _moveVisible(ref, model, from, to),
+                        // 调序多半拖的是收起的卡,投影按收起时的圆角
                         proxyDecorator: (child, index, animation) => Material(
                           color: Colors.transparent,
-                          borderRadius: BorderRadius.circular(16),
+                          borderRadius: BorderRadius.circular(
+                            SectionCard.collapsedRadius,
+                          ),
                           elevation: 3,
                           child: child,
                         ),

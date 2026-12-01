@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/editor_theme.dart';
+import '../../../core/ui/expressive/thumb_stretch.dart';
 import '../../../core/util/haptics.dart';
 import '../../generate/widgets/common.dart' show hintSnack, measureText;
 import '../data/suggestions.dart' show countOf, formatCount, translationOf;
@@ -441,17 +442,33 @@ class _PosNegToggle extends StatelessWidget {
       ),
       child: Stack(
         children: [
-          // 滑块:填充当前语义色,左右滑动
-          AnimatedAlign(
-            duration: Motion.medium,
-            curve: Motion.emphasized,
-            alignment: positive ? Alignment.centerLeft : Alignment.centerRight,
-            child: FractionallySizedBox(
-              widthFactor: .5,
+          // 滑块:填充当前语义色,左右滑动。M3 Expressive:位置走空间弹簧,
+          // 走在两段之间时略微拉长、到位缩回(和其它滑块分段同一个手感)
+          Positioned.fill(
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(end: positive ? 0 : 1),
+              duration: Motion.reduced(context) ? Duration.zero : Motion.medium,
+              curve: Motion.spatial,
+              builder: (context, t, thumb) => LayoutBuilder(
+                builder: (context, c) {
+                  final segW = c.maxWidth / 2;
+                  final stretch = segW * .22 * thumbStretch(t.clamp(0.0, 1.0));
+                  return Stack(
+                    children: [
+                      Positioned(
+                        left: t * segW - stretch / 2,
+                        width: segW + stretch,
+                        top: 0,
+                        bottom: 0,
+                        child: thumb!,
+                      ),
+                    ],
+                  );
+                },
+              ),
               child: AnimatedContainer(
                 duration: Motion.medium,
                 curve: Motion.standard,
-                height: _h - 6,
                 decoration: BoxDecoration(
                   color: thumbColor,
                   borderRadius: BorderRadius.circular((_h - 6) / 2),

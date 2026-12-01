@@ -9,6 +9,7 @@ import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/haptics.dart';
 import '../generate/widgets/common.dart' show confirmDialog, hintSnack;
+import '../../core/ui/expressive/loading_indicator.dart';
 
 /// API 密钥(账号页二级,Bot):在自己的 NovelAI 客户端里填本站地址 + 这里的
 /// 密钥,就能拿 Bot 账户出图,费用和 App 里一样从钱包扣。
@@ -226,7 +227,7 @@ class _ApiKeysPageState extends ConsumerState<ApiKeysPage> {
             if (list == null && _error == null)
               const Padding(
                 padding: EdgeInsets.only(top: 80),
-                child: Center(child: CircularProgressIndicator()),
+                child: CenteredLoading(),
               )
             else if (list == null)
               _Message(text: _error!, onRetry: _load)

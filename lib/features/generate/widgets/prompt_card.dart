@@ -28,6 +28,7 @@ import '../prompt_presets.dart';
 import '../prompt_sections.dart';
 import '../style_recipes.dart';
 import 'common.dart';
+import 'section_card.dart';
 import 'section_save.dart';
 import '../../../l10n/l10n.dart';
 import '../display_names.dart';
@@ -143,11 +144,12 @@ class _PromptCardState extends ConsumerState<PromptCard> {
       ),
     );
 
+    // 提示词卡常开,圆角和展开态的折叠卡一致
     return Lifted(
-      radius: BorderRadius.circular(16),
+      radius: BorderRadius.circular(SectionCard.expandedRadius),
       child: Material(
         color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(SectionCard.expandedRadius),
         clipBehavior: Clip.antiAlias,
         child: Column(
           mainAxisSize: MainAxisSize.min,

@@ -29,6 +29,9 @@ import 'online_gallery_service.dart';
 import 'online_gallery_source_lookup.dart';
 import 'online_gallery_tag_chips.dart';
 import '../editor/data/suggestions.dart' show translationOf;
+import '../../core/ui/expressive/button_group.dart';
+import '../../core/ui/expressive/loading_indicator.dart';
+import '../../core/ui/expressive/empty_art.dart';
 
 // Keep the scroll bucket beside the cached gallery data, beyond a route's life.
 final onlineGalleryScrollStorageProvider = Provider(
@@ -394,7 +397,7 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
       child: Row(
         children: [
           Expanded(
-            child: SegmentedButton<OnlineGalleryFeed>(
+            child: ButtonGroup<OnlineGalleryFeed>(
               segments: [
                 const ButtonSegment(
                   value: OnlineGalleryFeed.search,
@@ -735,7 +738,7 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
   Widget _content(OnlineGalleryState state, ColorScheme scheme) {
     final displayItems = state.displayItems;
     if (state.loading && displayItems.isEmpty && state.items.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const CenteredLoading();
     }
     if (state.error != null && state.items.isEmpty) {
       return _error(state.error!, scheme);
@@ -909,8 +912,8 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
     child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(Icons.public_off_outlined, size: 52, color: scheme.outlineVariant),
-        const SizedBox(height: 12),
+        EmptyArt(Icons.public_off_outlined, size: 88),
+        const SizedBox(height: 16),
         Text(
           text,
           style: context.texts.titleSmall!.copyWith(

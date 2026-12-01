@@ -8,6 +8,7 @@ import 'prompt_presets.dart';
 import 'widgets/common.dart';
 import '../../core/util/haptics.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/loading_indicator.dart';
 
 /// 提示词预设管理页:激活切换 + 自定义增删改 + 长按拖动排序;默认预设只读可查看。
 /// 入口:高级设置「管理预设」/ 我的页卡片。
@@ -82,7 +83,7 @@ class PromptPresetManagePage extends ConsumerWidget {
         ],
       ),
       body: s == null
-          ? const Center(child: CircularProgressIndicator())
+          ? const CenteredLoading()
           // 长按整块拾起来拖 —— 不另立抓手:块上已经有两颗按钮,右边再添一根
           // 竖条,名字就没地方放了。顺序连高级设置那个下拉一起改。
           : ReorderableListView(

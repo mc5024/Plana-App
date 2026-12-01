@@ -15,6 +15,7 @@ import '../generate/widgets/common.dart'
 import '../stats/stats_providers.dart' show fmtInt;
 import 'widgets/token_add_sheet.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/empty_art.dart';
 
 /// 令牌管理(账号页二级)。一把一块:单选钮 + 名字 + 账户读数 + 两个勾选项。
 ///
@@ -221,12 +222,8 @@ class _Empty extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.vpn_key_outlined,
-              size: 40,
-              color: scheme.outlineVariant,
-            ),
-            const SizedBox(height: 12),
+            EmptyArt(Icons.vpn_key_outlined, size: 80),
+            const SizedBox(height: 16),
             Text(
               context.l10n.noTokensYet,
               style: context.texts.bodyLarge!.copyWith(

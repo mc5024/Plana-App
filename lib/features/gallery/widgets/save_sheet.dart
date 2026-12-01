@@ -17,6 +17,7 @@ import '../phone_gallery_save.dart';
 import '../phone_image_date.dart';
 import '../save_settings.dart';
 import '../../../l10n/l10n.dart';
+import '../../../core/ui/expressive/button_group.dart';
 
 /// 保存设置面板(长按图库「保存」进入,对齐 web SaveModal):
 /// 格式 PNG/JPG + 压缩质量、元数据 原始/清除/自定义、实时预估大小;
@@ -211,7 +212,7 @@ class _SaveSheetState extends ConsumerState<_SaveSheet> {
                 ],
               ),
               const SizedBox(height: 14),
-              SegmentedButton<SaveFormat>(
+              ButtonGroup<SaveFormat>(
                 segments: [
                   ButtonSegment(
                     value: SaveFormat.png,

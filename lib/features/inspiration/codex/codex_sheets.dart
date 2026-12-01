@@ -34,6 +34,7 @@ import 'codex_models.dart';
 import 'codex_providers.dart';
 import '../../../core/util/haptics.dart';
 import '../../../l10n/l10n.dart';
+import '../../../core/ui/expressive/empty_art.dart';
 
 /// 法典的三个弹层:词条详情、法典选择、来源致谢。
 
@@ -2011,12 +2012,8 @@ class _FavoritesSheet extends ConsumerWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Icons.star_outline_rounded,
-            size: 44,
-            color: scheme.outlineVariant,
-          ),
-          const SizedBox(height: 10),
+          EmptyArt(Icons.star_outline_rounded, size: 72),
+          const SizedBox(height: 16),
           Text(
             context.l10n.noFavoritesYet,
             style: context.texts.bodyMedium!.copyWith(

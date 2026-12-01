@@ -5,6 +5,8 @@ import '../../core/platform/platform_support.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/scroll_memory.dart';
+import '../../core/ui/expressive/list_group.dart';
+import '../../core/ui/expressive/wavy_progress.dart';
 import '../generate/preset_manage_page.dart';
 import '../generate/queue_management_page.dart';
 import '../local_gallery/local_gallery_page.dart';
@@ -76,122 +78,144 @@ class ProfilePage extends ConsumerWidget {
               controller: scrollCtrl,
               padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
               children: [
-                _EntryCard(
-                  icon: Icons.manage_accounts_outlined,
-                  filledIcon: Icons.manage_accounts,
-                  title: context.l10n.accountAccess,
-                  subtitle: context.l10n.accountAccessSub,
-                  onTap: () => push(const AccountPage()),
+                // M3 Expressive 分组列表:相邻、同一类的入口连成一组(组内 2dp 缝),
+                // 组与组之间留 14。顺序与原先逐张卡片时完全一致,只是分了组。
+                ListGroup(
+                  children: [
+                    _EntryCard(
+                      icon: Icons.manage_accounts_outlined,
+                      filledIcon: Icons.manage_accounts,
+                      title: context.l10n.accountAccess,
+                      subtitle: context.l10n.accountAccessSub,
+                      onTap: () => push(const AccountPage()),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 10),
-                _EntryCard(
-                  icon: Icons.photo_library_outlined,
-                  filledIcon: Icons.photo_library,
-                  title: '本地图库',
-                  subtitle: '历史记录与外部图片 · 搜索元数据 · 分类与集合',
-                  onTap: () => push(const LocalGalleryPage()),
+                _groupGap,
+                ListGroup(
+                  children: [
+                    _EntryCard(
+                      icon: Icons.photo_library_outlined,
+                      filledIcon: Icons.photo_library,
+                      title: '本地图库',
+                      subtitle: '历史记录与外部图片 · 搜索元数据 · 分类与集合',
+                      onTap: () => push(const LocalGalleryPage()),
+                    ),
+                    _EntryCard(
+                      icon: Icons.queue_outlined,
+                      filledIcon: Icons.queue,
+                      title: '生成队列',
+                      subtitle: '批量任务 · 暂停继续 · 失败重试',
+                      onTap: () => push(const QueueManagementPage()),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 10),
-                _EntryCard(
-                  icon: Icons.queue_outlined,
-                  filledIcon: Icons.queue,
-                  title: '生成队列',
-                  subtitle: '批量任务 · 暂停继续 · 失败重试',
-                  onTap: () => push(const QueueManagementPage()),
+                _groupGap,
+                ListGroup(
+                  children: [
+                    _EntryCard(
+                      icon: Icons.style_outlined,
+                      filledIcon: Icons.style,
+                      title: 'Vibe 资源库',
+                      subtitle: '导入、收藏、编码与批量导出',
+                      onTap: () => push(const VibeLibraryPage()),
+                    ),
+                    _EntryCard(
+                      icon: Icons.face_retouching_natural,
+                      filledIcon: Icons.face_retouching_natural,
+                      title: '角色参考图库',
+                      subtitle: '保存常用角色参考图',
+                      onTap: () => push(const CharLibraryPage()),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 10),
-                _EntryCard(
-                  icon: Icons.style_outlined,
-                  filledIcon: Icons.style,
-                  title: 'Vibe 资源库',
-                  subtitle: '导入、收藏、编码与批量导出',
-                  onTap: () => push(const VibeLibraryPage()),
+                _groupGap,
+                ListGroup(
+                  children: [
+                    _EntryCard(
+                      icon: Icons.query_stats,
+                      filledIcon: Icons.query_stats,
+                      title: context.l10n.stats,
+                      subtitle: context.l10n.statsSub,
+                      onTap: () => push(const StatsPage()),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 10),
-                _EntryCard(
-                  icon: Icons.face_retouching_natural,
-                  filledIcon: Icons.face_retouching_natural,
-                  title: '角色参考图库',
-                  subtitle: '保存常用角色参考图',
-                  onTap: () => push(const CharLibraryPage()),
+                _groupGap,
+                ListGroup(
+                  children: [
+                    _EntryCard(
+                      icon: Icons.push_pin_outlined,
+                      filledIcon: Icons.push_pin,
+                      title: '固定词库',
+                      subtitle: '自动拼入正向或负向提示词',
+                      onTap: () => push(const FixedTagsPage()),
+                    ),
+                    _EntryCard(
+                      icon: Icons.center_focus_strong,
+                      filledIcon: Icons.center_focus_strong,
+                      title: '精准参考库',
+                      subtitle: '保存类型、强度与保真度设置',
+                      onTap: () => push(const PreciseRefLibraryPage()),
+                    ),
+                    _EntryCard(
+                      icon: Icons.bookmark_outline,
+                      filledIcon: Icons.bookmark,
+                      title: context.l10n.promptPresets,
+                      subtitle: context.l10n.promptPresetsSub,
+                      onTap: () => push(const PromptPresetManagePage()),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 10),
-                _EntryCard(
-                  icon: Icons.query_stats,
-                  filledIcon: Icons.query_stats,
-                  title: context.l10n.stats,
-                  subtitle: context.l10n.statsSub,
-                  onTap: () => push(const StatsPage()),
+                _groupGap,
+                ListGroup(
+                  children: [
+                    _EntryCard(
+                      icon: Icons.tune,
+                      filledIcon: Icons.tune,
+                      title: context.l10n.genSettings,
+                      subtitle: context.l10n.genSettingsSub,
+                      onTap: () => push(const GenSettingsPage()),
+                    ),
+                    _EntryCard(
+                      icon: Icons.handyman_outlined,
+                      filledIcon: Icons.handyman,
+                      title: context.l10n.toolbox,
+                      subtitle: context.l10n.toolboxSub,
+                      onTap: () => push(const ToolsPage()),
+                    ),
+                    _EntryCard(
+                      icon: Icons.shuffle_rounded,
+                      filledIcon: Icons.shuffle_rounded,
+                      title: '图片混淆',
+                      subtitle: 'Gilbert 曲线混淆与解混淆',
+                      onTap: () => push(const ImageScramblePage()),
+                    ),
+                    _EntryCard(
+                      icon: Icons.color_lens_outlined,
+                      filledIcon: Icons.color_lens,
+                      title: context.l10n.appearanceHaptics,
+                      subtitle: context.l10n.appearanceSub,
+                      onTap: () => push(const AppearancePage()),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 10),
-                _EntryCard(
-                  icon: Icons.push_pin_outlined,
-                  filledIcon: Icons.push_pin,
-                  title: '固定词库',
-                  subtitle: '自动拼入正向或负向提示词',
-                  onTap: () => push(const FixedTagsPage()),
-                ),
-                const SizedBox(height: 10),
-                _EntryCard(
-                  icon: Icons.center_focus_strong,
-                  filledIcon: Icons.center_focus_strong,
-                  title: '精准参考库',
-                  subtitle: '保存类型、强度与保真度设置',
-                  onTap: () => push(const PreciseRefLibraryPage()),
-                ),
-                const SizedBox(height: 10),
-                _EntryCard(
-                  icon: Icons.bookmark_outline,
-                  filledIcon: Icons.bookmark,
-                  title: context.l10n.promptPresets,
-                  subtitle: context.l10n.promptPresetsSub,
-                  onTap: () => push(const PromptPresetManagePage()),
-                ),
-                const SizedBox(height: 10),
-                _EntryCard(
-                  icon: Icons.tune,
-                  filledIcon: Icons.tune,
-                  title: context.l10n.genSettings,
-                  subtitle: context.l10n.genSettingsSub,
-                  onTap: () => push(const GenSettingsPage()),
-                ),
-                const SizedBox(height: 10),
-                _EntryCard(
-                  icon: Icons.handyman_outlined,
-                  filledIcon: Icons.handyman,
-                  title: context.l10n.toolbox,
-                  subtitle: context.l10n.toolboxSub,
-                  onTap: () => push(const ToolsPage()),
-                ),
-                const SizedBox(height: 10),
-                _EntryCard(
-                  icon: Icons.shuffle_rounded,
-                  filledIcon: Icons.shuffle_rounded,
-                  title: '图片混淆',
-                  subtitle: 'Gilbert 曲线混淆与解混淆',
-                  onTap: () => push(const ImageScramblePage()),
-                ),
-                const SizedBox(height: 10),
-                _EntryCard(
-                  icon: Icons.color_lens_outlined,
-                  filledIcon: Icons.color_lens,
-                  title: context.l10n.appearanceHaptics,
-                  subtitle: context.l10n.appearanceSub,
-                  onTap: () => push(const AppearancePage()),
-                ),
-                const SizedBox(height: 10),
-                _CloudGalleryEntry(onTap: () => push(const CloudGalleryPage())),
-                const SizedBox(height: 10),
-                if (isIOSPlatform) ...[
-                  _CloudSyncEntry(onTap: () => push(const CloudSyncPage())),
-                  const SizedBox(height: 10),
-                ],
-                _EntryCard(
-                  icon: Icons.storage,
-                  filledIcon: Icons.storage,
-                  title: context.l10n.storage,
-                  subtitle: context.l10n.storageSub,
-                  onTap: () => push(const StoragePage()),
+                _groupGap,
+                ListGroup(
+                  children: [
+                    _CloudGalleryEntry(
+                      onTap: () => push(const CloudGalleryPage()),
+                    ),
+                    if (isIOSPlatform)
+                      _CloudSyncEntry(onTap: () => push(const CloudSyncPage())),
+                    _EntryCard(
+                      icon: Icons.storage,
+                      filledIcon: Icons.storage,
+                      title: context.l10n.storage,
+                      subtitle: context.l10n.storageSub,
+                      onTap: () => push(const StoragePage()),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -249,6 +273,10 @@ class _CloudGalleryEntry extends ConsumerWidget {
   }
 }
 
+/// 两组之间的距离(组内块与块只隔 2dp)。
+const _groupGap = SizedBox(height: 14);
+
+/// 入口行:形状图标 + 主标题,标题下一行描述。外面的圆角块由 [ListGroup] 给。
 class _EntryCard extends StatelessWidget {
   const _EntryCard({
     required this.icon,
@@ -275,65 +303,44 @@ class _EntryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
-    return Lifted(
-      radius: BorderRadius.circular(16),
-      child: Material(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(16),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 15, 11, 15),
-            child: Row(
-              children: [
-                // 浮卡样式用实心主色图标
-                SizedBox.square(
-                  dimension: 32,
-                  child: Icon(
-                    context.skin.float ? filledIcon : icon,
-                    size: 28,
-                    color: context.skin.float
-                        ? scheme.primary
-                        : scheme.onSurfaceVariant,
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 13, 11, 13),
+        child: Row(
+          children: [
+            // M3 Expressive:图标放进四瓣曲奇形状里(浮卡样式实心主色底)
+            ShapeIcon(filledIcon, size: 40),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: context.texts.bodyLarge!.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: context.texts.bodyLarge!.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.texts.bodySmall!.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      if (busy) ...[
-                        const SizedBox(height: 6),
-                        LinearProgressIndicator(
-                          value: progress,
-                          minHeight: 3,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ],
-                    ],
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.texts.bodySmall!.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 4),
-                Icon(Icons.chevron_right, size: 20, color: scheme.outline),
-              ],
+                  if (busy) ...[
+                    const SizedBox(height: 8),
+                    WavyLinearProgressIndicator(value: progress),
+                  ],
+                ],
+              ),
             ),
-          ),
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right, size: 20, color: scheme.outline),
+          ],
         ),
       ),
     );

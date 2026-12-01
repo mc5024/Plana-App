@@ -252,7 +252,7 @@ class SegmentSwitch<T> extends StatelessWidget {
     final scheme = context.scheme;
     final idx = math.max(0, items.indexWhere((e) => e.$1 == value));
     final h = dense ? 28.0 : 36.0;
-    final r = dense ? 8.0 : 11.0;
+    final r = h / 2; // M3 Expressive:分段和滑块都是胶囊
     final style =
         (dense ? context.texts.labelSmall! : context.texts.labelLarge!)
             .copyWith(fontWeight: FontWeight.w600);
@@ -272,7 +272,8 @@ class SegmentSwitch<T> extends StatelessWidget {
                   duration: Motion.reduced(context)
                       ? Duration.zero
                       : Motion.medium,
-                  curve: Motion.snappy,
+                  // 默认空间弹簧:过冲很小,不会顶出两端
+                  curve: Motion.spatial,
                   top: 2.5,
                   bottom: 2.5,
                   left: 2.5 + idx * segW,

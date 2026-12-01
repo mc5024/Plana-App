@@ -10,6 +10,7 @@ import '../generate/generate_state.dart';
 import '../generate/widgets/common.dart' show hintSnack;
 import '../shell/shell_state.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/button_group.dart';
 
 enum _Dir { sd2nai, nai2sd }
 
@@ -74,7 +75,7 @@ class _WeightConvertViewState extends ConsumerState<WeightConvertView> {
             Row(
               children: [
                 Expanded(
-                  child: SegmentedButton<_Dir>(
+                  child: ButtonGroup<_Dir>(
                     segments: const [
                       ButtonSegment(
                         value: _Dir.sd2nai,

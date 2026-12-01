@@ -10,6 +10,7 @@ import '../profile/widgets/settings_ui.dart';
 import 'cloud_gallery_config.dart';
 import 'cloud_gallery_engine.dart';
 import 'cloud_gallery_state.dart';
+import '../../core/ui/expressive/wavy_progress.dart';
 
 /// 云端图库:作品原图存进自己的 Cloudflare R2(或其他 S3 兼容存储)桶,
 /// 本机清空、换机后图库照样显示云端的作品。机制见 cloud_gallery_engine.dart。
@@ -368,18 +369,9 @@ class _StatusCard extends StatelessWidget {
               child: state.running
                   ? Padding(
                       padding: const EdgeInsets.only(top: 12),
-                      child: TweenAnimationBuilder<double>(
-                        tween: Tween(
-                          end: cloudGalleryProgressValue(state) ?? 0,
-                        ),
-                        duration: Motion.medium,
-                        curve: Motion.standard,
-                        builder: (context, v, _) => LinearProgressIndicator(
-                          value: cloudGalleryProgressValue(state) == null
-                              ? null
-                              : v,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
+                      // 进度的过渡波浪条自己会做,外面不再套补间
+                      child: WavyLinearProgressIndicator(
+                        value: cloudGalleryProgressValue(state),
                       ),
                     )
                   : const SizedBox(width: double.infinity),

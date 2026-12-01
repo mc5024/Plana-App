@@ -54,6 +54,8 @@ import 'stack_card.dart';
 import 'zip_pack_sheet.dart';
 import '../../../core/util/haptics.dart';
 import '../../../l10n/l10n.dart';
+import '../../../core/ui/expressive/empty_art.dart';
+import 'canvas_flight.dart';
 
 /// 「›」展开:先显示相册封面墙。首个固定相册「全部相册」收纳所有作品；点开后
 /// 按时间分段浏览，仍可切成按角色 / 按画风堆叠(归属见 gallery_groups)。
@@ -1168,6 +1170,13 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                     ref.read(albumsProvider.notifier).browse(scope);
                   }
                   ref.read(galleryProvider.notifier).select(r.id);
+                  // 缩略图从格子里飞到画布上(和弹层收起同时进行)
+                  flyToCanvas(
+                    context,
+                    result: r,
+                    from: from,
+                    store: () => ref.read(appStoresProvider).gallery,
+                  );
                   Navigator.of(context).pop();
                 }
               },
@@ -3038,16 +3047,15 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Icon(
+                                    EmptyArt(
                                       filtering
                                           ? Icons.search_off
                                           : inTrash
                                           ? Icons.delete_outline
                                           : Icons.image_outlined,
-                                      size: 40,
-                                      color: scheme.outline,
+                                      size: 80,
                                     ),
-                                    const SizedBox(height: 10),
+                                    const SizedBox(height: 16),
                                     Text(
                                       filtering
                                           ? context.l10n.noMatchingWorks
@@ -3494,6 +3502,10 @@ class _GridThumb extends StatelessWidget {
       f((box.localToGlobal(Offset.zero) & box.size).deflate(5));
     }
 
+    // M3 Expressive 选择态:勾上的图往里缩一圈、圆角变大(快速空间弹簧,略过头
+    // 再落定),和没勾的一眼分开。只缩画面、不改解码尺寸 —— 改了会换一份解码,
+    // 动画途中闪一下斜纹占位。
+    final reduced = Motion.reduced(context);
     // 按下微缩(抬起菜单的起点矩形按未缩的布局量,差的那 1.5% 看不出来)
     return PressScale(
       child: GestureDetector(
@@ -3514,11 +3526,19 @@ class _GridThumb extends StatelessWidget {
             child: LayoutBuilder(
               builder: (_, c) => Stack(
                 children: [
-                  ResultThumb(
-                    result: result,
-                    width: c.maxWidth,
-                    height: c.maxHeight,
-                    radius: 10,
+                  TweenAnimationBuilder<double>(
+                    tween: Tween(end: selecting && picked ? 1 : 0),
+                    duration: reduced ? Duration.zero : Motion.medium,
+                    curve: Motion.spatialFast,
+                    builder: (context, t, child) => Transform.scale(
+                      scale: 1 - .1 * t,
+                      child: ResultThumb(
+                        result: result,
+                        width: c.maxWidth,
+                        height: c.maxHeight,
+                        radius: (10 + 8 * t).clamp(0, 30),
+                      ),
+                    ),
                   ),
                   // 多选模式左上角换勾选圆标(角标让位)
                   if (selecting)

@@ -2218,6 +2218,24 @@ class AppLocalizationsJa extends AppLocalizations {
   String get themeColor => '主题色';
 
   @override
+  String get colorStyle => '配色风格';
+
+  @override
+  String get colorStyleSub => '同一个主题色,换一种取色方式';
+
+  @override
+  String get styleSoft => '柔和';
+
+  @override
+  String get styleVibrant => '鲜明';
+
+  @override
+  String get styleExpressive => '多彩';
+
+  @override
+  String get styleFaithful => '原色';
+
+  @override
   String get bottomNav => '底部导航';
 
   @override

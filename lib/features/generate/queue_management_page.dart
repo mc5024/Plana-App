@@ -10,6 +10,7 @@ import '../generate/generate_state.dart';
 import '../generate/models.dart' show GenerateState;
 import '../generate/generation_controller.dart';
 import '../generate/widgets/common.dart' show confirmDialog, hintSnack;
+import '../../core/ui/expressive/wavy_progress.dart';
 
 /// Queue management screen for submitted snapshots.
 ///
@@ -399,7 +400,7 @@ class _RunningTaskTile extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 5),
-              LinearProgressIndicator(value: progress),
+              WavyLinearProgressIndicator(value: progress),
               const SizedBox(height: 6),
               Text(
                 job.preview == null ? '预览尚未生成' : '已有实时预览',

@@ -13,6 +13,8 @@ import '../generate/widgets/common.dart' show hintSnack, sharedAxisRoute;
 import '../import/image_metadata.dart';
 import '../import/metadata_detail_page.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/button_group.dart';
+import '../../core/ui/expressive/empty_art.dart';
 
 class _Item {
   _Item({required this.name, required this.bytes, this.meta});
@@ -199,12 +201,8 @@ class _MetadataToolViewState extends ConsumerState<MetadataToolView> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Icons.document_scanner_outlined,
-            size: 44,
-            color: scheme.outline,
-          ),
-          const SizedBox(height: 14),
+          EmptyArt(Icons.document_scanner_outlined, size: 88),
+          const SizedBox(height: 16),
           Text(
             context.l10n.metadataToolIntro,
             style: context.texts.bodySmall!.copyWith(
@@ -367,7 +365,7 @@ class _MetadataToolViewState extends ConsumerState<MetadataToolView> {
                 ],
                 Row(
                   children: [
-                    SegmentedButton<_BatchMode>(
+                    ButtonGroup<_BatchMode>(
                       segments: [
                         ButtonSegment(
                           value: _BatchMode.clean,

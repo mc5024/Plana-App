@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../l10n/l10n.dart';
+import '../../../core/ui/expressive/thumb_stretch.dart';
 
 /// 「我的 / 公共库」分段:滑动指示器 + 渐变标签(随 [controller] 的动画走),
 /// 整段任意位置可点。[compact] 是搜索框旁的窄版:不带图标、不写条数。
@@ -29,7 +30,7 @@ class ScopeSegTabs extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: context.pageControlFill,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(99),
         ),
         child: Stack(
           children: [
@@ -42,18 +43,22 @@ class ScopeSegTabs extends StatelessWidget {
                   return LayoutBuilder(
                     builder: (context, c) {
                       final segW = c.maxWidth / 2;
+                      // 滑块走在两格之间时略微拉长、到位缩回
+                      final stretch = Motion.reduced(context)
+                          ? 0.0
+                          : segW * .22 * thumbStretch(t);
                       return Stack(
                         alignment: Alignment.center,
                         children: [
                           Positioned(
                             top: 3,
                             bottom: 3,
-                            left: 3 + t * segW,
-                            width: segW - 6,
+                            left: 3 + t * segW - stretch / 2,
+                            width: segW - 6 + stretch,
                             child: DecoratedBox(
                               decoration: BoxDecoration(
                                 color: context.segThumb,
-                                borderRadius: BorderRadius.circular(9),
+                                borderRadius: BorderRadius.circular(99),
                                 boxShadow: [
                                   BoxShadow(
                                     color: Colors.black.withValues(alpha: .06),

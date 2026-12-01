@@ -7,6 +7,7 @@ import 'metadata_compare_page.dart';
 import 'metadata_tool_page.dart';
 import 'weight_convert_page.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/button_group.dart';
 
 /// 工具箱(对齐 web):权重转换 / 图片元数据 / 图片比对 三个页签,
 /// IndexedStack 保活,切页签不丢已输入内容与已选图。
@@ -43,7 +44,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                 );
                 return SizedBox(
                   width: double.infinity,
-                  child: SegmentedButton<int>(
+                  child: ButtonGroup<int>(
                     segments: [
                       for (final (i, (icon, label)) in tabs.indexed)
                         ButtonSegment(

@@ -37,6 +37,21 @@ abstract final class Motion {
   /// 跟手的小件(选中、开关、按压松开):带一丝几乎看不出的回弹(≈ SwiftUI `.snappy`)。
   static const Curve snappy = SpringCurve.snappy;
 
+  // ---- M3 Expressive 空间弹簧 ----
+  // 位置、尺寸、形状、旋转用;颜色 / 透明度照旧走 [standard] 或 [emphasized]
+  // (这几条会过冲,拿去驱动透明度会超过 1)。物理弹簧见 [Springs]。
+
+  /// M3E 默认空间弹簧(阻尼比 0.8)的形状:展开、移动、变形落定前轻轻过冲一下。
+  /// 配 [medium]。
+  static const Curve spatial = SpringCurve.expressive;
+
+  /// M3E 快速空间弹簧(阻尼比 0.6):按钮变形、选中指示、图标切换这类小件,
+  /// 一下看得见的回弹。配 [fast] / [medium]。
+  static const Curve spatialFast = SpringCurve.expressiveFast;
+
+  /// M3E 慢速空间弹簧(阻尼比 0.8,频率低):整块面板、大图的移动。配 [slow]。
+  static const Curve spatialSlow = SpringCurve.expressiveSlow;
+
   // ---- 物理弹簧 ----
   // 给 AnimationController.animateWith 用:接得住手势松手时的速度,
   // 中途再触发也是从当前位置、当前速度接着走,不会跳。
@@ -148,6 +163,26 @@ class SpringCurve extends Curve {
   /// 阻尼比 0.7(SwiftUI `.bouncy`),一次看得见的回弹、约 5% —— 只给庆祝这类
   /// 一次性的时刻,日常交互别用。
   static const bouncy = SpringCurve(dampingRatio: .7, omega: 10);
+
+  /// M3E 默认空间弹簧(阻尼比 0.8、√380 rad/s)按 350ms 取形,过冲约 1.5%。
+  static const expressive = SpringCurve(dampingRatio: .8, omega: 6.8);
+
+  /// M3E 快速空间弹簧(阻尼比 0.6、√800 rad/s)按 300ms 取形,过冲约 9%。
+  static const expressiveFast = SpringCurve(dampingRatio: .6, omega: 8.5);
+
+  /// M3E 慢速空间弹簧(阻尼比 0.8、√200 rad/s)按 450ms 取形。
+  static const expressiveSlow = SpringCurve(dampingRatio: .8, omega: 6.4);
+
+  /// 把一根物理弹簧按 [duration] 取形:阻尼比照抄,频率换算到这段时长。
+  /// 时长取短了尾巴会被截(终点仍按 x(1) 归一化,不跳),取长了尾巴拖着不动。
+  factory SpringCurve.fit(SpringDescription spring, Duration duration) {
+    final w = math.sqrt(spring.stiffness / spring.mass);
+    final z = spring.damping / (2 * math.sqrt(spring.stiffness * spring.mass));
+    return SpringCurve(
+      dampingRatio: z.clamp(.05, 1.0),
+      omega: w * duration.inMicroseconds / Duration.microsecondsPerSecond,
+    );
+  }
 
   final double dampingRatio;
   final double omega;

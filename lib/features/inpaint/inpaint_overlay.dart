@@ -30,6 +30,7 @@ import 'inpaint_ops.dart';
 import '../../core/util/haptics.dart';
 import '../../core/util/image_ops.dart' show ensurePng, isNaiImageFormat;
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/loading_indicator.dart';
 
 /// 内容层功能色(画在图片上,与 app 主题无关):
 /// 遮罩紫与 web 一致;裁切青取深档保证浅色底上可读。
@@ -1486,7 +1487,7 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
                           ? scheme.surface
                           : scheme.surfaceContainerHigh,
                       child: img == null
-                          ? const Center(child: CircularProgressIndicator())
+                          ? const CenteredLoading()
                           : LayoutBuilder(
                               builder: (context, constraints) {
                                 _fit(constraints.biggest);

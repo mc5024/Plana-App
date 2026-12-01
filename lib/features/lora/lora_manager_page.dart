@@ -18,6 +18,9 @@ import 'lora_stack_ui.dart';
 import 'lora_stacks.dart';
 import 'lora_upload_sheet.dart';
 import 'lora_upload_task.dart';
+import '../../core/ui/expressive/loading_indicator.dart';
+import '../../core/ui/expressive/empty_art.dart';
+import '../../core/ui/expressive/thumb_stretch.dart';
 
 /// LoRA 管理器(anima / krea 出图渠道,结构对齐 web LoraManagerModal):
 /// 我的(我下载过的 + 我上传的,🗑=移出;无人拥有的 web 条目由后端回收)
@@ -707,7 +710,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
                 filled: true,
                 fillColor: context.pageControlFill,
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(99),
                   borderSide: BorderSide.none,
                 ),
                 contentPadding: const EdgeInsets.symmetric(vertical: 8),
@@ -742,7 +745,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: context.pageControlFill,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(99),
         ),
         child: AnimatedBuilder(
           animation: _tab.animation!,
@@ -751,18 +754,22 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
             return LayoutBuilder(
               builder: (context, c) {
                 final segW = c.maxWidth / 4;
+                // 滑块走在两格之间时略微拉长、到位缩回
+                final stretch = Motion.reduced(context)
+                    ? 0.0
+                    : segW * .22 * thumbStretch(t);
                 return Stack(
                   alignment: Alignment.center,
                   children: [
                     Positioned(
                       top: 3,
                       bottom: 3,
-                      left: 3 + t * segW,
-                      width: segW - 6,
+                      left: 3 + t * segW - stretch / 2,
+                      width: segW - 6 + stretch,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: context.segThumb,
-                          borderRadius: BorderRadius.circular(9),
+                          borderRadius: BorderRadius.circular(99),
                           boxShadow: [
                             BoxShadow(
                               color: Colors.black.withValues(alpha: .06),
@@ -842,7 +849,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
         if (_matchSearch(x)) x,
     ];
     if (error != null) return _errorBody(error);
-    if (firstLoad) return const Center(child: CircularProgressIndicator());
+    if (firstLoad) return const CenteredLoading();
     return Column(
       children: [
         Padding(
@@ -1109,7 +1116,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
     required String? error,
   }) {
     if (error != null) return _errorBody(error);
-    if (firstLoad) return const Center(child: CircularProgressIndicator());
+    if (firstLoad) return const CenteredLoading();
     final items =
         [
             for (final x in all)
@@ -1219,7 +1226,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
         ),
         Expanded(
           child: !_onlineLoadedOnce && _onlineError == null
-              ? const Center(child: CircularProgressIndicator())
+              ? const CenteredLoading()
               : items.isEmpty && !_loadingOnline && _onlineCursor == null
               ? (_onlineError != null
                     // 搜不通和真没有,得能一眼分清(以前都写「没有结果」)
@@ -1941,8 +1948,8 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 44, color: scheme.outlineVariant),
-          const SizedBox(height: 10),
+          EmptyArt(icon, size: 88),
+          const SizedBox(height: 16),
           Text(
             text,
             style: context.texts.bodyMedium!.copyWith(

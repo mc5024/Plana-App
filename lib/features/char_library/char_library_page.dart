@@ -18,6 +18,8 @@ import '../generate/widgets/common.dart';
 import '../../l10n/l10n.dart';
 import 'char_library.dart';
 import '../../core/util/haptics.dart';
+import '../../core/ui/expressive/loading_indicator.dart';
+import '../../core/ui/expressive/empty_art.dart';
 
 /// 角色参考图库(仅「我的」本地库)。纯图片预览网格:
 /// 点卡 = 加入/移出生成面板(选中后左上角显示勾标),长按抬起菜单 = 重命名 / 删除,
@@ -312,7 +314,7 @@ class _CharLibraryPageState extends ConsumerState<CharLibraryPage> {
                 filled: true,
                 fillColor: context.pageControlFill,
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(99),
                   borderSide: BorderSide.none,
                 ),
                 contentPadding: const EdgeInsets.symmetric(vertical: 8),
@@ -321,7 +323,7 @@ class _CharLibraryPageState extends ConsumerState<CharLibraryPage> {
           ),
           Expanded(
             child: all == null
-                ? const Center(child: CircularProgressIndicator())
+                ? const CenteredLoading()
                 : _grid(_visible(all)),
           ),
         ],
@@ -337,12 +339,8 @@ class _CharLibraryPageState extends ConsumerState<CharLibraryPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.face_retouching_natural,
-              size: 44,
-              color: scheme.outlineVariant,
-            ),
-            const SizedBox(height: 10),
+            EmptyArt(Icons.face_retouching_natural, size: 88),
+            const SizedBox(height: 16),
             Text(
               _search.isEmpty
                   ? context.l10n.noCharRefs

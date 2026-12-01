@@ -84,9 +84,9 @@ void main() {
   });
 
   test('浮卡深色卡片:蓝色是原夜空,其余各带色调', () {
-    final night = AppTheme.float(
-      Brightness.dark,
-    ).colorScheme.surfaceContainerLow;
+    final night = AppTheme.float(Brightness.dark)
+        .colorScheme
+        .surfaceContainerLow;
     expect(night, const Color(0xFF141D2E));
     final others = {
       for (final a in floatAccents)
@@ -157,6 +157,43 @@ void main() {
     for (final v in ['zh', 'en', 'ja']) {
       final s = ThemeSettings(language: v);
       expect(ThemeSettings.fromJson(s.toJson()).locale, Locale(v));
+    }
+  });
+
+  test('配色风格:默认柔和,四种都能回环,未知值回退默认', () {
+    expect(const ThemeSettings().variant, DynamicSchemeVariant.tonalSpot);
+    // 默认值不写进存档,老存档缺键也按默认
+    expect(const ThemeSettings().toJson().containsKey('variant'), isFalse);
+    for (final v in kSchemeVariants) {
+      final s = ThemeSettings(variant: v);
+      expect(ThemeSettings.fromJson(s.toJson()).variant, v);
+    }
+    expect(
+      ThemeSettings.fromJson({'variant': 'rainbow'}).variant,
+      DynamicSchemeVariant.tonalSpot,
+    );
+  });
+
+  test('配色风格换了主题跟着变,底色阶梯照旧(深色页面纯黑)', () {
+    const seed = Color(0xFF4FA3E3);
+    final soft = AppTheme.light(seed).colorScheme;
+    final vivid = AppTheme.light(
+      seed,
+      DynamicSchemeVariant.vibrant,
+    ).colorScheme;
+    final playful = AppTheme.light(
+      seed,
+      DynamicSchemeVariant.expressive,
+    ).colorScheme;
+    expect(vivid.primary, isNot(soft.primary));
+    expect(playful.primary, isNot(soft.primary));
+    for (final v in kSchemeVariants) {
+      expect(AppTheme.dark(seed, v).colorScheme.surface, Colors.black);
+      // 浅色仍是「灰底白卡」
+      expect(
+        AppTheme.light(seed, v).colorScheme.surfaceContainerLow,
+        Colors.white,
+      );
     }
   });
 }

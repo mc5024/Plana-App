@@ -40,6 +40,7 @@ import 'widgets/tag_filter_sheet.dart';
 import 'widgets/tag_sheets.dart';
 import '../../core/util/haptics.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/empty_art.dart';
 
 /// 顶部各行统一的左右边距;行尾若是 IconButton,用 [_kIconEdge]
 /// (减去按钮 8px 内衬)让图标视觉边与其他行对齐。
@@ -1006,7 +1007,7 @@ class _CategoryPageState extends ConsumerState<_CategoryPage>
                       filled: true,
                       fillColor: context.pageControlFill,
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(99),
                         borderSide: BorderSide.none,
                       ),
                       contentPadding: EdgeInsets.zero,
@@ -1404,8 +1405,8 @@ class _CategoryPageState extends ConsumerState<_CategoryPage>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(_def.icon, size: 44, color: scheme.outlineVariant),
-          const SizedBox(height: 10),
+          EmptyArt(_def.icon, size: 88),
+          const SizedBox(height: 16),
           Text(
             text,
             style: context.texts.bodyMedium!.copyWith(

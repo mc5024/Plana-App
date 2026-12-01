@@ -23,6 +23,8 @@ import 'presets/rules_file.dart';
 import 'presets/rules_library.dart';
 import 'rules_preset_detail_page.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/button_group.dart';
+import '../../core/ui/expressive/loading_indicator.dart';
 
 class RulesPresetPage extends ConsumerWidget {
   const RulesPresetPage({super.key});
@@ -47,7 +49,7 @@ class RulesPresetPage extends ConsumerWidget {
         ],
       ),
       body: lib == null
-          ? const Center(child: CircularProgressIndicator())
+          ? const CenteredLoading()
           : ListView(
               padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
               children: [
@@ -442,7 +444,7 @@ class _PresetCard extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(right: 10),
                   child: IgnorePointer(
-                    child: SegmentedButton<RulesFamily>(
+                    child: ButtonGroup<RulesFamily>(
                       multiSelectionEnabled: true,
                       emptySelectionAllowed: true,
                       expandedInsets: EdgeInsets.zero,

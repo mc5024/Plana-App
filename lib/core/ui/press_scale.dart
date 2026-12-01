@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart' show kPressTimeout, kTouchSlop;
 import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 
+import '../theme/expressive.dart';
 import '../theme/motion.dart';
 
 /// 按下微缩、松手弹回 —— iOS 上显眼可点件(主按钮、图库/灵感卡片、胶片条、
@@ -80,7 +81,8 @@ class _PressScaleState extends State<PressScale>
   void _release() {
     final c = _c;
     if (c == null || (c.value == 1 && !c.isAnimating)) return;
-    _springTo(1, Motion.snappySpring);
+    // M3 Expressive 快速空间弹簧:弹回时略过头一点再落定,手感更「活」
+    _springTo(1, Springs.fastSpatial);
   }
 
   /// 轻点:没等到按压延迟就抬起了,补一下缩到底再弹回。

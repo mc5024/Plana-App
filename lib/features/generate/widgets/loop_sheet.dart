@@ -16,6 +16,8 @@ import '../models.dart';
 import '../vibe_encoder.dart';
 import 'common.dart' show confirmDialog, hintSnack;
 import '../../../l10n/l10n.dart';
+import '../../../core/ui/expressive/button_group.dart';
+import '../../../core/ui/expressive/wavy_progress.dart';
 
 /// 这台设备切到后台能不能接着出:安卓有前台服务;iOS 26 起有系统的持续处理任务
 /// (见 [ContinuedWork])。决定面板上那句说明是「可以切走」还是「请留在前台」。
@@ -107,7 +109,7 @@ class _Setup extends ConsumerWidget {
             Expanded(
               child: Text(l.imageCount, style: context.texts.bodyMedium),
             ),
-            SegmentedButton<LoopCount>(
+            ButtonGroup<LoopCount>(
               segments: [
                 for (final l in LoopCount.values)
                   ButtonSegment(
@@ -256,10 +258,7 @@ class _Running extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: 10),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: LinearProgressIndicator(value: progress, minHeight: 6),
-        ),
+        WavyLinearProgressIndicator(value: progress),
         const SizedBox(height: 18),
         // 与吸底栏同规则:软停后不置灰,升级为强制取消 —— 当前张卡住时
         // (断网最常见)这是唯一能中断请求的入口,置灰等于关掉退路。

@@ -26,6 +26,8 @@ import 'widgets/gallery_grid_sheet.dart';
 import 'widgets/result_canvas.dart';
 import 'widgets/result_thumb.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/empty_art.dart';
+import 'widgets/canvas_flight.dart';
 
 /// 图库页:上方结果画布(大图 + 操作轨 + seed)、下方历史胶片条。
 /// 生成链路产出的结果落在这里查看与二次操作。
@@ -502,7 +504,7 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
               Expanded(
                 child: Column(
                   children: [
-                    Expanded(child: canvas),
+                    Expanded(child: CanvasFlightAnchor(child: canvas)),
                     ?savedBanner,
                     if (showChrome) TabletResultToolbar(result: selected),
                   ],
@@ -521,7 +523,8 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
           )
         : Column(
             children: [
-              Expanded(child: canvas),
+              // 网格里点图回画布时,飞行动画按这块算落点(见 flyToCanvas)
+              Expanded(child: CanvasFlightAnchor(child: canvas)),
               ?savedBanner,
               strip,
             ],
@@ -912,8 +915,8 @@ class _EmptyGallery extends ConsumerWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.photo_library_outlined, size: 56, color: scheme.outline),
-          const SizedBox(height: 12),
+          EmptyArt(Icons.photo_library_outlined, size: 96),
+          const SizedBox(height: 16),
           Text(
             inAlbum ? context.l10n.albumEmpty : context.l10n.noWorksYet,
             style: context.texts.titleMedium!.copyWith(

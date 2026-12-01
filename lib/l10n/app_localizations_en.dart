@@ -2419,6 +2419,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get themeColor => 'Theme Color';
 
   @override
+  String get colorStyle => 'Color Style';
+
+  @override
+  String get colorStyleSub => 'Same theme color, different palette';
+
+  @override
+  String get styleSoft => 'Soft';
+
+  @override
+  String get styleVibrant => 'Vibrant';
+
+  @override
+  String get styleExpressive => 'Playful';
+
+  @override
+  String get styleFaithful => 'Faithful';
+
+  @override
   String get bottomNav => 'Bottom Navigation';
 
   @override

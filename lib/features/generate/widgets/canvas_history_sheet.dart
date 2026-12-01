@@ -16,6 +16,7 @@ import '../prompt_sections.dart' show joinSections;
 import 'common.dart';
 import '../../../l10n/l10n.dart';
 import '../display_names.dart';
+import '../../../core/ui/expressive/loading_indicator.dart';
 
 /// 一张画布的历史:最近几十次出图时的内容,点一条可以恢复或复制成新画布。
 Future<void> showCanvasHistory(BuildContext context, CanvasDraft canvas) =>
@@ -69,10 +70,7 @@ class _HistorySheet extends ConsumerWidget {
             ),
           ),
           if (entries.isLoading && list.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(32),
-              child: Center(child: CircularProgressIndicator()),
-            )
+            const Padding(padding: EdgeInsets.all(32), child: CenteredLoading())
           else if (list.isEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 24, 20, 40),

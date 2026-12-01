@@ -6,6 +6,7 @@ import '../generate_state.dart';
 import '../models.dart';
 import 'common.dart';
 import 'section_card.dart';
+import '../../../core/ui/expressive/button_group.dart';
 
 /// 重绘放大卡(anima 专属模块,对齐 web 桌面端 hires 模块):
 /// 一段小图定构图 → 放大到目标尺寸 → 低 denoise 二段采样补细节。
@@ -64,7 +65,7 @@ class HiresCard extends ConsumerWidget {
           _Field(
             label: '放大方式',
             help: Help.hiresUpscaler,
-            child: SegmentedButton<bool>(
+            child: ButtonGroup<bool>(
               segments: const [
                 ButtonSegment(value: true, label: Text('先超分后重绘')),
                 ButtonSegment(value: false, label: Text('直接重绘')),
@@ -84,7 +85,7 @@ class HiresCard extends ConsumerWidget {
               child: _Field(
                 label: '超分模型',
                 help: Help.hiresModel,
-                child: SegmentedButton<HiresUpscaler>(
+                child: ButtonGroup<HiresUpscaler>(
                   segments: [
                     for (final u in HiresUpscaler.values)
                       ButtonSegment(value: u, label: Text(u.label)),

@@ -983,6 +983,14 @@ class _TopToastState extends State<_TopToast>
   Timer? _timer;
   bool _closing = false;
 
+  // M3 Expressive:落下来时走空间弹簧(略过头再落定)、同时从略小放大;
+  // 收场不弹,照旧标准曲线。透明度只跟着控制器线性走,不吃过冲。
+  late final CurvedAnimation _drop = CurvedAnimation(
+    parent: _c,
+    curve: Motion.spatial,
+    reverseCurve: Motion.standard,
+  );
+
   @override
   void initState() {
     super.initState();
@@ -1001,6 +1009,7 @@ class _TopToastState extends State<_TopToast>
   @override
   void dispose() {
     _timer?.cancel();
+    _drop.dispose();
     _c.dispose();
     super.dispose();
   }
@@ -1008,82 +1017,90 @@ class _TopToastState extends State<_TopToast>
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
+    final reduced = Motion.reduced(context);
+    final drop = _drop;
     return Positioned(
       top: MediaQuery.paddingOf(context).top + 12,
       left: 16,
       right: 16,
       child: SlideTransition(
         // 减弱动态效果:原地淡入淡出,不从顶上滑下来
-        position: Motion.reduced(context)
+        position: reduced
             ? const AlwaysStoppedAnimation(Offset.zero)
-            : Tween(begin: const Offset(0, -0.8), end: Offset.zero).animate(
-                CurvedAnimation(
-                  parent: _c,
-                  curve: Motion.emphasized,
-                  reverseCurve: Motion.standard,
-                ),
-              ),
+            : Tween(
+                begin: const Offset(0, -0.8),
+                end: Offset.zero,
+              ).animate(drop),
         child: FadeTransition(
           opacity: _c,
           child: Center(
-            child: Material(
-              color: scheme.inverseSurface,
-              elevation: 6,
-              shadowColor: scheme.shadow,
-              borderRadius: BorderRadius.circular(16),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: _close,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    17,
-                    11,
-                    widget.actionLabel != null ? 8 : 17,
-                    11,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        widget.icon,
-                        size: 19,
-                        color: scheme.onInverseSurface,
-                      ),
-                      const SizedBox(width: 10),
-                      Flexible(
-                        child: Text(
-                          widget.text,
-                          style: TextStyle(
-                            fontSize: 14.5,
-                            height: 1.3,
-                            color: scheme.onInverseSurface,
-                          ),
+            child: ScaleTransition(
+              scale: reduced
+                  ? const AlwaysStoppedAnimation(1.0)
+                  : Tween(begin: .9, end: 1.0).animate(drop),
+              alignment: Alignment.topCenter,
+              child: Material(
+                color: scheme.inverseSurface,
+                elevation: 6,
+                shadowColor: scheme.shadow,
+                // 一行时就是胶囊(圆角大过半高会按比例收成整圆头),多行时 28 圆角
+                borderRadius: BorderRadius.circular(Corners.extraLarge),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: _close,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      17,
+                      11,
+                      widget.actionLabel != null ? 8 : 17,
+                      11,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          widget.icon,
+                          size: 19,
+                          color: scheme.onInverseSurface,
                         ),
-                      ),
-                      if (widget.actionLabel != null) ...[
-                        const SizedBox(width: 6),
-                        TextButton(
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            minimumSize: const Size(0, 34),
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                          ),
-                          onPressed: () {
-                            widget.onAction?.call();
-                            _close();
-                          },
+                        const SizedBox(width: 10),
+                        Flexible(
                           child: Text(
-                            widget.actionLabel!,
+                            widget.text,
                             style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: scheme.inversePrimary,
+                              fontSize: 14.5,
+                              height: 1.3,
+                              color: scheme.onInverseSurface,
                             ),
                           ),
                         ),
+                        if (widget.actionLabel != null) ...[
+                          const SizedBox(width: 6),
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              minimumSize: const Size(0, 34),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                            ),
+                            onPressed: () {
+                              widget.onAction?.call();
+                              _close();
+                            },
+                            child: Text(
+                              widget.actionLabel!,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: scheme.inversePrimary,
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),

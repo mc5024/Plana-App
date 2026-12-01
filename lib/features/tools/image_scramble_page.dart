@@ -10,6 +10,8 @@ import '../../core/util/image_ops.dart';
 import '../../core/util/image_pick.dart';
 import '../../core/util/image_scramble.dart';
 import '../generate/widgets/common.dart' show hintSnack;
+import '../../core/ui/expressive/loading_indicator.dart';
+import '../../core/ui/expressive/empty_art.dart';
 
 enum _ResultKind { scrambled, restored }
 
@@ -202,7 +204,7 @@ class _ImageScramblePageState extends State<ImageScramblePage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.shuffle_rounded, size: 52, color: scheme.outline),
+            EmptyArt(Icons.shuffle_rounded, size: 88),
             const SizedBox(height: 16),
             Text(
               '使用 Gilbert 曲线无损置换图片像素',
@@ -291,7 +293,7 @@ class _ImageScramblePageState extends State<ImageScramblePage> {
               if (_processing)
                 ColoredBox(
                   color: scheme.scrim.withValues(alpha: .22),
-                  child: const Center(child: CircularProgressIndicator()),
+                  child: const CenteredLoading(contained: true),
                 ),
             ],
           ),

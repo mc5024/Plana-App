@@ -152,11 +152,11 @@ class _PlanaAppState extends ConsumerState<PlanaApp> {
       debugShowCheckedModeBanner: false,
       theme: switch (ts.floatAccent) {
         final a? => AppTheme.float(Brightness.light, a),
-        null => AppTheme.light(ts.seed.color),
+        null => AppTheme.light(ts.seed.color, ts.variant),
       },
       darkTheme: switch (ts.floatAccent) {
         final a? => AppTheme.float(Brightness.dark, a),
-        null => AppTheme.dark(ts.seed.color),
+        null => AppTheme.dark(ts.seed.color, ts.variant),
       },
       themeMode: ts.mode,
       locale: ts.locale,

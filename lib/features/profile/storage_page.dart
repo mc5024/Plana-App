@@ -23,6 +23,7 @@ import '../inspiration/tag_library.dart';
 import '../vibe_library/vibe_library.dart';
 import 'widgets/settings_ui.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/loading_indicator.dart';
 
 /// 存储管理:占用一览、自动清理上限、一键清理。
 class StoragePage extends ConsumerStatefulWidget {
@@ -316,7 +317,7 @@ class _StoragePageState extends ConsumerState<StoragePage> {
         ],
       ),
       body: rep == null
-          ? const Center(child: CircularProgressIndicator())
+          ? const CenteredLoading()
           : RefreshIndicator(
               onRefresh: _refresh,
               child: ListView(

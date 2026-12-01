@@ -40,6 +40,7 @@ import 'import_prefs.dart';
 import 'metadata_detail_page.dart';
 import '../../core/util/haptics.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/expressive/loading_indicator.dart';
 
 /// 后台 isolate 算图片内容哈希。
 String _sha256Hex(Uint8List bytes) => sha256.convert(bytes).toString();
@@ -1285,7 +1286,7 @@ class _ImportImagePanelState extends ConsumerState<ImportImagePanel> {
     final scheme = context.scheme;
     final Widget body;
     if (_loading) {
-      body = const Center(child: CircularProgressIndicator());
+      body = const CenteredLoading();
     } else if (_reverseTags != null) {
       body = SafeArea(top: false, child: _reverseBody(scheme));
     } else {

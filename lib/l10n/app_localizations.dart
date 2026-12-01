@@ -3976,6 +3976,42 @@ abstract class AppLocalizations {
   /// **'主题色'**
   String get themeColor;
 
+  /// No description provided for @colorStyle.
+  ///
+  /// In zh, this message translates to:
+  /// **'配色风格'**
+  String get colorStyle;
+
+  /// No description provided for @colorStyleSub.
+  ///
+  /// In zh, this message translates to:
+  /// **'同一个主题色,换一种取色方式'**
+  String get colorStyleSub;
+
+  /// No description provided for @styleSoft.
+  ///
+  /// In zh, this message translates to:
+  /// **'柔和'**
+  String get styleSoft;
+
+  /// No description provided for @styleVibrant.
+  ///
+  /// In zh, this message translates to:
+  /// **'鲜明'**
+  String get styleVibrant;
+
+  /// No description provided for @styleExpressive.
+  ///
+  /// In zh, this message translates to:
+  /// **'多彩'**
+  String get styleExpressive;
+
+  /// No description provided for @styleFaithful.
+  ///
+  /// In zh, this message translates to:
+  /// **'原色'**
+  String get styleFaithful;
+
   /// No description provided for @bottomNav.
   ///
   /// In zh, this message translates to:

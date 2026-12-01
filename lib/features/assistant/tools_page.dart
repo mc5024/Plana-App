@@ -19,6 +19,7 @@ import 'tools/agent_tool.dart';
 import 'tools/tool_registry.dart';
 import 'tools/tool_settings.dart';
 import 'tools/web_search.dart';
+import '../../core/ui/expressive/loading_indicator.dart';
 
 class AssistantToolsPage extends ConsumerWidget {
   const AssistantToolsPage({super.key});
@@ -29,7 +30,7 @@ class AssistantToolsPage extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: Text(context.l10n.assistantTools)),
       body: s == null
-          ? const Center(child: CircularProgressIndicator())
+          ? const CenteredLoading()
           : ListView(
               padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
               children: [

@@ -5,6 +5,7 @@ import 'package:flutter/scheduler.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../l10n/l10n.dart';
+import '../../../core/ui/expressive/thumb_stretch.dart';
 
 /// 灵感页顶栏的分类页签:一条连续的横滚标签,选中项放大加深、下面一道与字同宽的主色线。
 /// [position] 是正文翻页的位置(可在两页之间),短线和字跟着它过渡,标签条跟着滚,
@@ -138,11 +139,13 @@ class _CategoryTabsState extends State<CategoryTabs> {
     return (_widths[i] + (_widths[j] - _widths[i]) * (c - i)) * (1 + _grow);
   }
 
-  /// 胶囊里滑块的宽度:字宽加两侧留白,两页之间渐变。
-  double _pillWidthAt(double p) {
+  /// 胶囊里滑块的宽度:字宽加两侧留白,两页之间渐变;[stretch] 为 true 时
+  /// 走在两页之间略微拉长、到位缩回(见 [thumbStretch])。
+  double _pillWidthAt(double p, bool stretch) {
     final c = p.clamp(0.0, _widths.length - 1.0);
     final i = c.floor(), j = c.ceil();
-    return _widths[i] + (_widths[j] - _widths[i]) * (c - i) + _padH * 2;
+    final w = _widths[i] + (_widths[j] - _widths[i]) * (c - i) + _padH * 2;
+    return stretch ? w + 20 * thumbStretch(c) : w;
   }
 
   void _centerOn(double p) {
@@ -171,6 +174,7 @@ class _CategoryTabsState extends State<CategoryTabs> {
     }
     final pos = _pos;
     final x = _centerAt(pos);
+    final stretch = !Motion.reduced(context);
     final row = Row(
       children: [
         Expanded(
@@ -192,11 +196,11 @@ class _CategoryTabsState extends State<CategoryTabs> {
                   // 胶囊里:选中项垫一块圆头白底滑块(底色、阴影同「我的 / 公共」分段),跟着翻页滑
                   if (x != null && widget.capsule)
                     Positioned(
-                      left: x - _pillWidthAt(pos) / 2,
+                      left: x - _pillWidthAt(pos, stretch) / 2,
                       top: 3,
                       bottom: 3,
                       child: Container(
-                        width: _pillWidthAt(pos),
+                        width: _pillWidthAt(pos, stretch),
                         decoration: BoxDecoration(
                           color: context.segThumb,
                           borderRadius: BorderRadius.circular(17),

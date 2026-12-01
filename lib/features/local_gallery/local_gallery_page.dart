@@ -29,6 +29,9 @@ import '../inspiration/prompt_library_save.dart';
 import '../shell/shell_state.dart';
 import 'local_gallery_state.dart';
 import 'local_gallery_store.dart';
+import '../../core/ui/expressive/loading_indicator.dart';
+import '../../core/ui/expressive/wavy_progress.dart';
+import '../../core/ui/expressive/empty_art.dart';
 
 /// Full local-work gallery inspired by NAI Launcher.
 ///
@@ -527,10 +530,13 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
         children: [
           _toolbar(state, scheme),
           if (state.scanning) ...[
-            LinearProgressIndicator(
-              value: state.scanTotal > 0
-                  ? state.scanDone / state.scanTotal
-                  : null,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: WavyLinearProgressIndicator(
+                value: state.scanTotal > 0
+                    ? state.scanDone / state.scanTotal
+                    : null,
+              ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 5, 14, 0),
@@ -777,14 +783,13 @@ class _LocalGalleryPageState extends ConsumerState<LocalGalleryPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
+            EmptyArt(
               filtered
                   ? Icons.filter_alt_off_outlined
                   : Icons.photo_library_outlined,
-              size: 56,
-              color: scheme.outlineVariant,
+              size: 96,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
             Text(
               filtered ? '没有匹配的作品' : '本地图库还是空的',
               style: context.texts.titleMedium!.copyWith(
@@ -1324,7 +1329,7 @@ class LocalGalleryDetailPage extends ConsumerWidget {
         borderRadius: BorderRadius.circular(14),
       ),
       child: bytes == null
-          ? const Center(child: CircularProgressIndicator())
+          ? const CenteredLoading()
           : ClipRRect(
               borderRadius: BorderRadius.circular(14),
               child: Image.memory(bytes, fit: BoxFit.contain),
