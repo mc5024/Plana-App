@@ -188,10 +188,16 @@ void main() {
     });
 
     test('总张数 = 画面数 × 张数;锁了连出只出一张', () {
-      const v = DrawProposal(positive: 'b');
-      const p = DrawProposal(positive: 'a', count: 3, variants: [v, v]);
-      expect(p.total, 6);
-      expect(p.frames, hasLength(2));
+      const p = DrawProposal(
+        positive: 'a',
+        count: 3,
+        variants: [
+          DrawProposal(positive: 'b'),
+          DrawProposal(positive: 'c'),
+        ],
+      );
+      expect(p.total, 9);
+      expect(p.frames, hasLength(3));
       const locked = DrawProposal(
         positive: 'a',
         count: 3,
@@ -209,9 +215,103 @@ void main() {
         locked: {AgentField.negative},
         variants: [DrawProposal(positive: 'b')],
       );
-      final f = p.frames.single;
-      expect(f.effectiveSize, (1024, 1536));
-      expect(f.isLocked(AgentField.negative), isTrue);
+      expect(p.frames, hasLength(2));
+      for (final f in p.frames) {
+        expect(f.effectiveSize, (1024, 1536));
+        expect(f.isLocked(AgentField.negative), isTrue);
+      }
+    });
+
+    List<String> positives(DrawProposal p) => [
+      for (final f in p.frames) f.positive,
+    ];
+
+    test('本体就是第 1 个画面:要 3 张写成外层 + 2 个变体,3 张都出', () {
+      const p = DrawProposal(
+        positive: '1girl, smile',
+        negative: 'lowres',
+        variants: [
+          DrawProposal(positive: '1girl, crying', negative: 'lowres'),
+          DrawProposal(positive: '1girl, angry', negative: 'lowres'),
+        ],
+      );
+      expect(positives(p), ['1girl, smile', '1girl, crying', '1girl, angry']);
+      expect(p.total, 3);
+      expect(p.isBatch, isTrue);
+      // 只有一个变体也是两张,不是只出那个变体
+      const two = DrawProposal(
+        positive: 'a',
+        variants: [DrawProposal(positive: 'b')],
+      );
+      expect(positives(two), ['a', 'b']);
+      expect(two.isBatch, isTrue);
+    });
+
+    test('本体照抄了某个变体就只算一次:先后、空白、负面不同都不算另一张', () {
+      const copied = DrawProposal(
+        positive: '1girl, smile',
+        negative: 'lowres',
+        variants: [
+          DrawProposal(positive: 'smile,1girl ', negative: 'blurry'),
+          DrawProposal(positive: '1girl, crying'),
+          DrawProposal(positive: '1girl, angry'),
+        ],
+      );
+      expect(positives(copied), [
+        'smile,1girl ',
+        '1girl, crying',
+        '1girl, angry',
+      ]);
+      // 抄的不是第一个也认得出,画面顺序照变体
+      const middle = DrawProposal(
+        positive: 'b',
+        variants: [
+          DrawProposal(positive: 'a'),
+          DrawProposal(positive: 'b'),
+        ],
+      );
+      expect(positives(middle), ['a', 'b']);
+      // 正向一样、角色不一样:是另一张
+      const chars = DrawProposal(
+        positive: '2girls',
+        characters: [AgentCharacter(name: 'A', positive: 'smile')],
+        variants: [
+          DrawProposal(
+            positive: '2girls',
+            characters: [AgentCharacter(name: 'A', positive: 'crying')],
+          ),
+        ],
+      );
+      expect(chars.frames, hasLength(2));
+      // 角色一样、只挪了站位:也是另一张
+      const moved = DrawProposal(
+        positive: '2girls',
+        characters: [
+          AgentCharacter(name: 'A', positive: 'smile', position: '0.3,0.5'),
+        ],
+        variants: [
+          DrawProposal(
+            positive: '2girls',
+            characters: [
+              AgentCharacter(name: 'A', positive: 'smile', position: '0.7,0.5'),
+            ],
+          ),
+        ],
+      );
+      expect(moved.frames, hasLength(2));
+    });
+
+    test('外层 + 变体也最多 16 个画面', () {
+      final p = DrawProposal(
+        positive: 'first',
+        variants: [
+          for (var i = 0; i < kMaxAgentBatch; i++)
+            DrawProposal(positive: 'v$i'),
+        ],
+      );
+      expect(p.frames, hasLength(kMaxAgentBatch));
+      expect(p.frames.first.positive, 'first');
+      expect(p.total, kMaxAgentBatch);
     });
 
     test('落盘再读回来一字不差;回带历史不带本机记账', () {
@@ -1235,6 +1335,27 @@ void main() {
       expect(find.text('2–3 tag'), findsOneWidget);
       expect(find.byType(DiffCount), findsNothing);
       expect(find.textContaining('生成了 2 tag'), findsNothing);
+    });
+
+    testWidgets('外层写第 1 张、变体写其余:条上也是一整组', (t) async {
+      await pump(
+        t,
+        const AssistantMsg(
+          id: 'm',
+          role: MsgRole.ai,
+          text: 'ok',
+          at: 0,
+          draw: DrawProposal(
+            positive: '1girl, smile',
+            variants: [
+              DrawProposal(positive: '1girl, crying, tears'),
+              DrawProposal(positive: '1girl, angry'),
+            ],
+          ),
+        ),
+      );
+      expect(find.text('生成了 3 个画面'), findsOneWidget);
+      expect(find.byType(DiffCount), findsNothing);
     });
 
     testWidgets('单个画面照旧:tag 数 + 增删', (t) async {
