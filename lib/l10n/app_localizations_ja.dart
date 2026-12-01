@@ -5645,6 +5645,48 @@ class AppLocalizationsJa extends AppLocalizations {
       'OpenAI 公式の推論モデル(o シリーズ、GPT-5)はこの API でのみ思考過程を返します。中継サービスや他社モデルの多くは従来の API のみ対応なので、オフのままにしてください';
 
   @override
+  String get epSafety => '安全設定';
+
+  @override
+  String get epSafetyDesc =>
+      '有害である可能性に応じて返答をブロックします。テキスト出力にのみ適用され、Gemini 組み込みのブロック(児童の安全など)はオフにできません';
+
+  @override
+  String get epSafetyAllOff => 'すべてオフ';
+
+  @override
+  String epSafetyOnN(int n) {
+    return '$n 件ブロック中';
+  }
+
+  @override
+  String get epSafetyReset => 'デフォルトに戻す';
+
+  @override
+  String get harmHarassment => 'ハラスメント';
+
+  @override
+  String get harmHate => 'ヘイト';
+
+  @override
+  String get harmSexual => '性的表現';
+
+  @override
+  String get harmDangerous => '危険なコンテンツ';
+
+  @override
+  String get blockOff => 'オフ';
+
+  @override
+  String get blockFew => '少量をブロック';
+
+  @override
+  String get blockSome => '一部をブロック';
+
+  @override
+  String get blockMost => 'ほとんどをブロック';
+
+  @override
   String get loopIntroForeground =>
       '按当前参数一张接一张地出图,种子留空就每张随机。中途出错会自动停下;生成期间请保持应用在前台,切到其他应用可能断开连接。';
 
