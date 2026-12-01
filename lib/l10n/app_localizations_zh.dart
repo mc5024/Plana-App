@@ -6532,4 +6532,31 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get usageScopeNote =>
       '全部会话算的是当前对话和历史里还留着的会话（最多 30 段）。删掉的会话、更新前的对话没有记录；接口没报用量的请求也不算在里面。';
+
+  @override
+  String get modelTabChat => '对话';
+
+  @override
+  String get modelTabImage => '出图';
+
+  @override
+  String get modelImageHint => '选了出图模型，发的话直接交给它画，不经过对话模型。';
+
+  @override
+  String get searchModels => '搜索模型';
+
+  @override
+  String get noMatchingModels => '没有匹配的模型';
+
+  @override
+  String get modelDegraded => '不稳';
+
+  @override
+  String get modelDown => '不可用';
+
+  @override
+  String get editEndpoint => '编辑接口';
+
+  @override
+  String get recommendedBadge => '推荐';
 }

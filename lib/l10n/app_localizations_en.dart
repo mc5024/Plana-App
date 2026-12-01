@@ -7107,4 +7107,32 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get usageScopeNote =>
       'All chats covers the current chat and the chats still kept in history (up to 30). Deleted chats and chats from before this update have no records, and requests whose API reported no usage aren\'t counted.';
+
+  @override
+  String get modelTabChat => 'Chat';
+
+  @override
+  String get modelTabImage => 'Image';
+
+  @override
+  String get modelImageHint =>
+      'With an image model selected, your message goes straight to it to draw, skipping the chat model.';
+
+  @override
+  String get searchModels => 'Search models';
+
+  @override
+  String get noMatchingModels => 'No matching models';
+
+  @override
+  String get modelDegraded => 'Unstable';
+
+  @override
+  String get modelDown => 'Down';
+
+  @override
+  String get editEndpoint => 'Edit endpoint';
+
+  @override
+  String get recommendedBadge => 'Recommended';
 }

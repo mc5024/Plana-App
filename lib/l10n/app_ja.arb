@@ -229,5 +229,24 @@
   "usageUnknownModel": "名前のないモデル",
   "usageEmptyTitle": "まだ使用量の記録がありません",
   "usageEmptyBody": "このバージョンから返信ごとに使用量を記録します。何回か話してからまた見てください。",
-  "usageScopeNote": "すべての会話には、現在の会話と履歴に残っている会話（最大 30 件）が含まれます。削除した会話やアップデート前の会話は記録されません。使用量を報告しなかったリクエストも含まれません。"
+  "usageScopeNote": "すべての会話には、現在の会話と履歴に残っている会話（最大 30 件）が含まれます。削除した会話やアップデート前の会話は記録されません。使用量を報告しなかったリクエストも含まれません。",
+
+  "modelTabChat": "会話",
+  "modelTabImage": "画像",
+  "modelImageHint": "画像モデルを選ぶと、メッセージは会話モデルを通さずそのまま画像生成に渡されます。",
+  "searchModels": "モデルを検索",
+  "noMatchingModels": "一致するモデルがありません",
+  "modelDegraded": "不安定",
+  "modelDown": "利用不可",
+  "editEndpoint": "エンドポイントを編集",
+  "recommendedBadge": "おすすめ",
+  "selectModel": "モデルを選択",
+  "planaBackend": "Plana Bot",
+  "freeModels": "無料モデル",
+  "addEndpoint": "エンドポイントを追加",
+  "incompleteTapToFix": "未入力の項目があります。タップして入力",
+  "notAvailableYet": "まだ利用できません",
+  "edit": "編集",
+  "retry": "再試行",
+  "close": "閉じる"
 }

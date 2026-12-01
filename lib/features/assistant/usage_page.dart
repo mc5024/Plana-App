@@ -231,9 +231,12 @@ class _Hero extends StatelessWidget {
         children: [
           Row(
             children: [
+              // 卡片本身就是 primaryContainer,形状再用它就隐身了:命中时反过来用实心主色
               ShapeIcon(
                 hit ? Icons.bolt_rounded : Icons.data_usage_rounded,
                 size: 32,
+                color: hit ? scheme.primary : null,
+                iconColor: hit ? scheme.onPrimary : null,
               ),
               const SizedBox(width: 10),
               Text(

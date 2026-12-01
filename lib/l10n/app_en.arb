@@ -1934,5 +1934,15 @@
   "usageUnknownModel": "Unnamed model",
   "usageEmptyTitle": "No usage yet",
   "usageEmptyBody": "Every reply records its usage from this version on. Send a few messages and check back.",
-  "usageScopeNote": "All chats covers the current chat and the chats still kept in history (up to 30). Deleted chats and chats from before this update have no records, and requests whose API reported no usage aren't counted."
+  "usageScopeNote": "All chats covers the current chat and the chats still kept in history (up to 30). Deleted chats and chats from before this update have no records, and requests whose API reported no usage aren't counted.",
+
+  "modelTabChat": "Chat",
+  "modelTabImage": "Image",
+  "modelImageHint": "With an image model selected, your message goes straight to it to draw, skipping the chat model.",
+  "searchModels": "Search models",
+  "noMatchingModels": "No matching models",
+  "modelDegraded": "Unstable",
+  "modelDown": "Down",
+  "editEndpoint": "Edit endpoint",
+  "recommendedBadge": "Recommended"
 }

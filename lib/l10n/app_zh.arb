@@ -2330,5 +2330,15 @@
   "usageUnknownModel": "未记名模型",
   "usageEmptyTitle": "还没有用量记录",
   "usageEmptyBody": "从这个版本起每条回复都会记下用量，发几句话再来看。",
-  "usageScopeNote": "全部会话算的是当前对话和历史里还留着的会话（最多 30 段）。删掉的会话、更新前的对话没有记录；接口没报用量的请求也不算在里面。"
+  "usageScopeNote": "全部会话算的是当前对话和历史里还留着的会话（最多 30 段）。删掉的会话、更新前的对话没有记录；接口没报用量的请求也不算在里面。",
+
+  "modelTabChat": "对话",
+  "modelTabImage": "出图",
+  "modelImageHint": "选了出图模型，发的话直接交给它画，不经过对话模型。",
+  "searchModels": "搜索模型",
+  "noMatchingModels": "没有匹配的模型",
+  "modelDegraded": "不稳",
+  "modelDown": "不可用",
+  "editEndpoint": "编辑接口",
+  "recommendedBadge": "推荐"
 }

@@ -11385,6 +11385,60 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'全部会话算的是当前对话和历史里还留着的会话（最多 30 段）。删掉的会话、更新前的对话没有记录；接口没报用量的请求也不算在里面。'**
   String get usageScopeNote;
+
+  /// No description provided for @modelTabChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'对话'**
+  String get modelTabChat;
+
+  /// No description provided for @modelTabImage.
+  ///
+  /// In zh, this message translates to:
+  /// **'出图'**
+  String get modelTabImage;
+
+  /// No description provided for @modelImageHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'选了出图模型，发的话直接交给它画，不经过对话模型。'**
+  String get modelImageHint;
+
+  /// No description provided for @searchModels.
+  ///
+  /// In zh, this message translates to:
+  /// **'搜索模型'**
+  String get searchModels;
+
+  /// No description provided for @noMatchingModels.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有匹配的模型'**
+  String get noMatchingModels;
+
+  /// No description provided for @modelDegraded.
+  ///
+  /// In zh, this message translates to:
+  /// **'不稳'**
+  String get modelDegraded;
+
+  /// No description provided for @modelDown.
+  ///
+  /// In zh, this message translates to:
+  /// **'不可用'**
+  String get modelDown;
+
+  /// No description provided for @editEndpoint.
+  ///
+  /// In zh, this message translates to:
+  /// **'编辑接口'**
+  String get editEndpoint;
+
+  /// No description provided for @recommendedBadge.
+  ///
+  /// In zh, this message translates to:
+  /// **'推荐'**
+  String get recommendedBadge;
 }
 
 class _AppLocalizationsDelegate
