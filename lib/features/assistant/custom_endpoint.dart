@@ -134,6 +134,35 @@ String normalizeEndpointBase(String raw, AgentApiFormat format) {
   return b.replaceAll(RegExp(r'/+$'), '');
 }
 
+/// Gemini 安全过滤的四个类别,和 AI Studio「Run safety settings」里那四项一致。
+/// 「公民诚信」那项官方已经不建议用了,不给。
+enum GeminiHarm {
+  harassment('HARM_CATEGORY_HARASSMENT'),
+  hate('HARM_CATEGORY_HATE_SPEECH'),
+  sexual('HARM_CATEGORY_SEXUALLY_EXPLICIT'),
+  dangerous('HARM_CATEGORY_DANGEROUS_CONTENT');
+
+  const GeminiHarm(this.api);
+
+  /// 请求体里的 `category`。
+  final String api;
+}
+
+/// 拦截阈值,从松到严;滑杆按这个次序排。名字照 AI Studio 的「Off / Block few /
+/// Block some / Block most」。`BLOCK_NONE` 不单给一档:和 OFF 效果一样,只在老模型
+/// 不认 OFF 时自动换上(见 `geminiSafetyRetry`)。
+enum GeminiBlock {
+  off('OFF'),
+  few('BLOCK_ONLY_HIGH'),
+  some('BLOCK_MEDIUM_AND_ABOVE'),
+  most('BLOCK_LOW_AND_ABOVE');
+
+  const GeminiBlock(this.api);
+
+  /// 请求体里的 `threshold`。
+  final String api;
+}
+
 class CustomEndpoint {
   const CustomEndpoint({
     required this.id,
@@ -147,6 +176,7 @@ class CustomEndpoint {
     this.apiPath = '',
     this.headers = const {},
     this.responses = false,
+    this.safety = const {},
   });
 
   final String id;
@@ -196,6 +226,24 @@ class CustomEndpoint {
   /// OpenAI 官方的推理模型(o 系、GPT-5)**只在这条接口上回思考摘要**。界面上挂在
   /// OpenAI 那段下面当一个开关,不单占一段:对用户来说它还是「OpenAI」。
   final bool responses;
+
+  /// Gemini 格式的安全过滤,只存不是「关闭」的那几项;没存的按关闭发。
+  /// 别的格式不用它。
+  final Map<GeminiHarm, GeminiBlock> safety;
+
+  /// [h] 这一类现在的阈值。
+  GeminiBlock safetyOf(GeminiHarm h) => safety[h] ?? GeminiBlock.off;
+
+  /// 四类都是「关闭」(默认)。
+  bool get safetyDefault =>
+      GeminiHarm.values.every((h) => safetyOf(h) == GeminiBlock.off);
+
+  /// 请求体里的 `safetySettings`:四类都带上,全关也照发 —— 不发的话老模型和
+  /// 有的中转会按它们自己的默认拦。
+  List<Map<String, String>> get geminiSafetySettings => [
+    for (final h in GeminiHarm.values)
+      {'category': h.api, 'threshold': safetyOf(h).api},
+  ];
 
   /// [builtIn] 叠上 [headers]。头名不分大小写,同名的以 [headers] 为准。
   Map<String, String> withHeaders(Map<String, String> builtIn) {
@@ -251,6 +299,7 @@ class CustomEndpoint {
     String? apiPath,
     Map<String, String>? headers,
     bool? responses,
+    Map<GeminiHarm, GeminiBlock>? safety,
   }) => CustomEndpoint(
     id: id,
     name: name ?? this.name,
@@ -263,6 +312,7 @@ class CustomEndpoint {
     apiPath: apiPath ?? this.apiPath,
     headers: headers ?? this.headers,
     responses: responses ?? this.responses,
+    safety: safety ?? this.safety,
   );
 
   Map<String, dynamic> toJson() => {
@@ -277,6 +327,11 @@ class CustomEndpoint {
     if (apiPath.isNotEmpty) 'apiPath': apiPath,
     if (headers.isNotEmpty) 'headers': headers,
     if (responses && format == AgentApiFormat.openai) 'responses': true,
+    if (format == AgentApiFormat.google && !safetyDefault)
+      'safety': {
+        for (final h in GeminiHarm.values)
+          if (safetyOf(h) != GeminiBlock.off) h.name: safetyOf(h).name,
+      },
   };
 
   static CustomEndpoint? fromJson(Object? e) {
@@ -319,6 +374,15 @@ class CustomEndpoint {
       responses:
           format == AgentApiFormat.openai &&
           (legacyResponses || e['responses'] == true),
+      safety: switch (e['safety']) {
+        final Map m when format == AgentApiFormat.google => {
+          for (final x in m.entries)
+            if (GeminiHarm.values.asNameMap()[x.key] case final h?)
+              if (GeminiBlock.values.asNameMap()[x.value] case final b?)
+                if (b != GeminiBlock.off) h: b,
+        },
+        _ => const {},
+      },
     );
   }
 }

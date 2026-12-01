@@ -12,6 +12,7 @@ import 'package:http_parser/http_parser.dart' show MediaType;
 import '../../../l10n/l10n.dart';
 import '../custom_endpoint.dart';
 import '../domain/agent_event.dart' show AgentFailure;
+import '../llm/gemini_provider.dart' show geminiSafetyRetry;
 import '../llm/llm_provider.dart' show LlmImage;
 import 'image_models.dart';
 
@@ -291,38 +292,50 @@ class GeminiImageClient implements ImageGenClient {
     ImageGenInput input, {
     required http.Client client,
   }) async {
-    final req = http.Request('POST', endpoint.forModel(model).chatUri)
-      ..headers.addAll(
-        endpoint.withHeaders({
-          'Content-Type': 'application/json',
-          'x-goog-api-key': endpoint.apiKey.trim(),
-        }),
-      )
-      ..bodyBytes = utf8.encode(
-        jsonEncode({
-          'contents': [
-            {
-              'role': 'user',
-              'parts': [
-                {'text': input.prompt},
-                for (final i in input.images)
-                  {
-                    'inlineData': {'mimeType': i.mime, 'data': i.data},
-                  },
-              ],
-            },
-          ],
-          'generationConfig': {
-            'responseModalities': ['TEXT', 'IMAGE'],
-            if (input.aspect.isNotEmpty || input.size.isNotEmpty)
-              'imageConfig': {
-                if (input.aspect.isNotEmpty) 'aspectRatio': input.aspect,
-                if (input.size.isNotEmpty) 'imageSize': input.size,
+    http.Request req(Map<String, dynamic> body) =>
+        http.Request('POST', endpoint.forModel(model).chatUri)
+          ..headers.addAll(
+            endpoint.withHeaders({
+              'Content-Type': 'application/json',
+              'x-goog-api-key': endpoint.apiKey.trim(),
+            }),
+          )
+          ..bodyBytes = utf8.encode(jsonEncode(body));
+    final first = <String, dynamic>{
+      'contents': [
+        {
+          'role': 'user',
+          'parts': [
+            {'text': input.prompt},
+            for (final i in input.images)
+              {
+                'inlineData': {'mimeType': i.mime, 'data': i.data},
               },
+          ],
+        },
+      ],
+      'generationConfig': {
+        'responseModalities': ['TEXT', 'IMAGE'],
+        if (input.aspect.isNotEmpty || input.size.isNotEmpty)
+          'imageConfig': {
+            if (input.aspect.isNotEmpty) 'aspectRatio': input.aspect,
+            if (input.size.isNotEmpty) 'imageSize': input.size,
           },
-        }),
-      );
-    final body = _json(await _send(client, req, _customTimeout));
+      },
+      'safetySettings': endpoint.geminiSafetySettings,
+    };
+    String raw;
+    try {
+      raw = await _send(client, req(first), _customTimeout);
+    } on AgentFailure catch (e) {
+      // 安全设置被拒(老模型不认 OFF 之类)换一份再发一次,和对话那边同一条规矩
+      final again = e.status == null
+          ? null
+          : geminiSafetyRetry(first, e.status!, e.message);
+      if (again == null) rethrow;
+      raw = await _send(client, req(again), _customTimeout);
+    }
+    final body = _json(raw);
     final texts = <String>[];
     if (body is Map && body['candidates'] is List) {
       for (final c in body['candidates'] as List) {

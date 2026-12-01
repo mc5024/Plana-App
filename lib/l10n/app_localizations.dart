@@ -9940,6 +9940,84 @@ abstract class AppLocalizations {
   /// **'OpenAI 官方的推理模型(o 系、GPT-5)只在这个接口上给思考过程。中转和别家模型大多只认老接口,保持关闭'**
   String get epUseResponsesDesc;
 
+  /// No description provided for @epSafety.
+  ///
+  /// In zh, this message translates to:
+  /// **'安全设置'**
+  String get epSafety;
+
+  /// No description provided for @epSafetyDesc.
+  ///
+  /// In zh, this message translates to:
+  /// **'按内容有害的可能性拦截回复,只管文字输出。Gemini 自带的硬性拦截(如未成年相关)关不掉'**
+  String get epSafetyDesc;
+
+  /// No description provided for @epSafetyAllOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部关闭'**
+  String get epSafetyAllOff;
+
+  /// No description provided for @epSafetyOnN.
+  ///
+  /// In zh, this message translates to:
+  /// **'{n} 项在拦'**
+  String epSafetyOnN(int n);
+
+  /// No description provided for @epSafetyReset.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复默认'**
+  String get epSafetyReset;
+
+  /// No description provided for @harmHarassment.
+  ///
+  /// In zh, this message translates to:
+  /// **'骚扰'**
+  String get harmHarassment;
+
+  /// No description provided for @harmHate.
+  ///
+  /// In zh, this message translates to:
+  /// **'仇恨言论'**
+  String get harmHate;
+
+  /// No description provided for @harmSexual.
+  ///
+  /// In zh, this message translates to:
+  /// **'色情内容'**
+  String get harmSexual;
+
+  /// No description provided for @harmDangerous.
+  ///
+  /// In zh, this message translates to:
+  /// **'危险内容'**
+  String get harmDangerous;
+
+  /// No description provided for @blockOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭'**
+  String get blockOff;
+
+  /// No description provided for @blockFew.
+  ///
+  /// In zh, this message translates to:
+  /// **'少量拦截'**
+  String get blockFew;
+
+  /// No description provided for @blockSome.
+  ///
+  /// In zh, this message translates to:
+  /// **'部分拦截'**
+  String get blockSome;
+
+  /// No description provided for @blockMost.
+  ///
+  /// In zh, this message translates to:
+  /// **'大量拦截'**
+  String get blockMost;
+
   /// No description provided for @loopIntroForeground.
   ///
   /// In zh, this message translates to:
