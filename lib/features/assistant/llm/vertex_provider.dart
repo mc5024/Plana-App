@@ -57,7 +57,16 @@ mixin VertexAccess on HttpLlmProvider {
     if (endpoint.vertexProject.isEmpty) {
       throw AgentFailure(l10nNow.vertexNoProject, retryable: false);
     }
-    return {'Authorization': 'Bearer ${await vertexAccessToken(cred, client)}'};
+    return {
+      'Authorization': 'Bearer ${await vertexAccessToken(cred, client)}',
+      // gcloud 用户凭据不自带项目:配额算到哪个项目要明说(Google 自家的库也按
+      // quota_project_id 带这个头),不然不含项目的请求(拉模型列表)会被拒。
+      // 服务账号的配额就算在它自己的项目上,不用带
+      if (cred.kind == VertexCredentialKind.authorizedUser)
+        'x-goog-user-project': cred.projectId.isNotEmpty
+            ? cred.projectId
+            : endpoint.vertexProject,
+    };
   }
 
   @override
