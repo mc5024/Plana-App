@@ -16,10 +16,14 @@ import '../../core/util/nai_tokenizer.dart';
 import '../../core/util/image_pick.dart';
 import '../gallery/gallery_state.dart';
 import '../gallery/widgets/gallery_grid_sheet.dart' show showGalleryPicker;
+import '../generate/display_names.dart'
+    show characterDisplayName, sectionDisplayName;
 import '../generate/generate_state.dart';
+import '../generate/models.dart' show GenerateState;
+import '../generate/prompt_sections.dart' show withMainRow;
 import '../generate/style_recipes.dart';
 import '../generate/widgets/common.dart'
-    show ExpandBody, confirmDialog, hintSnack, measureText, sharedAxisRoute;
+    show confirmDialog, hintSnack, measureText, sharedAxisRoute;
 import 'artist_models.dart';
 import 'public_tags.dart';
 import 'tag_library.dart';
@@ -119,7 +123,7 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
   );
 
   final int _cover = 0; // 封面槽(保存时排首位,发布传封面图)
-  bool _showNegative = false;
+  int _promptTab = 0; // 0 = 正向, 1 = 负面
   bool _validationVisible = false;
   bool _busy = false;
 
@@ -150,7 +154,6 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
   @override
   void initState() {
     super.initState();
-    _showNegative = _negative.text.trim().isNotEmpty;
     _lastNameOk = _nameOk;
     _lastPositiveOk = _positiveOk;
     // 仅在必填项空/非空状态切换时刷新保存与校验态，忽略光标与常规输入变动
@@ -228,10 +231,13 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
     );
   }
 
-  /// 点主按钮但必填未齐:把缺的字段描红。
+  /// 点主按钮但必填未齐:把缺的字段描红,正向缺失时切回正向面。
   bool _guardValidation() {
     if (_canSave) return false;
-    setState(() => _validationVisible = true);
+    setState(() {
+      _validationVisible = true;
+      if (!_positiveOk) _promptTab = 0;
+    });
     hintSnack(
       context,
       !_nameOk ? context.l10n.enterNameFirst : context.l10n.enterPromptFirst,
@@ -708,39 +714,149 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
     setState(() => _name.text = code);
   }
 
-  /// 导入:角色分类优先取启用的角色卡提示词,否则主提示词(对齐 web)。
-  (String label, VoidCallback run)? _importSource() {
-    final gen = ref.read(generateProvider);
-    if (widget.cat == TagCategory.character) {
-      final usable = [
-        for (final c in gen.characters)
-          if (c.enabled && c.positive.trim().isNotEmpty) c,
-      ];
-      if (usable.isNotEmpty) {
-        return (
-          context.l10n.importCharPrompt,
-          () => setState(() {
-            _positive.text = usable.first.positive.trim();
-            final neg = usable.first.negative.trim();
-            if (neg.isNotEmpty) {
-              _negative.text = neg;
-              _showNegative = true;
-            }
-          }),
+  static String _cleanPromptPiece(String s) =>
+      s.trim().replaceAll(RegExp(r'^[,，\s]+|[,，\s]+$'), '');
+
+  /// 收集创作页可导入的提示词分区与角色提示词(空项跳过)。
+  List<_CreatePromptItem> _collectCreatePromptItems(GenerateState gen) {
+    final l = context.l10n;
+    final items = <_CreatePromptItem>[];
+    if (gen.sections.isEmpty) {
+      final pos = gen.prompt.trim();
+      final neg = gen.negativePrompt.trim();
+      if (pos.isNotEmpty || neg.isNotEmpty) {
+        items.add(
+          _CreatePromptItem(
+            id: 'sec:main',
+            label: sectionDisplayName(l, '主体'),
+            positive: pos,
+            negative: neg,
+            enabled: true,
+            isCharacter: false,
+            isMainSection: true,
+          ),
+        );
+      }
+    } else {
+      var hasMain = false;
+      for (final s in withMainRow(gen.sections, gen.prompt)) {
+        if (s.isMain) {
+          hasMain = true;
+          final pos = gen.prompt.trim();
+          final neg = gen.negativePrompt.trim();
+          if (pos.isNotEmpty || neg.isNotEmpty) {
+            items.add(
+              _CreatePromptItem(
+                id: 'sec:main',
+                label: sectionDisplayName(l, s.name),
+                positive: pos,
+                negative: neg,
+                enabled: s.enabled,
+                isCharacter: false,
+                isMainSection: true,
+              ),
+            );
+          }
+        } else {
+          final pos = s.positive.trim();
+          final neg = s.negative.trim();
+          if (pos.isNotEmpty || neg.isNotEmpty) {
+            items.add(
+              _CreatePromptItem(
+                id: 'sec:${s.id}',
+                label: sectionDisplayName(l, s.name),
+                positive: pos,
+                negative: neg,
+                enabled: s.enabled,
+                isCharacter: false,
+                isArtistSection: s.artist,
+              ),
+            );
+          }
+        }
+      }
+      if (!hasMain && gen.negativePrompt.trim().isNotEmpty) {
+        items.add(
+          _CreatePromptItem(
+            id: 'sec:main',
+            label: sectionDisplayName(l, '主体'),
+            positive: '',
+            negative: gen.negativePrompt.trim(),
+            enabled: true,
+            isCharacter: false,
+            isMainSection: true,
+          ),
         );
       }
     }
-    if (gen.prompt.trim().isEmpty) return null;
-    return (
-      context.l10n.importMainPrompt,
-      () => setState(() {
-        _positive.text = gen.prompt.trim();
-        final neg = gen.negativePrompt.trim();
-        if (neg.isNotEmpty) {
-          _negative.text = neg;
-          _showNegative = true;
-        }
-      }),
+    for (final c in gen.characters) {
+      final pos = c.positive.trim();
+      final neg = c.negative.trim();
+      if (pos.isNotEmpty || neg.isNotEmpty) {
+        items.add(
+          _CreatePromptItem(
+            id: 'char:${c.id}',
+            label: characterDisplayName(l, c.name),
+            positive: pos,
+            negative: neg,
+            enabled: c.enabled,
+            isCharacter: true,
+          ),
+        );
+      }
+    }
+    return items;
+  }
+
+  static bool _hasCreatePromptItems(GenerateState gen) {
+    if (gen.prompt.trim().isNotEmpty || gen.negativePrompt.trim().isNotEmpty) {
+      return true;
+    }
+    for (final s in gen.sections) {
+      if (!s.isMain &&
+          (s.positive.trim().isNotEmpty || s.negative.trim().isNotEmpty)) {
+        return true;
+      }
+    }
+    for (final c in gen.characters) {
+      if (c.positive.trim().isNotEmpty || c.negative.trim().isNotEmpty) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// 打开创作页提示词选择面板:支持单选或多选分区与角色提示词,确认后按序合并。
+  Future<void> _importFromCreate() async {
+    final items = _collectCreatePromptItems(ref.read(generateProvider));
+    if (items.isEmpty) return;
+    final picked = await showModalBottomSheet<List<_CreatePromptItem>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _CreatePromptImportSheet(items: items, cat: widget.cat),
+    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+    final mergedPos = [
+      for (final it in picked) _cleanPromptPiece(it.positive),
+    ].where((s) => s.isNotEmpty).join(', ');
+    final mergedNeg = [
+      for (final it in picked) _cleanPromptPiece(it.negative),
+    ].where((s) => s.isNotEmpty).join(', ');
+    if (mergedPos.isEmpty && mergedNeg.isEmpty) return;
+    setState(() {
+      if (mergedPos.isNotEmpty) _positive.text = mergedPos;
+      if (mergedNeg.isNotEmpty) _negative.text = mergedNeg;
+      if (mergedPos.isNotEmpty) {
+        _promptTab = 0;
+      } else if (mergedNeg.isNotEmpty) {
+        _promptTab = 1;
+      }
+    });
+    hintSnack(
+      context,
+      context.l10n.promptImported,
+      icon: Icons.check_circle_outline,
     );
   }
 
@@ -905,6 +1021,59 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
     );
   }
 
+  // ---- 浮卡色阶与按钮样式 ----
+
+  /// 卡内 / 底栏次级按钮实底:浅色走凹槽灰,深色浮卡在卡片底上提亮一档以拉开与凹槽输入框的层级。
+  Color _softBtnBg(ColorScheme scheme) =>
+      context.skin.float && scheme.brightness == Brightness.dark
+      ? Color.alphaBlend(
+          scheme.onSurface.withValues(alpha: .08),
+          scheme.surfaceContainerLow,
+        )
+      : scheme.surfaceContainerHigh;
+
+  Color _primarySoftBg(ColorScheme scheme) => scheme.primary.withValues(
+    alpha: scheme.brightness == Brightness.dark ? .16 : .10,
+  );
+
+  Color _primarySoftBorder(ColorScheme scheme) => scheme.primary.withValues(
+    alpha: scheme.brightness == Brightness.dark ? .34 : .26,
+  );
+
+  Color _disabledBg(ColorScheme scheme) =>
+      scheme.onSurface.withValues(alpha: .10);
+
+  Color _disabledFg(ColorScheme scheme) =>
+      scheme.onSurface.withValues(alpha: .38);
+
+  ButtonStyle _softBtnStyle(
+    ColorScheme scheme, {
+    double height = 42,
+    double radius = 12,
+    EdgeInsetsGeometry padding = const EdgeInsets.symmetric(horizontal: 12),
+    Color? bg,
+    Color? fg,
+    BorderSide? side,
+    double fontSize = 14,
+    FontWeight fontWeight = FontWeight.w600,
+  }) => FilledButton.styleFrom(
+    elevation: 0,
+    shadowColor: Colors.transparent,
+    minimumSize: Size(0, height),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    padding: padding,
+    backgroundColor: bg ?? _softBtnBg(scheme),
+    foregroundColor: fg ?? scheme.onSurface,
+    disabledBackgroundColor: _softBtnBg(scheme),
+    disabledForegroundColor: _disabledFg(scheme),
+    side: side,
+    textStyle: context.texts.labelLarge!.copyWith(
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+    ),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
+  );
+
   // ---- build ----
 
   @override
@@ -919,7 +1088,7 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
             _header(scheme),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(14, 4, 14, 16),
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 18),
                 children: [
                   _card(child: _identityBody(scheme)),
                   _card(
@@ -935,9 +1104,9 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
                           _modelsRow(scheme),
                           Divider(
                             height: 1,
-                            indent: 14,
+                            indent: 46,
                             endIndent: 14,
-                            color: scheme.outlineVariant,
+                            color: scheme.outlineVariant.withValues(alpha: .35),
                           ),
                           _recipeRow(scheme),
                         ],
@@ -956,46 +1125,97 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
 
   Widget _header(ColorScheme scheme) {
     final isCreated = _edit?.origin == TagOrigin.created;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 6, 14, 4),
-      child: Row(
-        children: [
-          IconButton(
-            icon: const Icon(Icons.arrow_back),
-            onPressed: () => Navigator.pop(context),
-          ),
-          const SizedBox(width: 2),
-          // 新建时能换类别的话,标题就是选类别的入口
-          InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: _switchable ? _switchCategory : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    _isEdit
-                        ? context.l10n.editInCat(_def.label)
-                        : context.l10n.newInCat(_def.label),
-                    style: context.texts.titleMedium!.copyWith(
-                      fontWeight: FontWeight.w800,
+    final titleText = _isEdit
+        ? context.l10n.editInCat(_def.label)
+        : context.l10n.newInCat(_def.label);
+    final titleChip = _switchable
+        ? Lifted(
+            radius: BorderRadius.circular(21),
+            child: Material(
+              color: context.pageControlFill,
+              borderRadius: BorderRadius.circular(21),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: _switchCategory,
+                child: SizedBox(
+                  height: 42,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(13, 0, 9, 0),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(_def.icon, size: 18, color: scheme.primary),
+                        const SizedBox(width: 7),
+                        Flexible(
+                          child: Text(
+                            titleText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.texts.titleMedium!.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.keyboard_arrow_down,
+                          size: 20,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ],
                     ),
                   ),
-                  if (_switchable)
-                    Icon(
-                      Icons.keyboard_arrow_down,
-                      size: 20,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                ],
+                ),
+              ),
+            ),
+          )
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(_def.icon, size: 20, color: scheme.primary),
+              const SizedBox(width: 7),
+              Flexible(
+                child: Text(
+                  titleText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.texts.titleMedium!.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 6),
+      child: Row(
+        children: [
+          Lifted(
+            child: Material(
+              color: context.pageControlFill,
+              shape: const CircleBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => Navigator.pop(context),
+                child: SizedBox(
+                  width: 42,
+                  height: 42,
+                  child: Icon(
+                    Icons.arrow_back,
+                    size: 22,
+                    color: scheme.onSurface,
+                  ),
+                ),
               ),
             ),
           ),
+          const SizedBox(width: 10),
+          Flexible(child: titleChip),
           if (isCreated) ...[
             const SizedBox(width: 8),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
                 color: context.solidFill(scheme.primaryContainer),
                 borderRadius: BorderRadius.circular(9),
@@ -1011,19 +1231,18 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
           ],
           if (_locked) ...[
             const SizedBox(width: 8),
-            Icon(Icons.lock_outline, size: 15, color: scheme.onSurfaceVariant),
+            Icon(Icons.lock_outline, size: 16, color: scheme.onSurfaceVariant),
           ],
         ],
       ),
     );
   }
 
-  /// 字段卡:底色同创作页的卡(亮色是灰底上的白卡),卡里的输入框、小按钮
-  /// 那一档灰才分得出来;必填缺失且校验可见时描红。
+  /// 字段卡:白卡发丝边,必填缺失且校验可见时描红。
   Widget _card({
     required Widget child,
     bool errored = false,
-    EdgeInsets padding = const EdgeInsets.all(12),
+    EdgeInsets padding = const EdgeInsets.all(14),
   }) {
     final scheme = context.scheme;
     return AnimatedContainer(
@@ -1036,24 +1255,47 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: errored
-              ? scheme.error.withValues(alpha: .55)
+              ? scheme.error.withValues(alpha: .65)
               : context.skin.edge ?? Colors.transparent,
+          width: errored ? 1.2 : 1,
         ),
       ),
       child: child,
     );
   }
 
-  InputDecoration _fieldDeco(String hint) => InputDecoration(
-    isDense: true,
-    hintText: hint,
-    filled: true,
-    fillColor: context.scheme.surfaceContainerHigh,
-    border: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: BorderSide.none,
-    ),
-  );
+  InputDecoration _fieldDeco(String hint, {bool errored = false}) {
+    final scheme = context.scheme;
+    final darkFloat = context.skin.float && scheme.brightness == Brightness.dark;
+    final idleBorder = errored
+        ? BorderSide(color: scheme.error.withValues(alpha: .7))
+        : darkFloat && context.skin.edge != null
+        ? BorderSide(color: context.skin.edge!.withValues(alpha: .7))
+        : BorderSide.none;
+    return InputDecoration(
+      isDense: true,
+      hintText: hint,
+      filled: true,
+      fillColor: scheme.surfaceContainerHigh,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: idleBorder,
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: idleBorder,
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(
+          color: errored
+              ? scheme.error.withValues(alpha: .85)
+              : scheme.primary.withValues(alpha: .65),
+          width: 1.2,
+        ),
+      ),
+    );
+  }
 
   /// [shrink]:放不下时文字省略(调用处要给它有界宽度)。
   Widget _miniAction(
@@ -1067,77 +1309,33 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
       label,
       maxLines: shrink ? 1 : null,
       overflow: shrink ? TextOverflow.ellipsis : null,
-      style: context.texts.labelSmall!.copyWith(
+      style: context.texts.labelMedium!.copyWith(
         color: scheme.onSurfaceVariant,
-        fontWeight: FontWeight.w700,
+        fontWeight: FontWeight.w600,
       ),
     );
     return Padding(
       padding: const EdgeInsets.only(left: 6),
       child: Material(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(8),
+        color: _softBtnBg(scheme),
+        borderRadius: BorderRadius.circular(9),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 13, color: scheme.onSurfaceVariant),
-                const SizedBox(width: 4),
-                if (shrink) Flexible(child: text) else text,
-              ],
+          child: SizedBox(
+            height: 30,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 14, color: scheme.onSurfaceVariant),
+                  const SizedBox(width: 4),
+                  if (shrink) Flexible(child: text) else text,
+                ],
+              ),
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  /// 折叠小节头:chevron 旋转 + 标题 + 状态后缀(可选/已加 N 个)。
-  Widget _foldHeader({
-    required bool open,
-    required String title,
-    required String suffix,
-    required VoidCallback onTap,
-    List<Widget> actions = const [],
-  }) {
-    final scheme = context.scheme;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Row(
-          children: [
-            AnimatedRotation(
-              turns: open ? 0 : -0.25,
-              duration: Motion.fast,
-              child: Icon(
-                Icons.expand_more,
-                size: 17,
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(width: 5),
-            Text(
-              title,
-              style: context.texts.labelMedium!.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(width: 5),
-            Text(
-              suffix,
-              style: context.texts.labelSmall!.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            const Spacer(),
-            ...actions,
-          ],
         ),
       ),
     );
@@ -1211,35 +1409,54 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
       controller: _name,
       readOnly: _locked,
       style: context.texts.bodyLarge!.copyWith(fontWeight: FontWeight.w700),
-      decoration: _fieldDeco(context.l10n.name).copyWith(
+      decoration: _fieldDeco(context.l10n.name, errored: errored).copyWith(
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 14,
           vertical: 12,
         ),
-        enabledBorder: errored
-            ? OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(
-                  color: scheme.error.withValues(alpha: .7),
-                ),
-              )
-            : null,
         suffixIcon: widget.cat == TagCategory.artist && !_locked
             ? Padding(
-                padding: const EdgeInsets.only(right: 5),
-                child: FilledButton.tonalIcon(
-                  onPressed: _suggestCode,
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                padding: const EdgeInsets.only(right: 6),
+                child: Lifted(
+                  radius: BorderRadius.circular(10),
+                  child: Material(
+                    color: scheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(10),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: _suggestCode,
+                      child: SizedBox(
+                        height: 34,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.auto_awesome,
+                                size: 14,
+                                color: scheme.primary,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                context.l10n.numberLabel,
+                                style: context.texts.labelLarge!.copyWith(
+                                  fontSize: 13.5,
+                                  color: scheme.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                  icon: const Icon(Icons.auto_awesome, size: 13),
-                  label: Text(context.l10n.numberLabel),
                 ),
               )
             : null,
         suffixIconConstraints: const BoxConstraints(
-          minHeight: 32,
+          minHeight: 34,
           minWidth: 40,
         ),
       ),
@@ -1258,42 +1475,55 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
   /// 每颗都放得下「图标 + 文案」才带图标,否则整排只留文案。
   Widget _previewButtons() => LayoutBuilder(
     builder: (context, c) {
+      final scheme = context.scheme;
       final l = context.l10n;
       final n = _canGenerate ? 3 : 2;
-      final style = context.texts.labelLarge!;
+      final measureStyle = context.texts.labelLarge!.copyWith(
+        fontSize: 14,
+        fontWeight: FontWeight.w700,
+      );
+      final cellW = (c.maxWidth - 8 * (n - 1)) / n;
       final icons =
           [
             l.upload,
             l.gallery,
             if (_canGenerate) ...[l.generate, l.generating],
-          ].every(
-            (t) =>
-                measureText(context, t, style) <=
-                (c.maxWidth - 8 * (n - 1)) / n - 64,
-          );
-      final textOnly = icons
-          ? null
-          : const ButtonStyle(
-              padding: WidgetStatePropertyAll(
-                EdgeInsets.symmetric(horizontal: 8),
-              ),
-            );
+          ].every((t) => measureText(context, t, measureStyle) + 50 <= cellW);
+      final pad = EdgeInsets.symmetric(horizontal: icons ? 10 : 6);
+      final canGenNow = !_generating && _positive.text.trim().isNotEmpty;
+
       return Row(
         children: [
           Expanded(
-            child: OutlinedButton.icon(
+            child: FilledButton.icon(
               onPressed: _generating ? null : _pickImages,
-              style: textOnly,
-              icon: icons ? const Icon(Icons.upload_outlined, size: 16) : null,
+              style: _softBtnStyle(scheme, height: 42, radius: 12, padding: pad),
+              icon: icons
+                  ? Icon(
+                      Icons.upload_outlined,
+                      size: 17,
+                      color: _generating
+                          ? _disabledFg(scheme)
+                          : scheme.onSurfaceVariant,
+                    )
+                  : null,
               label: Text(l.upload, maxLines: 1, softWrap: false),
             ),
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: OutlinedButton.icon(
+            child: FilledButton.icon(
               onPressed: _generating ? null : _pickFromHistory,
-              style: textOnly,
-              icon: icons ? const Icon(Icons.history, size: 16) : null,
+              style: _softBtnStyle(scheme, height: 42, radius: 12, padding: pad),
+              icon: icons
+                  ? Icon(
+                      Icons.history,
+                      size: 17,
+                      color: _generating
+                          ? _disabledFg(scheme)
+                          : scheme.onSurfaceVariant,
+                    )
+                  : null,
               label: Text(l.gallery, maxLines: 1, softWrap: false),
             ),
           ),
@@ -1301,19 +1531,31 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
             const SizedBox(width: 8),
             Expanded(
               child: FilledButton.icon(
-                onPressed: _generating || _positive.text.trim().isEmpty
-                    ? null
-                    : () => _generateInto([0]),
-                style: textOnly,
+                onPressed: canGenNow ? () => _generateInto([0]) : null,
+                style: _softBtnStyle(
+                  scheme,
+                  height: 42,
+                  radius: 12,
+                  padding: pad,
+                  bg: _primarySoftBg(scheme),
+                  fg: scheme.primary,
+                  fontWeight: FontWeight.w700,
+                  side: canGenNow
+                      ? BorderSide(color: _primarySoftBorder(scheme))
+                      : BorderSide.none,
+                ),
                 icon: !icons
                     ? null
                     : _generating
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                    ? SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: _disabledFg(scheme),
+                        ),
                       )
-                    : const Icon(Icons.auto_fix_high_outlined, size: 16),
+                    : const Icon(Icons.auto_fix_high_outlined, size: 17),
                 label: Text(
                   _generating ? l.generating : l.generate,
                   maxLines: 1,
@@ -1328,28 +1570,36 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
   );
 
   Widget _promptBody(ColorScheme scheme) {
-    final import = _locked ? null : _importSource();
+    final hasCreateItems =
+        !_locked && ref.watch(generateProvider.select(_hasCreatePromptItems));
+    final darkFloat = context.skin.float && scheme.brightness == Brightness.dark;
+    final activeController = _promptTab == 0 ? _positive : _negative;
+    final posActive = _promptTab == 0;
+    final selFg = context.segLabel(scheme.primary);
+    final posFg = posActive ? selFg : scheme.onSurfaceVariant;
+    final negFg = !posActive ? selFg : scheme.onSurfaceVariant;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
+            const SkinIcon(Icons.subject),
+            const SizedBox(width: 9),
             Text(
               context.l10n.prompt,
-              style: context.texts.labelLarge!.copyWith(
-                fontWeight: FontWeight.w700,
+              style: context.texts.bodyLarge!.copyWith(
+                fontWeight: FontWeight.w600,
               ),
             ),
-            const SizedBox(width: 6),
-            _PromptTokenPill(controller: _positive),
-            if (import != null)
+            if (hasCreateItems)
               Expanded(
                 child: Align(
                   alignment: Alignment.centerRight,
                   child: _miniAction(
                     Icons.download_outlined,
-                    import.$1,
-                    import.$2,
+                    context.l10n.importToCreatePage,
+                    _importFromCreate,
                     shrink: true,
                   ),
                 ),
@@ -1360,81 +1610,185 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
               _miniAction(
                 Icons.content_paste,
                 context.l10n.paste,
-                () => _paste(_positive),
+                () => _paste(activeController),
               ),
           ],
         ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _positive,
-          readOnly: _locked,
-          maxLines: 8,
-          minLines: 4,
-          style: mono(context, size: 12.5).copyWith(height: 1.6),
-          decoration: _fieldDeco(context.l10n.exampleArtists),
+        const SizedBox(height: 10),
+        // 正向 / 负面左右滑块切换
+        SizedBox(
+          height: 40,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(12),
+              border: darkFloat && context.skin.edge != null
+                  ? Border.all(color: context.skin.edge!.withValues(alpha: .7))
+                  : null,
+            ),
+            child: Stack(
+              children: [
+                AnimatedAlign(
+                  alignment: posActive
+                      ? Alignment.centerLeft
+                      : Alignment.centerRight,
+                  duration: Motion.fast,
+                  curve: Motion.standard,
+                  child: FractionallySizedBox(
+                    widthFactor: 0.5,
+                    heightFactor: 1,
+                    child: Padding(
+                      padding: const EdgeInsets.all(3),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: context.segThumb,
+                          borderRadius: BorderRadius.circular(9),
+                          boxShadow: context.skin.float
+                              ? null
+                              : [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: .06),
+                                    blurRadius: 4,
+                                    offset: const Offset(0, 1),
+                                  ),
+                                ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => setState(() => _promptTab = 0),
+                        child: Center(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                context.l10n.positiveLabel,
+                                maxLines: 1,
+                                softWrap: false,
+                                style: context.texts.labelLarge!.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: posFg,
+                                ),
+                              ),
+                              _PromptTokenPill(
+                                controller: _positive,
+                                leadingGap: 5,
+                                color: posFg.withValues(alpha: .82),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => setState(() => _promptTab = 1),
+                        child: Center(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                context.l10n.negativeLabel,
+                                maxLines: 1,
+                                softWrap: false,
+                                style: context.texts.labelLarge!.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: negFg,
+                                ),
+                              ),
+                              _PromptTokenPill(
+                                controller: _negative,
+                                hideWhenEmpty: true,
+                                leadingGap: 5,
+                                color: negFg.withValues(alpha: .82),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         ),
-        const SizedBox(height: 6),
-        _foldHeader(
-          open: _showNegative,
-          title: context.l10n.negativePromptAlt,
-          suffix: '',
-          onTap: () => setState(() => _showNegative = !_showNegative),
-          actions: [
-            _PromptTokenPill(controller: _negative, hideWhenEmpty: true),
-            if (_showNegative && !_locked)
-              _miniAction(
-                Icons.content_paste,
-                context.l10n.paste,
-                () => _paste(_negative),
+        const SizedBox(height: 10),
+        IndexedStack(
+          index: _promptTab,
+          children: [
+            TextField(
+              controller: _positive,
+              readOnly: _locked,
+              maxLines: 8,
+              minLines: 5,
+              style: mono(context, size: 12.5).copyWith(height: 1.6),
+              decoration: _fieldDeco(
+                context.l10n.exampleArtists,
+                errored: _validationVisible && !_positiveOk,
               ),
-          ],
-        ),
-        ExpandBody(
-          expanded: _showNegative,
-          child: Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: TextField(
+            ),
+            TextField(
               controller: _negative,
               readOnly: _locked,
-              maxLines: 4,
-              minLines: 3,
+              maxLines: 8,
+              minLines: 5,
               style: mono(context, size: 12.5).copyWith(height: 1.6),
               decoration: _fieldDeco(context.l10n.exampleNegative),
             ),
-          ),
+          ],
         ),
       ],
     );
   }
 
-  /// 画风卡里的一行:标题 + 右侧数据值 / 按钮。
+  /// 画风卡里的一行:图标 + 标题 + 右侧数据值 / 按钮。
   Widget _row({
+    required IconData icon,
     required String title,
     required Widget trailing,
     VoidCallback? onTap,
-  }) => InkWell(
-    onTap: onTap,
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
-      child: SizedBox(
-        height: 40,
-        child: Row(
-          children: [
-            Text(
-              title,
-              style: context.texts.labelLarge!.copyWith(
-                fontWeight: FontWeight.w700,
+  }) {
+    final scheme = context.scheme;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 6, 12, 6),
+        child: SizedBox(
+          height: 44,
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 20,
+                color: context.skin.float
+                    ? scheme.primary
+                    : scheme.onSurfaceVariant,
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Align(alignment: Alignment.centerRight, child: trailing),
-            ),
-          ],
+              const SizedBox(width: 10),
+              Text(
+                title,
+                style: context.texts.bodyMedium!.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Align(alignment: Alignment.centerRight, child: trailing),
+              ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _rowValue(String text) {
     final scheme = context.scheme;
@@ -1451,7 +1805,8 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
             ),
           ),
         ),
-        Icon(Icons.chevron_right, size: 20, color: scheme.onSurfaceVariant),
+        const SizedBox(width: 2),
+        Icon(Icons.chevron_right, size: 20, color: scheme.outline),
       ],
     );
   }
@@ -1477,6 +1832,7 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
   );
 
   Widget _modelsRow(ColorScheme scheme) => _row(
+    icon: Icons.memory_outlined,
     title: context.l10n.applicableModels,
     onTap: _locked
         ? null
@@ -1495,25 +1851,30 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
     final r = _recipe;
     if (r == null) {
       return _row(
+        icon: Icons.tune,
         title: context.l10n.recommendedParams,
-        // 放不下「图标 + 文案」时只留文案
         trailing: LayoutBuilder(
           builder: (context, c) {
             final label = context.l10n.importToCreatePage;
+            final measureStyle = context.texts.labelLarge!.copyWith(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            );
             final icon =
-                measureText(context, label, context.texts.labelLarge!) + 64 <=
-                c.maxWidth;
-            return OutlinedButton.icon(
+                measureText(context, label, measureStyle) + 52 <= c.maxWidth;
+            return FilledButton.icon(
               onPressed: () => setState(
                 () => _recipe = recipeOf(ref.read(generateProvider).params),
               ),
-              style: icon
-                  ? null
-                  : const ButtonStyle(
-                      padding: WidgetStatePropertyAll(
-                        EdgeInsets.symmetric(horizontal: 12),
-                      ),
-                    ),
+              style: _softBtnStyle(
+                scheme,
+                height: 40,
+                radius: 11,
+                padding: EdgeInsets.symmetric(horizontal: icon ? 12 : 10),
+                bg: _primarySoftBg(scheme),
+                fg: scheme.primary,
+                side: BorderSide(color: _primarySoftBorder(scheme)),
+              ),
               icon: icon ? const Icon(Icons.download_outlined, size: 16) : null,
               label: Text(label, maxLines: 1, softWrap: false),
             );
@@ -1522,6 +1883,7 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
       );
     }
     return _row(
+      icon: Icons.tune,
       title: context.l10n.recommendedParams,
       onTap: () => _editSheet((context, changed) => _recipeBody(changed)),
       trailing: _rowValue(recipeBrief(r)),
@@ -1557,50 +1919,53 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
     } else {
       content = _emptySlotIcon(scheme);
     }
-    return Material(
-      color: scheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(11),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: _locked || generating
-            ? null
-            : () => s.filled ? _slotMenu() : _pickImages(),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            content,
-            if (generating)
-              Container(
-                color: scheme.scrim.withValues(alpha: .68),
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    if (_genProgress != null && _genProgress!.$2 > 0) ...[
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(3),
-                        child: LinearProgressIndicator(
-                          value: _genProgress!.$1 / _genProgress!.$2,
-                          minHeight: 5,
-                          backgroundColor: Colors.white24,
-                          color: scheme.primary,
+    return Lifted(
+      radius: BorderRadius.circular(12),
+      child: Material(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: _locked || generating
+              ? null
+              : () => s.filled ? _slotMenu() : _pickImages(),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              content,
+              if (generating)
+                Container(
+                  color: scheme.scrim.withValues(alpha: .68),
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (_genProgress != null && _genProgress!.$2 > 0) ...[
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(3),
+                          child: LinearProgressIndicator(
+                            value: _genProgress!.$1 / _genProgress!.$2,
+                            minHeight: 5,
+                            backgroundColor: Colors.white24,
+                            color: scheme.primary,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 7),
-                      Text(
-                        '${_genProgress!.$1} / ${_genProgress!.$2}',
-                        style: mono(context, size: 11, color: Colors.white),
-                      ),
-                    ] else
-                      const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2.5),
-                      ),
-                  ],
+                        const SizedBox(height: 7),
+                        Text(
+                          '${_genProgress!.$1} / ${_genProgress!.$2}',
+                          style: mono(context, size: 11, color: Colors.white),
+                        ),
+                      ] else
+                        const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2.5),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1615,12 +1980,13 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
           size: 26,
           color: scheme.outline,
         ),
-        const SizedBox(height: 3),
+        const SizedBox(height: 4),
         Text(
           context.l10n.tapToUpload,
           style: context.texts.labelSmall!.copyWith(
             color: scheme.outline,
-            fontSize: 10,
+            fontSize: 11,
+            fontWeight: FontWeight.w500,
           ),
         ),
       ],
@@ -1729,6 +2095,9 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
   Widget _recipeBody(VoidCallback changed) {
     final scheme = context.scheme;
     final r = _recipe;
+    final dangerBg = scheme.error.withValues(
+      alpha: scheme.brightness == Brightness.dark ? .16 : .10,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1738,8 +2107,7 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
             fontWeight: FontWeight.w700,
           ),
         ),
-        const SizedBox(height: 4),
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
         if (r != null)
           Container(
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -1753,12 +2121,17 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
         Row(
           children: [
             Expanded(
-              child: OutlinedButton.icon(
+              child: FilledButton.icon(
                 onPressed: () {
                   _recipe = recipeOf(ref.read(generateProvider).params);
                   changed();
                 },
-                icon: const Icon(Icons.download_outlined, size: 16),
+                style: _softBtnStyle(scheme, height: 42, radius: 11),
+                icon: Icon(
+                  Icons.download_outlined,
+                  size: 16,
+                  color: scheme.onSurfaceVariant,
+                ),
                 label: Text(
                   context.l10n.useCurrent,
                   maxLines: 1,
@@ -1768,12 +2141,19 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: OutlinedButton.icon(
+              child: FilledButton.icon(
                 onPressed: () {
                   _recipe = null;
                   changed();
                   Navigator.pop(context);
                 },
+                style: _softBtnStyle(
+                  scheme,
+                  height: 42,
+                  radius: 11,
+                  bg: dangerBg,
+                  fg: scheme.error,
+                ),
                 icon: const Icon(Icons.close, size: 16),
                 label: Text(
                   context.l10n.clearMeta,
@@ -1788,137 +2168,196 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
     );
   }
 
-  /// 编辑态管理动作行(平铺常驻,不藏菜单)。
+  /// 编辑态管理动作行(平铺常驻,不藏菜单)。压在页面背景上,浮卡下用白底发丝边。
   Widget _managementRow(ColorScheme scheme) {
     final origin = _edit!.origin;
+    final edge = context.skin.edge;
+    final pageBtnStyle = _softBtnStyle(
+      scheme,
+      height: 42,
+      radius: 12,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      bg: context.pageControlFill,
+      fg: scheme.onSurface,
+      side: edge == null ? null : BorderSide(color: edge),
+    );
+    final deleteBtnStyle = _softBtnStyle(
+      scheme,
+      height: 42,
+      radius: 12,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      bg: scheme.error.withValues(
+        alpha: scheme.brightness == Brightness.dark ? .16 : .10,
+      ),
+      fg: scheme.error,
+      side: BorderSide(color: scheme.error.withValues(alpha: .24)),
+    );
     final buttons = <Widget>[
       if (origin == TagOrigin.created) ...[
-        OutlinedButton.icon(
+        FilledButton.icon(
           onPressed: _busy ? null : _unpublish,
-          icon: const Icon(Icons.undo, size: 16),
+          style: pageBtnStyle,
+          icon: Icon(Icons.undo, size: 17, color: scheme.onSurfaceVariant),
           label: const Text('取消发布'),
         ),
-        OutlinedButton.icon(
+        FilledButton.icon(
           onPressed: _busy ? null : _transfer,
-          icon: const Icon(Icons.manage_accounts_outlined, size: 16),
+          style: pageBtnStyle,
+          icon: Icon(
+            Icons.manage_accounts_outlined,
+            size: 17,
+            color: scheme.onSurfaceVariant,
+          ),
           label: const Text('转让'),
         ),
       ],
       if (origin == TagOrigin.favorited)
-        OutlinedButton.icon(
+        FilledButton.icon(
           onPressed: _busy ? null : _saveAsCopy,
-          icon: const Icon(Icons.file_copy_outlined, size: 16),
+          style: pageBtnStyle,
+          icon: Icon(
+            Icons.file_copy_outlined,
+            size: 17,
+            color: scheme.onSurfaceVariant,
+          ),
           label: const Text('另存为本地副本'),
         ),
-      OutlinedButton.icon(
+      FilledButton.icon(
         onPressed: _busy ? null : _delete,
-        style: OutlinedButton.styleFrom(foregroundColor: scheme.error),
-        icon: const Icon(Icons.delete_outline, size: 16),
+        style: deleteBtnStyle,
+        icon: const Icon(Icons.delete_outline, size: 17),
         label: Text(context.l10n.delete),
       ),
     ];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 14, 2, 4),
+      padding: const EdgeInsets.fromLTRB(2, 12, 2, 4),
       child: Wrap(spacing: 10, runSpacing: 8, children: buttons),
     );
   }
 
   // ---- Footer ----
 
-  ButtonStyle _outStyle() => OutlinedButton.styleFrom(
-    minimumSize: const Size(0, 52),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+  Widget _secondaryBtn(
+    ColorScheme scheme, {
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+    required bool showIcon,
+  }) => FilledButton.icon(
+    onPressed: _busy ? null : onPressed,
+    style: _softBtnStyle(
+      scheme,
+      height: 52,
+      radius: 15,
+      fontSize: 15,
+      fontWeight: FontWeight.w700,
+      padding: EdgeInsets.symmetric(horizontal: showIcon ? 12 : 8),
+    ),
+    icon: showIcon
+        ? Icon(icon, size: 17, color: scheme.onSurfaceVariant)
+        : null,
+    label: Text(label, maxLines: 1, softWrap: false),
   );
+
+  /// 主按钮:必填未齐时切换为柔和禁用色但仍可点(触发校验描红),忙时真禁用。
+  Widget _primaryBtn(
+    ColorScheme scheme, {
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+    required bool showIcon,
+  }) {
+    final bg = _canSave ? scheme.primary : _disabledBg(scheme);
+    final fg = _canSave ? scheme.onPrimary : _disabledFg(scheme);
+    return FilledButton.icon(
+      onPressed: _busy ? null : onPressed,
+      style: FilledButton.styleFrom(
+        elevation: 0,
+        shadowColor: Colors.transparent,
+        minimumSize: const Size(0, 52),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: EdgeInsets.symmetric(horizontal: showIcon ? 12 : 8),
+        backgroundColor: bg,
+        foregroundColor: fg,
+        disabledBackgroundColor: _disabledBg(scheme),
+        disabledForegroundColor: _disabledFg(scheme),
+        textStyle: context.texts.labelLarge!.copyWith(
+          fontSize: 15,
+          fontWeight: FontWeight.w700,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+      ),
+      icon: !showIcon
+          ? null
+          : _busy
+          ? SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: fg),
+            )
+          : Icon(icon, size: 17),
+      label: Text(label, maxLines: 1, softWrap: false),
+    );
+  }
 
   Widget _footer(ColorScheme scheme) {
     final origin = _edit?.origin;
-    final List<Widget> children;
+    final ({IconData icon, String label, VoidCallback onPressed})? secondary;
+    final ({IconData icon, String label, VoidCallback onPressed}) primary;
+
     if (!_isEdit) {
-      children = _def.hasPublic
-          ? [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: _busy ? null : _saveLocal,
-                  style: _outStyle(),
-                  child: Text(context.l10n.saveLocal, maxLines: 1),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _primaryBtn(
-                  icon: Icons.public,
-                  label: context.l10n.saveAndPublish,
-                  onPressed: _publish,
-                ),
-              ),
-            ]
-          : [
-              Expanded(
-                child: _primaryBtn(
-                  icon: Icons.save_outlined,
-                  label: context.l10n.save,
-                  onPressed: _saveLocal,
-                ),
-              ),
-            ];
+      if (_def.hasPublic) {
+        secondary = (
+          icon: Icons.save_outlined,
+          label: context.l10n.saveLocal,
+          onPressed: _saveLocal,
+        );
+        primary = (
+          icon: Icons.public,
+          label: context.l10n.saveAndPublish,
+          onPressed: _publish,
+        );
+      } else {
+        secondary = null;
+        primary = (
+          icon: Icons.save_outlined,
+          label: context.l10n.save,
+          onPressed: _saveLocal,
+        );
+      }
     } else if (origin == TagOrigin.created) {
-      children = [
-        Expanded(
-          child: OutlinedButton.icon(
-            onPressed: _busy ? null : _saveAsCopy,
-            style: _outStyle(),
-            icon: const Icon(Icons.file_copy_outlined, size: 16),
-            label: const Text('存为本地副本'),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _primaryBtn(
-            icon: Icons.cloud_sync_outlined,
-            label: '保存并同步',
-            onPressed: _syncPublic,
-          ),
-        ),
-      ];
+      secondary = (
+        icon: Icons.file_copy_outlined,
+        label: '存为本地副本',
+        onPressed: _saveAsCopy,
+      );
+      primary = (
+        icon: Icons.cloud_sync_outlined,
+        label: '保存并同步',
+        onPressed: _syncPublic,
+      );
     } else if (_def.hasPublic && origin == TagOrigin.local) {
-      // 本地条目也该有发布的路。以前编辑态只有 created 给两个按钮,本地条目
-      // 只剩一个「保存修改」—— 想把攒好的本地 OC / 画风发出去,只能照着重新
-      // 建一条,原来那条还得手动删。版式与创建态对齐:左保存、右发布。
-      //
-      // 复用 [_publish] 是安全的:它用 `_buildEntry` 建条目,而 `_entryId` 在
-      // 编辑态就是原条目的 id,upsert 是原地把 origin 翻成 created + 补上
-      // publicId,不会多出一条。favorited 不给这个按钮 —— 那是别人的东西,
-      // 要改要发得先「存为本地副本」。
-      children = [
-        Expanded(
-          child: OutlinedButton(
-            onPressed: _busy ? null : _saveLocal,
-            style: _outStyle(),
-            child: Text(context.l10n.saveChanges, maxLines: 1),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _primaryBtn(
-            icon: Icons.public,
-            label: context.l10n.saveAndPublish,
-            onPressed: _publish,
-          ),
-        ),
-      ];
+      secondary = (
+        icon: Icons.save_outlined,
+        label: context.l10n.saveChanges,
+        onPressed: _saveLocal,
+      );
+      primary = (
+        icon: Icons.public,
+        label: context.l10n.saveAndPublish,
+        onPressed: _publish,
+      );
     } else {
-      children = [
-        Expanded(
-          child: _primaryBtn(
-            icon: Icons.save_outlined,
-            label: _locked
-                ? context.l10n.saveTagChanges
-                : context.l10n.saveChanges,
-            onPressed: _locked ? _saveTagsOnly : _saveLocal,
-          ),
-        ),
-      ];
+      secondary = null;
+      primary = (
+        icon: Icons.save_outlined,
+        label: _locked
+            ? context.l10n.saveTagChanges
+            : context.l10n.saveChanges,
+        onPressed: _locked ? _saveTagsOnly : _saveLocal,
+      );
     }
+
     return Docked(
       child: Material(
         color: context.raisedFill(scheme.surfaceContainer),
@@ -1926,43 +2365,61 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
           top: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-            child: Row(children: children),
+            child: LayoutBuilder(
+              builder: (context, c) {
+                final measureStyle = context.texts.labelLarge!.copyWith(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                );
+                if (secondary == null) {
+                  return SizedBox(
+                    width: double.infinity,
+                    child: _primaryBtn(
+                      scheme,
+                      icon: primary.icon,
+                      label: primary.label,
+                      onPressed: primary.onPressed,
+                      showIcon: true,
+                    ),
+                  );
+                }
+                final cellW = (c.maxWidth - 10) / 2;
+                final showIcons = [secondary.label, primary.label].every(
+                  (t) => measureText(context, t, measureStyle) + 54 <= cellW,
+                );
+                return Row(
+                  children: [
+                    Expanded(
+                      child: _secondaryBtn(
+                        scheme,
+                        icon: secondary.icon,
+                        label: secondary.label,
+                        onPressed: secondary.onPressed,
+                        showIcon: showIcons,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _primaryBtn(
+                        scheme,
+                        icon: primary.icon,
+                        label: primary.label,
+                        onPressed: primary.onPressed,
+                        showIcon: showIcons,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
           ),
         ),
-      ),
-    );
-  }
-
-  /// 主按钮:必填未齐时视觉禁用但可点(点了亮校验并展开缺失卡),忙时真禁用。
-  Widget _primaryBtn({
-    required IconData icon,
-    required String label,
-    required VoidCallback onPressed,
-  }) {
-    return Opacity(
-      opacity: _canSave ? 1 : .45,
-      child: FilledButton.icon(
-        onPressed: _busy ? null : onPressed,
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(0, 52),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-        ),
-        icon: _busy
-            ? const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : Icon(icon, size: 17),
-        label: Text(label, style: const TextStyle(fontWeight: FontWeight.w800)),
       ),
     );
   }
 }
 
-/// chip 选择器:已选实底 chip(点 × 移除)+ 一颗「+ [addLabel]」描边 chip。
+/// chip 选择器:已选柔和主色微底 chip(点 × 移除)+ 一颗凹槽底「+ [addLabel]」chip。
 /// 给了 [onAddTap] 就交给它(标签走池子面板),否则原地变内联输入
 /// (提交/失焦空则收起)。
 class _ChipPicker extends StatefulWidget {
@@ -2071,6 +2528,11 @@ class _ChipPickerState extends State<_ChipPicker> {
                         ),
                         IconButton(
                           visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 30,
+                            minHeight: 30,
+                          ),
                           icon: Icon(
                             Icons.add,
                             size: 17,
@@ -2085,7 +2547,6 @@ class _ChipPickerState extends State<_ChipPicker> {
                     scheme,
                     label: widget.addLabel,
                     leading: Icons.add,
-                    dashed: true,
                     onTap:
                         widget.onAddTap ??
                         () => setState(() => _creating = true),
@@ -2099,14 +2560,25 @@ class _ChipPickerState extends State<_ChipPicker> {
     ColorScheme scheme, {
     required String label,
     bool filled = false,
-    bool dashed = false,
     IconData? leading,
     IconData? trailing,
     VoidCallback? onTap,
   }) {
-    final fg = filled ? scheme.onPrimary : scheme.onSurfaceVariant;
+    final dark = scheme.brightness == Brightness.dark;
+    final bg = filled
+        ? scheme.primary.withValues(alpha: dark ? .16 : .10)
+        : context.skin.float && dark
+        ? Color.alphaBlend(
+            scheme.onSurface.withValues(alpha: .08),
+            scheme.surfaceContainerLow,
+          )
+        : scheme.surfaceContainerHigh;
+    final fg = filled ? scheme.primary : scheme.onSurfaceVariant;
+    final borderColor = filled
+        ? scheme.primary.withValues(alpha: dark ? .34 : .26)
+        : null;
     return Material(
-      color: filled ? scheme.primary : Colors.transparent,
+      color: bg,
       borderRadius: BorderRadius.circular(17),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -2114,14 +2586,11 @@ class _ChipPickerState extends State<_ChipPicker> {
         child: Container(
           height: 34,
           padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: filled
+          decoration: borderColor == null
               ? null
               : BoxDecoration(
                   borderRadius: BorderRadius.circular(17),
-                  border: Border.all(
-                    // Flutter 无原生虚线边框,「新建」以浅色实线近似
-                    color: dashed ? scheme.outline : scheme.outlineVariant,
-                  ),
+                  border: Border.all(color: borderColor),
                 ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -2133,7 +2602,7 @@ class _ChipPickerState extends State<_ChipPicker> {
               Text(
                 label,
                 style: context.texts.labelLarge!.copyWith(
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w600,
                   color: fg,
                 ),
               ),
@@ -2212,10 +2681,14 @@ class _PromptTokenPill extends ConsumerStatefulWidget {
   const _PromptTokenPill({
     required this.controller,
     this.hideWhenEmpty = false,
+    this.leadingGap = 0,
+    this.color,
   });
 
   final TextEditingController controller;
   final bool hideWhenEmpty;
+  final double leadingGap;
+  final Color? color;
 
   @override
   ConsumerState<_PromptTokenPill> createState() => _PromptTokenPillState();
@@ -2273,13 +2746,391 @@ class _PromptTokenPillState extends ConsumerState<_PromptTokenPill> {
     final tok = ref.watch(naiTokenizerProvider).value;
     final n = trimmed.isEmpty ? 0 : totalPromptTokens(tok, main: _text);
     final scheme = context.scheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(7),
+    final text = Text(
+      '$n',
+      maxLines: 1,
+      softWrap: false,
+      style: mono(
+        context,
+        size: 11.5,
+        color: widget.color ?? scheme.onSurfaceVariant,
       ),
-      child: Text('$n tokens', style: mono(context, size: 10.5)),
+    );
+    if (widget.leadingGap <= 0) return text;
+    return Padding(
+      padding: EdgeInsets.only(left: widget.leadingGap),
+      child: text,
+    );
+  }
+}
+
+/// 创作页的一条可导入提示词(主提示词分区或角色提示词)。
+class _CreatePromptItem {
+  const _CreatePromptItem({
+    required this.id,
+    required this.label,
+    required this.positive,
+    required this.negative,
+    required this.enabled,
+    required this.isCharacter,
+    this.isArtistSection = false,
+    this.isMainSection = false,
+  });
+
+  final String id;
+  final String label;
+  final String positive;
+  final String negative;
+  final bool enabled;
+  final bool isCharacter;
+  final bool isArtistSection;
+  final bool isMainSection;
+}
+
+/// 「导入创作页」提示词多选面板:列出所有非空提示词分区与角色提示词,
+/// 支持单选或多选后按列表顺序自动合并正负向。
+class _CreatePromptImportSheet extends StatefulWidget {
+  const _CreatePromptImportSheet({required this.items, required this.cat});
+
+  final List<_CreatePromptItem> items;
+  final TagCategory cat;
+
+  @override
+  State<_CreatePromptImportSheet> createState() =>
+      _CreatePromptImportSheetState();
+}
+
+class _CreatePromptImportSheetState extends State<_CreatePromptImportSheet> {
+  late final Set<String> _selected = _defaultSelection();
+
+  Set<String> _defaultSelection() {
+    final items = widget.items;
+    if (items.isEmpty) return {};
+    if (items.length == 1) return {items.first.id};
+    if (widget.cat == TagCategory.character) {
+      final firstChar = items
+          .where((e) => e.isCharacter && e.enabled)
+          .firstOrNull;
+      if (firstChar != null) return {firstChar.id};
+    } else if (widget.cat == TagCategory.artist) {
+      final artistSecs = [
+        for (final e in items)
+          if (e.isArtistSection && e.enabled) e.id,
+      ];
+      if (artistSecs.isNotEmpty) return artistSecs.toSet();
+    }
+    final mainOn = items
+        .where((e) => e.isMainSection && e.enabled)
+        .firstOrNull;
+    if (mainOn != null) return {mainOn.id};
+    final firstOn = items.where((e) => e.enabled).firstOrNull;
+    return {(firstOn ?? items.first).id};
+  }
+
+  void _toggle(String id) => setState(
+    () => _selected.contains(id) ? _selected.remove(id) : _selected.add(id),
+  );
+
+  void _toggleAll() {
+    setState(() {
+      if (_selected.length == widget.items.length) {
+        _selected.clear();
+      } else {
+        _selected
+          ..clear()
+          ..addAll(widget.items.map((e) => e.id));
+      }
+    });
+  }
+
+  void _confirm() {
+    final picked = [
+      for (final it in widget.items)
+        if (_selected.contains(it.id)) it,
+    ];
+    Navigator.pop(context, picked);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.scheme;
+    final l = context.l10n;
+    final dark = scheme.brightness == Brightness.dark;
+    final sections = [
+      for (final it in widget.items)
+        if (!it.isCharacter) it,
+    ];
+    final chars = [
+      for (final it in widget.items)
+        if (it.isCharacter) it,
+    ];
+    final allSelected = _selected.length == widget.items.length;
+    final softBg = context.skin.float && dark
+        ? Color.alphaBlend(
+            scheme.onSurface.withValues(alpha: .08),
+            scheme.surfaceContainerLow,
+          )
+        : scheme.surfaceContainerHigh;
+    final btnTextStyle = context.texts.labelLarge!.copyWith(
+      fontSize: 15,
+      fontWeight: FontWeight.w700,
+    );
+
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .82,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 12, 10, 6),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.download_outlined,
+                    size: 20,
+                    color: scheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      l.importToCreatePage,
+                      style: context.texts.titleMedium!.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (widget.items.length > 1)
+                    TextButton(
+                      onPressed: _toggleAll,
+                      child: Text(allSelected ? l.deselectAll : l.selectAll),
+                    ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                children: [
+                  if (sections.isNotEmpty) ...[
+                    _groupLabel(context, Icons.subject, l.prompt),
+                    for (var i = 0; i < sections.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 8),
+                      _itemTile(context, sections[i], softBg),
+                    ],
+                  ],
+                  if (sections.isNotEmpty && chars.isNotEmpty)
+                    const SizedBox(height: 14),
+                  if (chars.isNotEmpty) ...[
+                    _groupLabel(
+                      context,
+                      Icons.person_outline,
+                      l.characterPrompts,
+                    ),
+                    for (var i = 0; i < chars.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 8),
+                      _itemTile(context, chars[i], softBg),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () => Navigator.pop(context),
+                      style: FilledButton.styleFrom(
+                        elevation: 0,
+                        shadowColor: Colors.transparent,
+                        minimumSize: const Size(0, 48),
+                        backgroundColor: softBg,
+                        foregroundColor: scheme.onSurface,
+                        textStyle: btnTextStyle,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: Text(l.cancel, maxLines: 1, softWrap: false),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: _selected.isEmpty ? null : _confirm,
+                      style: FilledButton.styleFrom(
+                        elevation: 0,
+                        shadowColor: Colors.transparent,
+                        minimumSize: const Size(0, 48),
+                        textStyle: btnTextStyle,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: Text(
+                        _selected.length > 1
+                            ? '${l.importLabel} (${_selected.length})'
+                            : l.importLabel,
+                        maxLines: 1,
+                        softWrap: false,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _groupLabel(BuildContext context, IconData icon, String title) {
+    final scheme = context.scheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 2, 2, 8),
+      child: Row(
+        children: [
+          Icon(icon, size: 15, color: scheme.onSurfaceVariant),
+          const SizedBox(width: 6),
+          Text(
+            title,
+            style: context.texts.labelMedium!.copyWith(
+              color: scheme.onSurfaceVariant,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _itemTile(
+    BuildContext context,
+    _CreatePromptItem item,
+    Color softBg,
+  ) {
+    final scheme = context.scheme;
+    final dark = scheme.brightness == Brightness.dark;
+    final on = _selected.contains(item.id);
+    final preview = item.positive.isNotEmpty ? item.positive : item.negative;
+    final bg = on ? scheme.primary.withValues(alpha: dark ? .16 : .10) : softBg;
+    final borderColor = on
+        ? scheme.primary.withValues(alpha: dark ? .40 : .32)
+        : context.skin.float && dark && context.skin.edge != null
+        ? context.skin.edge!.withValues(alpha: .5)
+        : Colors.transparent;
+
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _toggle(item.id),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: borderColor),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: AnimatedContainer(
+                  duration: Motion.fast,
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: on ? scheme.primary : Colors.transparent,
+                    border: on
+                        ? null
+                        : Border.all(color: scheme.outline, width: 1.5),
+                  ),
+                  child: on
+                      ? Icon(Icons.check, size: 13, color: scheme.onPrimary)
+                      : null,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            item.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.texts.bodyMedium!.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: item.enabled
+                                  ? scheme.onSurface
+                                  : scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        if (!item.enabled) ...[
+                          const SizedBox(width: 6),
+                          Icon(
+                            Icons.power_settings_new,
+                            size: 14,
+                            color: scheme.outline,
+                          ),
+                        ],
+                        if (item.negative.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.surfaceContainerLow.withValues(
+                                alpha: .85,
+                              ),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              context.l10n.negativeLabel,
+                              style: context.texts.labelSmall!.copyWith(
+                                color: scheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      preview,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: mono(
+                        context,
+                        size: 12,
+                        weight: FontWeight.w500,
+                        color: scheme.onSurfaceVariant,
+                      ).copyWith(height: 1.4),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
