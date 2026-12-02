@@ -448,7 +448,9 @@ void main() {
           200,
         );
       });
+      // Vertex 的列表另有地址,见 vertex_test
       for (final f in AgentApiFormat.values) {
+        if (f == AgentApiFormat.vertex) continue;
         seen.clear();
         expect(await llmProviderFor(_ep(f)).listModels(client: c), ['x']);
         expect(seen.keys.single, 'http://api.test/v1/models');
@@ -461,6 +463,8 @@ void main() {
           case AgentApiFormat.anthropic:
             expect(h['x-api-key'], 'k');
             expect(h['anthropic-version'], isNotEmpty);
+          case AgentApiFormat.vertex:
+            break;
         }
       }
     });

@@ -261,5 +261,27 @@
   "notAvailableYet": "まだ利用できません",
   "edit": "編集",
   "retry": "再試行",
-  "close": "閉じる"
+  "close": "閉じる",
+
+  "vertexAuthField": "認証",
+  "vertexServiceAccount": "サービスアカウント",
+  "vertexAccountField": "アカウント",
+  "vertexProjectField": "プロジェクト",
+  "vertexLocationField": "リージョン",
+  "vertexProjectHint": "プロジェクト ID",
+  "vertexProjectHintExpress": "空欄なら Express モード",
+  "vertexRegions": "主なリージョン",
+  "vertexImportJson": "JSON ファイルを選択",
+  "vertexPasteJson": "JSON を貼り付け",
+  "vertexReplaceJson": "置き換え",
+  "vertexCredDesc": "サービスアカウントの鍵 JSON(IAM → サービスアカウント → 鍵 → 鍵を追加)。Vertex AI ユーザーのロールが必要です。gcloud ログインで作られる application_default_credentials.json も使えます。この端末の暗号化ストレージにのみ保存されます。",
+  "vertexCredBad": "この JSON は認識できません。サービスアカウントの鍵には client_email と private_key が必要です",
+  "vertexCredProject": "プロジェクト {project}",
+  "vertexKeyOnlyGemini": "Vertex の API キーは Gemini 専用です。Claude やオープンモデルにはサービスアカウントを使ってください",
+  "vertexModelsNote": "Gemini・Claude・オープンモデルを混在できます。claude で始まるものは Claude、「パブリッシャー/モデル」形式(例: deepseek-ai/deepseek-v3.2-maas)は OpenAI 互換エンドポイント、それ以外は Gemini として送ります",
+  "vertexNoCredential": "サービスアカウント JSON がまだインポートされていません",
+  "vertexNoProject": "プロジェクト ID が未入力です",
+  "vertexKeyNoList": "Vertex の API キーではモデル一覧を取得できません。モデル ID を直接入力してください(例: gemini-2.5-flash)",
+  "vertexTokenFailed": "サービスアカウントでアクセストークンを取得できませんでした:{error}",
+  "vertexBadPrivateKey": "認証情報 JSON の秘密鍵を読み取れません。鍵を再ダウンロードしてインポートし直してください"
 }

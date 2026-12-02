@@ -1,5 +1,6 @@
-/// 用户自填接口的三家格式共用的传输:发请求、收流、非流式回落、拉模型列表、连通测试。
-/// 各家只管地址、鉴权头、请求体和响应字段(见 openai / gemini / anthropic 三个实现)。
+/// 用户自填接口各家格式共用的传输:发请求、收流、非流式回落、拉模型列表、连通测试。
+/// 各家只管地址、鉴权头、请求体和响应字段(见 openai / gemini / anthropic 三个实现;
+/// Vertex 在这三个上面换地址和鉴权,见 vertex_provider)。
 library;
 
 import 'dart:async';
@@ -17,6 +18,7 @@ import 'gemini_provider.dart';
 import 'llm_provider.dart';
 import 'openai_provider.dart';
 import 'responses_provider.dart';
+import 'vertex_provider.dart';
 
 /// 这个接口按它的格式该用哪家实现。
 HttpLlmProvider llmProviderFor(CustomEndpoint e) => switch (e.format) {
@@ -24,6 +26,7 @@ HttpLlmProvider llmProviderFor(CustomEndpoint e) => switch (e.format) {
   AgentApiFormat.openai => OpenAiProvider(e),
   AgentApiFormat.google => GeminiProvider(e),
   AgentApiFormat.anthropic => AnthropicProvider(e),
+  AgentApiFormat.vertex => vertexProviderFor(e),
 };
 
 /// 两帧之间至少隔这么久。快的模型一秒吐几十个 token,每个都推一帧等于每秒几十次整块重建。
@@ -45,6 +48,11 @@ abstract class HttpLlmProvider implements LlmProvider {
 
   /// 这家必带的头(鉴权、版本)。对话和拉模型列表都带。
   Map<String, String> get authHeaders;
+
+  /// 发请求前拿鉴权头。多数接口就是 [authHeaders];要先换令牌的(Vertex 服务账号)
+  /// 在这里换。失败抛 `AgentFailure`。
+  Future<Map<String, String>> authHeadersFor(http.Client client) async =>
+      authHeaders;
 
   /// 请求体。带图的那条消息图在前、字在后,只发图时不塞空的文字段。
   Map<String, dynamic> requestBody(LlmRequest request, {required bool stream});
@@ -99,17 +107,18 @@ abstract class HttpLlmProvider implements LlmProvider {
     void Function(TokenUsage usage)? onUsage,
   }) async* {
     final uri = chatUri(stream: stream);
+    final body = requestBody(request, stream: stream);
+    final auth = await authHeadersFor(client);
     http.Request requestOf(Map<String, dynamic> body) =>
         http.Request('POST', uri)
           ..headers.addAll(
             endpoint.withHeaders({
               'Content-Type': 'application/json',
               'Accept': 'text/event-stream',
-              ...authHeaders,
+              ...auth,
             }),
           )
           ..bodyBytes = utf8.encode(jsonEncode(body));
-    final body = requestBody(request, stream: stream);
 
     final noReply = AgentFailure(
       l10nNow.modelNoReplyIn('${timeout?.inSeconds}'),
@@ -214,8 +223,13 @@ abstract class HttpLlmProvider implements LlmProvider {
       final http.Response resp;
       try {
         resp = await c
-            .get(modelsUri, headers: endpoint.withHeaders(authHeaders))
+            .get(
+              modelsUri,
+              headers: endpoint.withHeaders(await authHeadersFor(c)),
+            )
             .timeout(const Duration(seconds: 20));
+      } on AgentFailure {
+        rethrow;
       } catch (e) {
         throw AgentFailure('$e');
       }

@@ -120,11 +120,10 @@ List<ImageModelChoice> imageModelChoices(
           name: m,
           model: m,
           endpoint: e,
-          // OpenAI 的 Images 接口只有方 / 竖 / 横三档尺寸;Gemini 分辨率、比例都能给
-          sizes: e.format == AgentApiFormat.google ? kImageSizes : const [],
-          aspects: e.format == AgentApiFormat.google
-              ? kImageAspects
-              : const ['1:1', '2:3', '3:2'],
+          // OpenAI 的 Images 接口只有方 / 竖 / 横三档尺寸;Gemini(含 Vertex)分辨率、
+          // 比例都能给
+          sizes: e.speaksGemini ? kImageSizes : const [],
+          aspects: e.speaksGemini ? kImageAspects : const ['1:1', '2:3', '3:2'],
         ),
 ];
 

@@ -3,8 +3,11 @@
 ///
 /// 表单各栏都摆出来,一行一项、标签在左。点现成的服务替用户填好格式和地址,填完照样能改;
 /// 地址认得出是哪家就亮哪家,认不出亮「自定义」。一个接口下可以存多个模型,选择模型里各占
-/// 一行。名称、接口路径、请求头收在「高级设置」里,默认折起。Gemini 格式另有一段
+/// 一行。名称、接口路径、请求头收在「高级设置」里,默认折起。Gemini 和 Vertex 另有一段
 /// 「安全设置」(四类过滤各一根滑杆,默认全关),也默认折起。
+///
+/// Vertex 不填地址:换成「鉴权」(API Key / 服务账号)、「项目」「区域」三行,底下写出
+/// 实际请求的地址;服务账号那格导入 JSON 文件或粘贴,不让人对着一大段私钥手改。
 ///
 /// 「模型列表」免得手抄模型 id(抄错的表现是 404,中转上还常被包成别的错);拉不到也不拦着,
 /// 有些自建服务没有列表接口。「测试」用第一个模型发一条最短的对话,地址、Key、模型、格式
@@ -14,6 +17,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -39,6 +43,7 @@ import 'agent_model.dart'
         customModelKey;
 import 'custom_endpoint.dart';
 import 'llm/http_provider.dart' show llmProviderFor;
+import 'vertex.dart';
 import '../../l10n/l10n.dart';
 import '../../core/ui/expressive/button_group.dart';
 
@@ -419,11 +424,22 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
   /// OpenAI 格式走 Responses 报文。只在 OpenAI 格式下有意义,换走再换回来还记着。
   late bool _responses = _src?.responses ?? false;
 
-  /// Gemini 的安全过滤,只记不是「关闭」的。只在 Gemini 格式下有意义,换走再换回来还记着。
+  /// Gemini 的安全过滤,只记不是「关闭」的。只在 Gemini / Vertex 下有意义,换走再换回来还记着。
   late Map<GeminiHarm, GeminiBlock> _safety = {...?_src?.safety};
 
+  /// Vertex 的鉴权方式、项目、区域、凭据 JSON。只在 Vertex 格式下有意义,换走再换回来还记着。
+  late VertexAuth _vertexAuth = _src?.vertexAuth ?? VertexAuth.apiKey;
+  late final _project = TextEditingController(text: _src?.project ?? '');
+  late final _location = TextEditingController(text: _src?.location ?? '');
+  late String _credentials = _src?.credentials ?? '';
+
   late final _name = TextEditingController(text: _src?.name ?? '');
-  late final _base = TextEditingController(text: _src?.effectiveBase ?? '');
+  // Vertex 的地址是拼出来的,不进地址栏:换成别的格式时地址栏从空的开始
+  late final _base = TextEditingController(
+    text: _src?.format == AgentApiFormat.vertex
+        ? ''
+        : _src?.effectiveBase ?? '',
+  );
   final _baseFocus = FocusNode();
   late final _key = TextEditingController(text: _src?.apiKey ?? '');
   late final _path = TextEditingController(text: _src?.apiPath ?? '');
@@ -454,10 +470,16 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
   /// 测试 / 校验的结果,显示在按钮上面。改了任何一格就清掉,免得留着过期的「连接正常」。
   ({bool ok, String text})? _result;
 
-  /// 地址认得出的那一家;没填或认不出为 null。
-  EndpointPreset? get _preset => _base.text.trim().isEmpty
+  /// 地址认得出的那一家;没填或认不出为 null。Vertex 不看地址,恒为 Vertex。
+  EndpointPreset? get _preset => _vertex
+      ? kVertexPreset
+      : _base.text.trim().isEmpty
       ? null
       : endpointPresetOf(_format, normalizeEndpointBase(_base.text, _format));
+
+  bool get _vertex => _format == AgentApiFormat.vertex;
+
+  bool get _speaksGemini => _format == AgentApiFormat.google || _vertex;
 
   bool get _custom =>
       _preset == null && (_customPicked || _base.text.trim().isNotEmpty);
@@ -485,6 +507,8 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
     _headers,
     _modelInput,
     _imageInput,
+    _project,
+    _location,
   ];
 
   /// 打开时的样子,和它比出有没有改动。
@@ -537,30 +561,48 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
 
   CustomEndpoint _draft() {
     final models = _allModels;
+    final vertex = _vertex;
     return CustomEndpoint(
       id: _src?.id ?? _newId,
       name: _name.text.trim(),
       format: _format,
-      baseUrl: normalizeEndpointBase(_base.text, _format),
+      // Vertex 的地址由项目和区域拼,地址栏(藏着)里的留给换回别的格式时用
+      baseUrl: vertex ? '' : normalizeEndpointBase(_base.text, _format),
       apiKey: _key.text.trim(),
       model: models.firstOrNull ?? '',
       models: models,
       imageModels: _allImageModels,
-      apiPath: _path.text.trim(),
+      apiPath: vertex ? '' : _path.text.trim(),
       headers: parseHeaderLines(_headers.text).headers,
       responses: _format == AgentApiFormat.openai && _responses,
-      safety: _format == AgentApiFormat.google ? _safety : const {},
+      safety: _speaksGemini ? _safety : const {},
+      vertexAuth: vertex ? _vertexAuth : VertexAuth.apiKey,
+      project: vertex ? _project.text.trim() : '',
+      location: vertex ? _location.text.trim() : '',
+      credentials: vertex ? _credentials : '',
     );
   }
 
   /// 缺了什么就返回那句话,填齐了返回 null。请求头不合格时顺手展开高级设置。
   String? _missing({bool needModel = true}) {
-    final b = _base.text.trim();
-    if (b.isEmpty) return context.l10n.pickServiceOrUrl;
-    if (!RegExp(r'^https?://', caseSensitive: false).hasMatch(b)) {
-      return context.l10n.urlMustHttp;
+    if (_vertex) {
+      if (_vertexAuth == VertexAuth.apiKey) {
+        if (_key.text.trim().isEmpty) return context.l10n.noApiKeyYet;
+      } else {
+        if (_credentials.trim().isEmpty) return context.l10n.vertexNoCredential;
+        if (VertexCredential.tryParse(_credentials) == null) {
+          return context.l10n.vertexCredBad;
+        }
+        if (_draft().vertexProject.isEmpty) return context.l10n.vertexNoProject;
+      }
+    } else {
+      final b = _base.text.trim();
+      if (b.isEmpty) return context.l10n.pickServiceOrUrl;
+      if (!RegExp(r'^https?://', caseSensitive: false).hasMatch(b)) {
+        return context.l10n.urlMustHttp;
+      }
+      if (_key.text.trim().isEmpty) return context.l10n.noApiKeyYet;
     }
-    if (_key.text.trim().isEmpty) return context.l10n.noApiKeyYet;
     // 只填出图模型的也行:这个接口只拿来生成图片
     if (needModel && _allModels.isEmpty && _allImageModels.isEmpty) {
       return context.l10n.noModelYet;
@@ -575,7 +617,7 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
 
   void _fail(String text) => setState(() => _result = (ok: false, text: text));
 
-  /// 填好这家的格式和地址。
+  /// 填好这家的格式和地址。Vertex 不用地址栏,地址栏原样留着。
   void _pickPreset(EndpointPreset p) {
     if (p == _preset) return;
     Haptics.selection();
@@ -584,30 +626,107 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
       _customPicked = false;
       _result = null;
     });
-    _base.text = p.base;
+    if (p.format != AgentApiFormat.vertex) _base.text = p.base;
     _changed();
   }
 
-  /// 清掉认得出的地址,光标进地址栏自己填。
+  /// 清掉认得出的地址,光标进地址栏自己填。在 Vertex 上点的先换回 OpenAI 格式 ——
+  /// Vertex 没有地址栏。
   void _pickCustom() {
     Haptics.selection();
+    final wasVertex = _vertex;
     setState(() {
+      if (wasVertex) _format = AgentApiFormat.openai;
       _customPicked = true;
       _result = null;
     });
     if (_preset != null) _base.clear();
+    if (wasVertex) _changed();
     _baseFocus.requestFocus();
   }
 
-  /// 换格式。地址是原格式的官方地址时跟着换成新格式的官方地址。
+  /// 换格式。地址是原格式的官方地址时跟着换成新格式的官方地址。从 Vertex 换出去时看地址栏
+  /// 里藏着的那条:空的或是哪家的官方地址就换,自己填的中转地址留着。
   void _pickFormat(AgentApiFormat f) {
     Haptics.selection();
-    final official = _preset?.official ?? false;
+    final official = _vertex
+        ? _baseOfficialOrEmpty
+        : (_preset?.official ?? false);
     setState(() {
       _format = f;
       _result = null;
     });
-    if (official) _base.text = agentApiDefaultBase(f);
+    if (official && f != AgentApiFormat.vertex) {
+      _base.text = agentApiDefaultBase(f);
+    }
+    _changed();
+  }
+
+  bool get _baseOfficialOrEmpty {
+    String norm(String u) =>
+        u.trim().toLowerCase().replaceAll(RegExp(r'/+$'), '');
+    final b = norm(_base.text);
+    return b.isEmpty ||
+        AgentApiFormat.values.any((f) => norm(agentApiDefaultBase(f)) == b);
+  }
+
+  void _pickVertexAuth(VertexAuth a) {
+    if (a == _vertexAuth) return;
+    Haptics.selection();
+    setState(() {
+      _vertexAuth = a;
+      _result = null;
+    });
+    _changed();
+  }
+
+  /// 从文件导入凭据 JSON。
+  Future<void> _importCredentials() async {
+    FilePickerResult? res;
+    try {
+      res = await FilePicker.platform.pickFiles(
+        type: FileType.any,
+        withData: true,
+      );
+    } catch (_) {
+      return;
+    }
+    final bytes = res?.files.firstOrNull?.bytes;
+    if (bytes == null || !mounted) return;
+    String text;
+    try {
+      // 密钥文件两三 KB;太大的肯定不是
+      if (bytes.length > 64 * 1024) throw const FormatException();
+      text = utf8.decode(bytes);
+    } catch (_) {
+      return _fail(context.l10n.vertexCredBad);
+    }
+    _setCredentials(text);
+  }
+
+  Future<void> _pasteCredentials() async {
+    final t = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
+    if (t == null || t.isEmpty || !mounted) return;
+    _setCredentials(t);
+  }
+
+  void _setCredentials(String text) {
+    final cred = VertexCredential.tryParse(text);
+    if (cred == null) return _fail(context.l10n.vertexCredBad);
+    Haptics.selection();
+    setState(() {
+      _credentials = cred.raw;
+      _result = null;
+    });
+    _changed();
+  }
+
+  void _clearCredentials() {
+    Haptics.selection();
+    setState(() {
+      _credentials = '';
+      _result = null;
+    });
     _changed();
   }
 
@@ -706,9 +825,13 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
     });
     final draft = _draft();
     try {
-      // 只填了出图模型的不发对话,拉一次模型列表看通不通
+      // 只填了出图模型的不发对话,拉一次模型列表看通不通。Vertex 的 API Key 拉不了列表,
+      // 拿出图模型发一句话试(不要图片输出,不出图)
       final Duration took;
-      if (draft.allModels.isEmpty) {
+      if (draft.allModels.isEmpty && _vertex) {
+        took = await llmProviderFor(draft.forModel(draft.imageModels.first))
+            .ping();
+      } else if (draft.allModels.isEmpty) {
         final watch = Stopwatch()..start();
         await llmProviderFor(draft).listModels();
         took = watch.elapsed;
@@ -750,7 +873,6 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
-    final keyEmpty = _key.text.trim().isEmpty;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
       child: Column(
@@ -781,75 +903,39 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
               onSelectionChanged: (v) => _pickFormat(v.first),
             ),
           ),
-          _row(
-            context.l10n.urlField,
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _field(
-                  _base,
-                  focus: _baseFocus,
-                  hint: switch (_format) {
-                    AgentApiFormat.google => 'https://example.com/v1beta',
-                    _ => 'https://example.com/v1',
-                  },
-                  keyboard: TextInputType.url,
-                  suffix: _pasteBtn(_base),
-                ),
-                // 自定义地址下面写出实际请求的地址:贴了整条对话地址、少了 /v1 这类错
-                // 一眼看得出
-                if (_custom && _base.text.trim().isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 4, 0, 0),
-                    child: Text(
-                      '${_draft().chatUri}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: mono(
-                        context,
-                        size: 11,
-                        weight: FontWeight.w500,
-                      ).copyWith(color: scheme.outline),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          _row(
-            'Key',
-            _field(
-              _key,
-              obscure: _obscureKey,
-              keyboard: TextInputType.visiblePassword,
-              suffix: Row(
-                mainAxisSize: MainAxisSize.min,
+          if (_vertex)
+            ..._vertexRows()
+          else ...[
+            _row(
+              context.l10n.urlField,
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _pasteBtn(_key),
-                  if (keyEmpty && _preset != null)
-                    IconButton(
-                      onPressed: () => _openKeyPage(_preset!.keyUrl),
-                      icon: const Icon(Icons.open_in_new, size: 20),
-                      tooltip: context.l10n.getKey,
-                      color: scheme.primary,
-                    )
-                  else
-                    IconButton(
-                      onPressed: () =>
-                          setState(() => _obscureKey = !_obscureKey),
-                      icon: Icon(
-                        _obscureKey ? Icons.visibility : Icons.visibility_off,
-                        size: 20,
-                      ),
-                      tooltip: _obscureKey
-                          ? context.l10n.show
-                          : context.l10n.hide,
-                      color: scheme.onSurfaceVariant,
-                    ),
+                  _field(
+                    _base,
+                    focus: _baseFocus,
+                    hint: switch (_format) {
+                      AgentApiFormat.google => 'https://example.com/v1beta',
+                      _ => 'https://example.com/v1',
+                    },
+                    keyboard: TextInputType.url,
+                    suffix: _pasteBtn(_base),
+                  ),
+                  // 自定义地址下面写出实际请求的地址:贴了整条对话地址、少了 /v1 这类错
+                  // 一眼看得出
+                  if (_custom && _base.text.trim().isNotEmpty)
+                    _uriNote('${_draft().chatUri}'),
                 ],
               ),
             ),
+            _keyRow(),
+          ],
+          _modelsRow(
+            context.l10n.modelField,
+            note: _vertex && _vertexAuth == VertexAuth.serviceAccount
+                ? context.l10n.vertexModelsNote
+                : null,
           ),
-          _modelsRow(context.l10n.modelField),
           if (_format != AgentApiFormat.anthropic)
             _modelsRow(context.l10n.imageModelField, image: true),
           _advancedHeader(),
@@ -871,17 +957,18 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
                         ),
                       ),
                       // 中转改路径是常事;Gemini 那条还得把模型名写进路径,所以给了
-                      // {model} 占位
-                      _row(
-                        context.l10n.pathField,
-                        _field(
-                          _path,
-                          hint: _draft().responses
-                              ? '/responses'
-                              : agentApiDefaultPath(_format),
-                          keyboard: TextInputType.url,
+                      // {model} 占位。Vertex 的路径按模型拼,不给改
+                      if (!_vertex)
+                        _row(
+                          context.l10n.pathField,
+                          _field(
+                            _path,
+                            hint: _draft().responses
+                                ? '/responses'
+                                : agentApiDefaultPath(_format),
+                            keyboard: TextInputType.url,
+                          ),
                         ),
-                      ),
                       // Responses 是 OpenAI 那段底下的一个开关,不单占一段
                       if (_format == AgentApiFormat.openai)
                         SwitchListTile(
@@ -911,7 +998,7 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
                   )
                 : const SizedBox(width: double.infinity),
           ),
-          if (_format == AgentApiFormat.google) ...[
+          if (_speaksGemini) ...[
             _foldHeader(
               icon: Icons.shield_outlined,
               title: context.l10n.epSafety,
@@ -987,8 +1074,279 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
     onSelected: (_) => onTap(),
   );
 
+  /// 实际请求地址那一小行(等宽、淡色),挂在地址 / 区域底下。
+  Widget _uriNote(String uri) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 4, 0, 0),
+    child: Text(
+      uri,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: mono(
+        context,
+        size: 11,
+        weight: FontWeight.w500,
+      ).copyWith(color: context.scheme.outline),
+    ),
+  );
+
+  /// 小字说明,挂在一格底下。
+  Widget _note(String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 6, 0, 0),
+    child: Text(
+      text,
+      style: context.texts.labelSmall!.copyWith(
+        color: context.scheme.outline,
+        height: 1.4,
+      ),
+    ),
+  );
+
+  /// API Key 那一格。没填时尾巴上是「获取 Key」,填了换成显示 / 隐藏。
+  Widget _keyRow({String? note}) {
+    final scheme = context.scheme;
+    final keyEmpty = _key.text.trim().isEmpty;
+    final field = _field(
+      _key,
+      obscure: _obscureKey,
+      keyboard: TextInputType.visiblePassword,
+      suffix: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _pasteBtn(_key),
+          if (keyEmpty && _preset != null)
+            IconButton(
+              onPressed: () => _openKeyPage(_preset!.keyUrl),
+              icon: const Icon(Icons.open_in_new, size: 20),
+              tooltip: context.l10n.getKey,
+              color: scheme.primary,
+            )
+          else
+            IconButton(
+              onPressed: () => setState(() => _obscureKey = !_obscureKey),
+              icon: Icon(
+                _obscureKey ? Icons.visibility : Icons.visibility_off,
+                size: 20,
+              ),
+              tooltip: _obscureKey ? context.l10n.show : context.l10n.hide,
+              color: scheme.onSurfaceVariant,
+            ),
+        ],
+      ),
+    );
+    return _row(
+      'Key',
+      note == null
+          ? field
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [field, _note(note)],
+            ),
+    );
+  }
+
+  /// Vertex 的几行:鉴权、Key 或服务账号、项目、区域(底下写出实际请求的地址)。
+  List<Widget> _vertexRows() {
+    final sa = _vertexAuth == VertexAuth.serviceAccount;
+    final draft = _draft();
+    final cred = draft.vertexCredential;
+    // 还没加模型时地址里写个占位,看得出模型名放在哪
+    final sample = [...draft.allModels, ...draft.imageModels].firstOrNull;
+    final uri = sample == null
+        ? '${draft.forModel('MODEL_ID').chatUri}'.replaceFirst(
+            'MODEL_ID',
+            '{model}',
+          )
+        : '${draft.forModel(sample).chatUri}';
+    return [
+      _row(
+        context.l10n.vertexAuthField,
+        top: 12,
+        ButtonGroup<VertexAuth>(
+          segments: [
+            const ButtonSegment(
+              value: VertexAuth.apiKey,
+              label: Text('API Key'),
+            ),
+            ButtonSegment(
+              value: VertexAuth.serviceAccount,
+              label: Text(context.l10n.vertexServiceAccount),
+            ),
+          ],
+          selected: {_vertexAuth},
+          showSelectedIcon: false,
+          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+          onSelectionChanged: (v) => _pickVertexAuth(v.first),
+        ),
+      ),
+      AnimatedSize(
+        duration: Motion.medium,
+        curve: Motion.emphasized,
+        alignment: Alignment.topCenter,
+        child: AnimatedSwitcher(
+          duration: Motion.fast,
+          child: KeyedSubtree(
+            key: ValueKey(sa),
+            child: sa
+                ? _accountRow(cred)
+                : _keyRow(note: context.l10n.vertexKeyOnlyGemini),
+          ),
+        ),
+      ),
+      _row(
+        context.l10n.vertexProjectField,
+        _field(
+          _project,
+          hint: !sa
+              ? context.l10n.vertexProjectHintExpress
+              : (cred?.projectId.isNotEmpty ?? false)
+              ? cred!.projectId
+              : context.l10n.vertexProjectHint,
+          keyboard: TextInputType.url,
+        ),
+      ),
+      _row(
+        context.l10n.vertexLocationField,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _field(
+              _location,
+              hint: kVertexDefaultLocation,
+              keyboard: TextInputType.url,
+              suffix: PopupMenuButton<String>(
+                tooltip: context.l10n.vertexRegions,
+                icon: Icon(
+                  Icons.public,
+                  size: 20,
+                  color: context.scheme.onSurfaceVariant,
+                ),
+                onSelected: (v) {
+                  Haptics.selection();
+                  _location.text = v;
+                },
+                itemBuilder: (_) => [
+                  for (final l in kVertexLocations)
+                    PopupMenuItem(
+                      value: l,
+                      height: 40,
+                      child: Text(l, style: mono(context, size: 13)),
+                    ),
+                ],
+              ),
+            ),
+            _uriNote(uri),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  /// 服务账号那一格。导入了:一行认得出的(邮箱、项目)+ 换一份 / 移除;没导入:
+  /// 选文件 / 粘贴两个按钮 + 一段说明哪里拿。
+  Widget _accountRow(VertexCredential? cred) {
+    final scheme = context.scheme;
+    if (cred != null) {
+      return _row(
+        context.l10n.vertexAccountField,
+        top: 18,
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 6, 2, 6),
+          decoration: BoxDecoration(
+            color: context.skin.float
+                ? scheme.surfaceContainerHigh
+                : scheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.verified_user_outlined,
+                size: 18,
+                color: scheme.primary,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      cred.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mono(context, size: 12, weight: FontWeight.w600),
+                    ),
+                    if (cred.projectId.isNotEmpty)
+                      Text(
+                        context.l10n.vertexCredProject(cred.projectId),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.texts.labelSmall!.copyWith(
+                          color: scheme.outline,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              IconButton(
+                onPressed: _importCredentials,
+                icon: const Icon(Icons.swap_horiz, size: 20),
+                tooltip: context.l10n.vertexReplaceJson,
+                color: scheme.onSurfaceVariant,
+              ),
+              IconButton(
+                onPressed: _clearCredentials,
+                icon: const Icon(Icons.close, size: 20),
+                tooltip: context.l10n.remove,
+                color: scheme.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return _row(
+      context.l10n.vertexAccountField,
+      top: 13,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: _importCredentials,
+                  icon: const Icon(Icons.upload_file, size: 18),
+                  label: Text(
+                    context.l10n.vertexImportJson,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton(
+                onPressed: _pasteCredentials,
+                icon: const Icon(Icons.content_paste, size: 20),
+                tooltip: context.l10n.vertexPasteJson,
+                color: scheme.onSurfaceVariant,
+              ),
+              IconButton(
+                onPressed: () => _openKeyPage(kVertexServiceAccountUrl),
+                icon: const Icon(Icons.open_in_new, size: 20),
+                tooltip: context.l10n.getKey,
+                color: scheme.primary,
+              ),
+            ],
+          ),
+          _note(context.l10n.vertexCredDesc),
+        ],
+      ),
+    );
+  }
+
   /// 模型那一格:已添加的一排可删的芯片 + 手填 / 从列表选。[image] = 出图模型。
-  Widget _modelsRow(String label, {bool image = false}) {
+  /// [note] 是挂在底下的一句小字。
+  Widget _modelsRow(String label, {bool image = false, String? note}) {
     final scheme = context.scheme;
     final list = _listOf(image);
     final input = _inputOf(image);
@@ -1050,6 +1408,7 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
               ],
             ),
           ),
+          if (note != null) _note(note),
         ],
       ),
     );
@@ -1089,7 +1448,7 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
     final headers = parseHeaderLines(_headers.text).headers.length;
     final summary = [
       if (_name.text.trim().isNotEmpty) context.l10n.name,
-      if (_path.text.trim().isNotEmpty) context.l10n.pathField,
+      if (!_vertex && _path.text.trim().isNotEmpty) context.l10n.pathField,
       if (headers > 0) context.l10n.headersN(headers),
       if (_format == AgentApiFormat.openai && _responses) 'Responses',
     ].join(' · ');
