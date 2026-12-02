@@ -5512,7 +5512,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get contextTurns => '上下文轮数';
 
   @override
-  String get contextTurnsDesc => '每次发送带上最近几轮对话';
+  String get contextTurnsDesc => '每次发送最多带上最近几轮对话';
 
   @override
   String get failRetries => '失败重试';
@@ -6452,4 +6452,152 @@ class AppLocalizationsZh extends AppLocalizations {
   String stPrevPtsToday(String n) {
     return '昨天 $n';
   }
+
+  @override
+  String usageCacheHit(String pct) {
+    return '缓存命中 $pct';
+  }
+
+  @override
+  String get usageCacheWritten => '已写入缓存';
+
+  @override
+  String get usageCacheMiss => '没命中缓存';
+
+  @override
+  String usageInput(String n) {
+    return '输入 $n';
+  }
+
+  @override
+  String usageOutput(String n) {
+    return '输出 $n';
+  }
+
+  @override
+  String usageSecs(String s) {
+    return '$s 秒';
+  }
+
+  @override
+  String usageRequests(int n) {
+    return '请求 $n 次';
+  }
+
+  @override
+  String usageRequestN(int n) {
+    return '第 $n 次';
+  }
+
+  @override
+  String usageCacheRead(String n) {
+    return '缓存读取 $n';
+  }
+
+  @override
+  String usageCacheWrite(String n) {
+    return '写入缓存 $n';
+  }
+
+  @override
+  String usageFresh(String n) {
+    return '全价 $n';
+  }
+
+  @override
+  String usageThinking(String n) {
+    return '其中思考 $n';
+  }
+
+  @override
+  String get usageNotReported => '这个模型的接口没在回复里报用量,看不出有没有命中缓存。';
+
+  @override
+  String get usageTitle => '用量与缓存';
+
+  @override
+  String get usageNavDesc => '这个会话和全部会话用了多少 token、缓存命中多少';
+
+  @override
+  String get usageOpen => '会话用量';
+
+  @override
+  String get usageThisChat => '这个会话';
+
+  @override
+  String get usageAllChats => '全部会话';
+
+  @override
+  String get usageHitLabel => '缓存命中';
+
+  @override
+  String usageHitSub(String input, String read) {
+    return '输入 $input 里有 $read 走了缓存';
+  }
+
+  @override
+  String get usageInputLabel => '输入';
+
+  @override
+  String get usageOutputLabel => '输出';
+
+  @override
+  String get usageRequestsLabel => '请求';
+
+  @override
+  String usageTimesN(int n) {
+    return '$n 次';
+  }
+
+  @override
+  String get usageUnreportedLabel => '没报用量';
+
+  @override
+  String get usageByModel => '按模型';
+
+  @override
+  String get usageByChat => '各会话';
+
+  @override
+  String get usageCurrentChat => '当前';
+
+  @override
+  String get usageUnknownModel => '未记名模型';
+
+  @override
+  String get usageEmptyTitle => '还没有用量记录';
+
+  @override
+  String get usageEmptyBody => '从这个版本起每条回复都会记下用量，发几句话再来看。';
+
+  @override
+  String get usageScopeNote =>
+      '全部会话算的是当前对话和历史里还留着的会话（最多 30 段）。删掉的会话、更新前的对话没有记录；接口没报用量的请求也不算在里面。';
+
+  @override
+  String get modelTabChat => '对话';
+
+  @override
+  String get modelTabImage => '出图';
+
+  @override
+  String get modelImageHint => '选了出图模型，发的话直接交给它画，不经过对话模型。';
+
+  @override
+  String get searchModels => '搜索模型';
+
+  @override
+  String get noMatchingModels => '没有匹配的模型';
+
+  @override
+  String get modelDegraded => '不稳';
+
+  @override
+  String get modelDown => '不可用';
+
+  @override
+  String get editEndpoint => '编辑接口';
+
+  @override
+  String get recommendedBadge => '推荐';
 }

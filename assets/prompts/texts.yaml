@@ -80,7 +80,7 @@ scope_characters: 角色分区（characters）
 scope_size: 画面尺寸（size，不要写这个字段）
 scope_batch: 连续出图（count / variants，不要写这两个字段）
 
-# 当前画面的尺寸,告诉模型「不写 size 就是这个」
+# 当前画面的尺寸,告诉模型「不写 size 就是这个」。接在本轮那条用户消息里(不进系统提示,免得一改尺寸缓存全废)
 current_size: >-
   [当前尺寸] {width}x{height}（{tier}）。不写 size 就沿用它。
 size_free: 免费档

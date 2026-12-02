@@ -371,6 +371,7 @@ class SettingSheet extends StatelessWidget {
     required this.title,
     required this.children,
     this.maxHeight,
+    this.header,
   });
 
   final String title;
@@ -378,6 +379,9 @@ class SettingSheet extends StatelessWidget {
 
   /// 封顶高度;不给就按屏高 85%。
   final double? maxHeight;
+
+  /// 钉在标题栏下面、不跟着正文滚的一截(分段、搜索框)。
+  final Widget? header;
 
   @override
   Widget build(BuildContext context) {
@@ -427,6 +431,7 @@ class SettingSheet extends StatelessWidget {
                 ],
               ),
             ),
+            ?header,
             Flexible(
               child: SingleChildScrollView(
                 padding: EdgeInsets.only(

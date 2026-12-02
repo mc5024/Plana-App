@@ -5994,7 +5994,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get contextTurns => 'Context Turns';
 
   @override
-  String get contextTurnsDesc => 'How many recent turns to include each time';
+  String get contextTurnsDesc =>
+      'Send at most this many recent turns each time';
 
   @override
   String get failRetries => 'Retry on error';
@@ -7018,4 +7019,162 @@ class AppLocalizationsEn extends AppLocalizations {
   String stPrevPtsToday(String n) {
     return 'Yesterday $n';
   }
+
+  @override
+  String usageCacheHit(String pct) {
+    return 'Cache hit $pct';
+  }
+
+  @override
+  String get usageCacheWritten => 'Cached for next time';
+
+  @override
+  String get usageCacheMiss => 'No cache hit';
+
+  @override
+  String usageInput(String n) {
+    return 'In $n';
+  }
+
+  @override
+  String usageOutput(String n) {
+    return 'Out $n';
+  }
+
+  @override
+  String usageSecs(String s) {
+    return '${s}s';
+  }
+
+  @override
+  String usageRequests(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n requests',
+      one: '1 request',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String usageRequestN(int n) {
+    return '#$n';
+  }
+
+  @override
+  String usageCacheRead(String n) {
+    return 'Cache read $n';
+  }
+
+  @override
+  String usageCacheWrite(String n) {
+    return 'Cache write $n';
+  }
+
+  @override
+  String usageFresh(String n) {
+    return 'Uncached $n';
+  }
+
+  @override
+  String usageThinking(String n) {
+    return '$n thinking';
+  }
+
+  @override
+  String get usageNotReported =>
+      'This model\'s API didn\'t report token usage, so cache hits can\'t be shown.';
+
+  @override
+  String get usageTitle => 'Usage & cache';
+
+  @override
+  String get usageNavDesc =>
+      'Tokens and cache hits for this chat and all chats';
+
+  @override
+  String get usageOpen => 'Chat usage';
+
+  @override
+  String get usageThisChat => 'This chat';
+
+  @override
+  String get usageAllChats => 'All chats';
+
+  @override
+  String get usageHitLabel => 'Cache hit';
+
+  @override
+  String usageHitSub(String input, String read) {
+    return '$read of $input input tokens came from cache';
+  }
+
+  @override
+  String get usageInputLabel => 'Input';
+
+  @override
+  String get usageOutputLabel => 'Output';
+
+  @override
+  String get usageRequestsLabel => 'Requests';
+
+  @override
+  String usageTimesN(int n) {
+    return '$n';
+  }
+
+  @override
+  String get usageUnreportedLabel => 'No usage reported';
+
+  @override
+  String get usageByModel => 'By model';
+
+  @override
+  String get usageByChat => 'By chat';
+
+  @override
+  String get usageCurrentChat => 'Current';
+
+  @override
+  String get usageUnknownModel => 'Unnamed model';
+
+  @override
+  String get usageEmptyTitle => 'No usage yet';
+
+  @override
+  String get usageEmptyBody =>
+      'Every reply records its usage from this version on. Send a few messages and check back.';
+
+  @override
+  String get usageScopeNote =>
+      'All chats covers the current chat and the chats still kept in history (up to 30). Deleted chats and chats from before this update have no records, and requests whose API reported no usage aren\'t counted.';
+
+  @override
+  String get modelTabChat => 'Chat';
+
+  @override
+  String get modelTabImage => 'Image';
+
+  @override
+  String get modelImageHint =>
+      'With an image model selected, your message goes straight to it to draw, skipping the chat model.';
+
+  @override
+  String get searchModels => 'Search models';
+
+  @override
+  String get noMatchingModels => 'No matching models';
+
+  @override
+  String get modelDegraded => 'Unstable';
+
+  @override
+  String get modelDown => 'Down';
+
+  @override
+  String get editEndpoint => 'Edit endpoint';
+
+  @override
+  String get recommendedBadge => 'Recommended';
 }

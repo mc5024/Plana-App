@@ -9691,7 +9691,7 @@ abstract class AppLocalizations {
   /// No description provided for @contextTurnsDesc.
   ///
   /// In zh, this message translates to:
-  /// **'每次发送带上最近几轮对话'**
+  /// **'每次发送最多带上最近几轮对话'**
   String get contextTurnsDesc;
 
   /// No description provided for @failRetries.
@@ -11271,6 +11271,252 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'昨天 {n}'**
   String stPrevPtsToday(String n);
+
+  /// No description provided for @usageCacheHit.
+  ///
+  /// In zh, this message translates to:
+  /// **'缓存命中 {pct}'**
+  String usageCacheHit(String pct);
+
+  /// No description provided for @usageCacheWritten.
+  ///
+  /// In zh, this message translates to:
+  /// **'已写入缓存'**
+  String get usageCacheWritten;
+
+  /// No description provided for @usageCacheMiss.
+  ///
+  /// In zh, this message translates to:
+  /// **'没命中缓存'**
+  String get usageCacheMiss;
+
+  /// No description provided for @usageInput.
+  ///
+  /// In zh, this message translates to:
+  /// **'输入 {n}'**
+  String usageInput(String n);
+
+  /// No description provided for @usageOutput.
+  ///
+  /// In zh, this message translates to:
+  /// **'输出 {n}'**
+  String usageOutput(String n);
+
+  /// No description provided for @usageSecs.
+  ///
+  /// In zh, this message translates to:
+  /// **'{s} 秒'**
+  String usageSecs(String s);
+
+  /// No description provided for @usageRequests.
+  ///
+  /// In zh, this message translates to:
+  /// **'请求 {n} 次'**
+  String usageRequests(int n);
+
+  /// No description provided for @usageRequestN.
+  ///
+  /// In zh, this message translates to:
+  /// **'第 {n} 次'**
+  String usageRequestN(int n);
+
+  /// No description provided for @usageCacheRead.
+  ///
+  /// In zh, this message translates to:
+  /// **'缓存读取 {n}'**
+  String usageCacheRead(String n);
+
+  /// No description provided for @usageCacheWrite.
+  ///
+  /// In zh, this message translates to:
+  /// **'写入缓存 {n}'**
+  String usageCacheWrite(String n);
+
+  /// No description provided for @usageFresh.
+  ///
+  /// In zh, this message translates to:
+  /// **'全价 {n}'**
+  String usageFresh(String n);
+
+  /// No description provided for @usageThinking.
+  ///
+  /// In zh, this message translates to:
+  /// **'其中思考 {n}'**
+  String usageThinking(String n);
+
+  /// No description provided for @usageNotReported.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个模型的接口没在回复里报用量,看不出有没有命中缓存。'**
+  String get usageNotReported;
+
+  /// No description provided for @usageTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'用量与缓存'**
+  String get usageTitle;
+
+  /// No description provided for @usageNavDesc.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个会话和全部会话用了多少 token、缓存命中多少'**
+  String get usageNavDesc;
+
+  /// No description provided for @usageOpen.
+  ///
+  /// In zh, this message translates to:
+  /// **'会话用量'**
+  String get usageOpen;
+
+  /// No description provided for @usageThisChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个会话'**
+  String get usageThisChat;
+
+  /// No description provided for @usageAllChats.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部会话'**
+  String get usageAllChats;
+
+  /// No description provided for @usageHitLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'缓存命中'**
+  String get usageHitLabel;
+
+  /// No description provided for @usageHitSub.
+  ///
+  /// In zh, this message translates to:
+  /// **'输入 {input} 里有 {read} 走了缓存'**
+  String usageHitSub(String input, String read);
+
+  /// No description provided for @usageInputLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'输入'**
+  String get usageInputLabel;
+
+  /// No description provided for @usageOutputLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'输出'**
+  String get usageOutputLabel;
+
+  /// No description provided for @usageRequestsLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'请求'**
+  String get usageRequestsLabel;
+
+  /// No description provided for @usageTimesN.
+  ///
+  /// In zh, this message translates to:
+  /// **'{n} 次'**
+  String usageTimesN(int n);
+
+  /// No description provided for @usageUnreportedLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'没报用量'**
+  String get usageUnreportedLabel;
+
+  /// No description provided for @usageByModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'按模型'**
+  String get usageByModel;
+
+  /// No description provided for @usageByChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'各会话'**
+  String get usageByChat;
+
+  /// No description provided for @usageCurrentChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前'**
+  String get usageCurrentChat;
+
+  /// No description provided for @usageUnknownModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'未记名模型'**
+  String get usageUnknownModel;
+
+  /// No description provided for @usageEmptyTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有用量记录'**
+  String get usageEmptyTitle;
+
+  /// No description provided for @usageEmptyBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'从这个版本起每条回复都会记下用量，发几句话再来看。'**
+  String get usageEmptyBody;
+
+  /// No description provided for @usageScopeNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部会话算的是当前对话和历史里还留着的会话（最多 30 段）。删掉的会话、更新前的对话没有记录；接口没报用量的请求也不算在里面。'**
+  String get usageScopeNote;
+
+  /// No description provided for @modelTabChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'对话'**
+  String get modelTabChat;
+
+  /// No description provided for @modelTabImage.
+  ///
+  /// In zh, this message translates to:
+  /// **'出图'**
+  String get modelTabImage;
+
+  /// No description provided for @modelImageHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'选了出图模型，发的话直接交给它画，不经过对话模型。'**
+  String get modelImageHint;
+
+  /// No description provided for @searchModels.
+  ///
+  /// In zh, this message translates to:
+  /// **'搜索模型'**
+  String get searchModels;
+
+  /// No description provided for @noMatchingModels.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有匹配的模型'**
+  String get noMatchingModels;
+
+  /// No description provided for @modelDegraded.
+  ///
+  /// In zh, this message translates to:
+  /// **'不稳'**
+  String get modelDegraded;
+
+  /// No description provided for @modelDown.
+  ///
+  /// In zh, this message translates to:
+  /// **'不可用'**
+  String get modelDown;
+
+  /// No description provided for @editEndpoint.
+  ///
+  /// In zh, this message translates to:
+  /// **'编辑接口'**
+  String get editEndpoint;
+
+  /// No description provided for @recommendedBadge.
+  ///
+  /// In zh, this message translates to:
+  /// **'推荐'**
+  String get recommendedBadge;
 }
 
 class _AppLocalizationsDelegate

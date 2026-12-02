@@ -1,6 +1,8 @@
 /// AI 助手一轮的产出。两条链路(后端 / 自定义接口)都收成这一份,下游只认它。
 library;
 
+import 'usage.dart';
+
 /// 一个分角色分区(`characters[i]`)。
 ///
 /// [position] 是站位坐标串 `"x,y"`(两个 0~1 四位小数,**y 向下增大**),与
@@ -51,6 +53,7 @@ class AgentResult {
     this.variants = const [],
     this.ask,
     this.drew = false,
+    this.usage = const [],
   });
 
   /// 发给用户的正文。
@@ -58,6 +61,9 @@ class AgentResult {
 
   /// 模型原生思考。不进对话历史,只供当轮展示 / 排查。
   final String reasoning;
+
+  /// 这一轮每次请求模型的用量(见 [TurnUsage.requests])。
+  final List<TokenUsage?> usage;
 
   final String positive;
   final String negative;

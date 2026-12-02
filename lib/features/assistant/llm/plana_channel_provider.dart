@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import '../../../l10n/l10n.dart';
 import '../assistant_settings.dart' show ThinkLevel;
 import '../domain/agent_event.dart' show AgentFailure;
+import '../domain/usage.dart';
 import 'llm_provider.dart';
 
 /// 后端渠道:思考深度由服务端按渠道定,回复整段返回。
@@ -85,6 +86,7 @@ class PlanaChannelProvider implements LlmProvider {
     required http.Client client,
     bool stream = true,
     Duration? timeout,
+    void Function(TokenUsage usage)? onUsage,
   }) async* {
     if (baseUrl.isEmpty) throw AgentFailure(l10nNow.backendUnset);
     final req = http.Request('POST', Uri.parse('$baseUrl/api/agent/channel'))
@@ -143,6 +145,8 @@ class PlanaChannelProvider implements LlmProvider {
       final map = payload is Map ? payload : const {};
       switch (name) {
         case 'final':
+          // 后端把上游报的用量原样转过来时(`usage`,哪家的口径都认)也显示
+          if (TokenUsage.of(map) case final u?) onUsage?.call(u);
           yield (
             text: '${map['text'] ?? ''}',
             reasoning: '${map['reasoning'] ?? ''}',

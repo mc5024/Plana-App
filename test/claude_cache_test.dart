@@ -105,18 +105,26 @@ void main() {
       });
     });
 
-    test('其他格式不加标记(它们按前缀自动缓存)', () {
-      for (final f in AgentApiFormat.values) {
-        if (f == AgentApiFormat.anthropic) continue;
-        final raw = jsonEncode(
-          body([
-            text('user', 'a'),
-            text('assistant', 'b'),
-            text('user', 'c'),
-          ], f: f),
-        );
-        expect(raw, isNot(contains('cache_control')), reason: f.name);
-      }
+    test('Gemini 格式不加标记(按前缀自动缓存)', () {
+      final raw = jsonEncode(
+        body([
+          text('user', 'a'),
+          text('assistant', 'b'),
+          text('user', 'c'),
+        ], f: AgentApiFormat.google),
+      );
+      expect(raw, isNot(contains('cache_control')));
+    });
+
+    test('OpenAI 格式的 Claude(中转、OpenRouter)也打标记', () {
+      final raw = jsonEncode(
+        body([
+          text('user', 'a'),
+          text('assistant', 'b'),
+          text('user', 'c'),
+        ], f: AgentApiFormat.openai),
+      );
+      expect('cache_control'.allMatches(raw).length, 3);
     });
   });
 }

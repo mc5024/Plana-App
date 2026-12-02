@@ -13,6 +13,7 @@ import 'package:plana_app/features/assistant/custom_endpoint.dart';
 import 'package:plana_app/features/assistant/domain/agent_event.dart';
 import 'package:plana_app/features/assistant/domain/conversation.dart';
 import 'package:plana_app/features/assistant/domain/turn_request.dart';
+import 'package:plana_app/features/assistant/domain/usage.dart';
 import 'package:plana_app/features/assistant/llm/http_provider.dart';
 import 'package:plana_app/features/assistant/llm/llm_provider.dart';
 import 'package:plana_app/features/assistant/presets/preset_rule.dart';
@@ -98,6 +99,7 @@ class _ScriptedLlm implements LlmProvider {
     required http.Client client,
     bool stream = true,
     Duration? timeout,
+    void Function(TokenUsage usage)? onUsage,
   }) async* {
     yield replies[_i++];
   }
@@ -460,7 +462,13 @@ void main() {
             );
         return {
           for (final e in body.entries)
-            if (!const {'model', 'messages', 'stream'}.contains(e.key))
+            // stream_options 是 OpenAI 官方的字段(要流式用量),不算思考开关
+            if (!const {
+              'model',
+              'messages',
+              'stream',
+              'stream_options',
+            }.contains(e.key))
               e.key: e.value,
         };
       }

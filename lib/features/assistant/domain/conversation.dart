@@ -16,6 +16,7 @@ import '../prompt_diff.dart';
 import 'agent_result.dart';
 import 'agent_scope.dart';
 import 'image_gen.dart';
+import 'usage.dart';
 
 enum MsgRole { user, ai, error }
 
@@ -293,17 +294,74 @@ DrawProposal? prevProposal(List<AssistantMsg> msgs, String id) {
 /// 只留最近 [turns] 轮,更早的整轮丢掉。一轮从一句 user 算起 —— 与服务端
 /// `history_adapter.apply_turn_window` 同一种数法,开头不会剩一句没头没尾的回复。
 /// 不足 [turns] 轮就全留。
+///
+/// [step] > 1 时窗口一次往前挪 [step] 轮:超出时丢够 [step] 的整数倍,留下的在
+/// `turns - step + 1` 到 [turns] 轮之间。逐轮挪的话每轮最早那句都换了一句,整段历史
+/// 跟着对不上,前缀缓存一次都打不中;一截一截地丢,中间这几轮开头不动,缓存接得上。
 List<Map<String, String>> recentTurns(
   List<Map<String, String>> history,
-  int turns,
-) {
+  int turns, {
+  int step = 1,
+}) {
   if (turns <= 0) return history;
-  var left = turns;
-  for (var i = history.length - 1; i >= 0; i--) {
-    if (history[i]['role'] != 'user') continue;
-    if (--left == 0) return history.sublist(i);
+  final starts = [
+    for (final (i, h) in history.indexed)
+      if (h['role'] == 'user') i,
+  ];
+  final over = starts.length - turns;
+  if (over <= 0) return history;
+  final s = step < 1 ? 1 : step;
+  final drop = ((over + s - 1) ~/ s * s).clamp(over, starts.length - 1);
+  return history.sublist(starts[drop]);
+}
+
+/// [recentTurns] 的窗口一次挪几轮:上下文轮数的四分之一(默认 20 轮时是 5 轮)。
+int historyWindowStep(int turns) => turns < 8 ? 1 : turns ~/ 4;
+
+/// 回带给模型的对话历史([entries]),和开头有几条以后几轮都逐字不变([stable])。
+typedef ReplayHistory = ({List<Map<String, String>> entries, int stable});
+
+/// 已完成回合 → 发给模型的历史,按 [turns] 轮截好(窗口见 [recentTurns])。
+///
+/// AI 轮带上当初那个 `nai_draw` 围栏(见 [replayText]),但只留最近 [keepFences] 个:
+/// 围栏装的是完整提示词,最新那条是「现在什么样」,上一条是「刚才那版」,再往前只留正文。
+/// 失败的那一轮连同它的提问一起丢掉。
+///
+/// [ReplayHistory.stable] 数到第一条还带着围栏的 AI 回复为止:再出一版图它的围栏就剥了,
+/// 从它往后整段对不上;它前面的已经剥过,以后几轮不会再变(直到窗口往前挪)。
+ReplayHistory replayHistory(
+  List<AssistantMsg> msgs, {
+  required int turns,
+  int keepFences = 2,
+}) {
+  final withFence = historyFenceIds(msgs, keepFences);
+  final out = <Map<String, String>>[];
+  // 按对象认,不按内容:两轮回复一字不差也是两条
+  final fenced = Set<Map<String, String>>.identity();
+  String? pendingUser;
+  for (final m in msgs) {
+    switch (m.role) {
+      case MsgRole.user:
+        pendingUser = m.text;
+      case MsgRole.ai:
+        if (pendingUser != null) {
+          out.add({'role': 'user', 'content': pendingUser});
+          pendingUser = null;
+        }
+        final fence = withFence.contains(m.id);
+        final replay = fence ? replayText(m) : withAskText(m, m.text);
+        if (replay.trim().isNotEmpty) {
+          final entry = {'role': 'assistant', 'content': replay};
+          out.add(entry);
+          if (fence) fenced.add(entry);
+        }
+      case MsgRole.error:
+        pendingUser = null;
+    }
   }
-  return history;
+  final entries = recentTurns(out, turns, step: historyWindowStep(turns));
+  final first = entries.indexWhere(fenced.contains);
+  return (entries: entries, stable: first < 0 ? entries.length : first);
 }
 
 /// 回带历史时,哪几轮该带上 `nai_draw` 围栏 —— 从后往前数最近 [keep] 个有产出的
@@ -633,10 +691,15 @@ class AssistantMsg {
     this.imageGen,
     this.imageModel,
     this.ask,
+    this.usage,
   });
 
   final String id;
   final MsgRole role;
+
+  /// 这一轮用了多少 token、缓存读到多少、哪个模型、等了多久。仅 [MsgRole.ai];
+  /// 老版本存的、图像模型出的那轮为 null。
+  final TurnUsage? usage;
 
   /// AI 这一轮反过来问用户的话。仅 [MsgRole.ai]。用户点的选项(或自己打的字)
   /// 就是下一条提问。
@@ -746,6 +809,7 @@ class AssistantMsg {
     imageGen: imageGen,
     imageModel: imageModel,
     ask: ask,
+    usage: usage,
   );
 
   Map<String, dynamic> toJson() => {
@@ -767,6 +831,7 @@ class AssistantMsg {
     if (imageGen != null) 'imageGen': imageGen!.toJson(),
     'imageModel': ?imageModel,
     if (ask != null) 'ask': ask!.toJson(),
+    if (usage != null) 'usage': usage!.toJson(),
   };
 
   factory AssistantMsg.fromJson(Map<String, dynamic> j) => AssistantMsg(
@@ -802,6 +867,7 @@ class AssistantMsg {
     imageGen: ImageGenSpec.fromJson(j['imageGen']),
     imageModel: j['imageModel'] as String?,
     ask: AgentAsk.fromJson(j['ask']),
+    usage: TurnUsage.fromJson(j['usage']),
   );
 }
 
@@ -882,4 +948,21 @@ class ArchivedSession {
       at: (j['at'] as num?)?.toInt() ?? (msgs.isEmpty ? 0 : msgs.last.at),
     );
   }
+}
+
+/// 历史会话列表、用量页上的相对时间:今天报时分,昨天报「昨天 HH:mm」,更早报「M/d」。
+String relativeWhen(int ms) {
+  if (ms <= 0) return '';
+  final t = DateTime.fromMillisecondsSinceEpoch(ms);
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final that = DateTime(t.year, t.month, t.day);
+  String two(int v) => v.toString().padLeft(2, '0');
+  final hm = '${two(t.hour)}:${two(t.minute)}';
+  final diff = today.difference(that).inDays;
+  if (diff == 0) {
+    return now.difference(t).inMinutes < 3 ? l10nNow.justNow : hm;
+  }
+  if (diff == 1) return l10nNow.dateYesterday(hm);
+  return '${t.month}/${t.day}';
 }

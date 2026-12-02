@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:plana_app/features/assistant/assistant_settings.dart';
 import 'package:plana_app/features/assistant/domain/turn_request.dart';
+import 'package:plana_app/features/assistant/domain/usage.dart';
 import 'package:plana_app/features/assistant/llm/llm_provider.dart';
 import 'package:plana_app/features/assistant/presets/preset_rule.dart';
 import 'package:plana_app/features/assistant/runtime/local_runtime.dart';
@@ -24,6 +25,7 @@ class _EchoLlm implements LlmProvider {
     required http.Client client,
     bool stream = true,
     Duration? timeout,
+    void Function(TokenUsage usage)? onUsage,
   }) async* {
     requests.add(request);
     yield (text: '好的', reasoning: '');

@@ -50,8 +50,9 @@ class AgentTrace {
   /// 和工具结果,见 [hops]。
   List<Map<String, String>>? messages;
 
-  /// 自定义接口:每一跳 `{t, ms, reply, tool_calls?, tool_results?, repairs?, feedback?,
-  /// refusal?}`,t 是距开始的毫秒数,ms 是这一跳模型调用花了多久。
+  /// 自定义接口:每一跳 `{t, ms, reply, usage?, tool_calls?, tool_results?, repairs?,
+  /// feedback?, refusal?}`,t 是距开始的毫秒数,ms 是这一跳模型调用花了多久,
+  /// usage 是接口报的用量(见 `TokenUsage.toJson`)。
   final List<Map<String, Object?>> hops = [];
 
   /// 收到的事件,按到达顺序 `{t, event, data}`。
@@ -219,6 +220,12 @@ String renderTraceExport({
         '${h['ms'] is num ? ' · 模型用时 ${_secs((h['ms'] as num).toInt())}' : ''}',
       );
       b.writeln(h['reply']);
+      if (h['usage'] case final Map u) {
+        b
+          ..writeln()
+          ..writeln('用量(输入含缓存读写,输出含思考):')
+          ..writeln(_json(u));
+      }
       if (h['tool_calls'] != null) {
         b
           ..writeln()

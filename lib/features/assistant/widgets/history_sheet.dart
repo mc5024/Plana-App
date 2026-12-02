@@ -11,6 +11,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../generate/widgets/common.dart' show confirmDialog, dropFocusSoon;
 import '../domain/conversation.dart';
 import '../application/assistant_controller.dart';
+import '../usage_page.dart';
 import '../../../l10n/l10n.dart';
 
 Future<void> showHistorySheet(BuildContext context) async {
@@ -50,6 +51,13 @@ class _HistorySheet extends ConsumerWidget {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
+                  ),
+                  // 全部会话加起来用了多少:历史就是「全部会话」,入口放这儿最顺手
+                  TextButton.icon(
+                    onPressed: () => openUsagePage(context, all: true),
+                    icon: const Icon(Icons.data_usage_rounded, size: 18),
+                    label: Text(context.l10n.usageOpen),
+                    style: TextButton.styleFrom(minimumSize: const Size(0, 44)),
                   ),
                   if (sessions.isNotEmpty)
                     TextButton(
@@ -187,7 +195,7 @@ class _Row extends StatelessWidget {
                     ),
                     child: Row(
                       children: [
-                        Text(_when(s.at)),
+                        Text(relativeWhen(s.at)),
                         const SizedBox(width: 10),
                         Text(context.l10n.turnsN(s.turns)),
                         if (s.tagCount > 0) ...[
@@ -205,21 +213,4 @@ class _Row extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 相对时间:今天报时分,昨天报「昨天 HH:mm」,更早报「M/d」。
-String _when(int ms) {
-  if (ms <= 0) return '';
-  final t = DateTime.fromMillisecondsSinceEpoch(ms);
-  final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
-  final that = DateTime(t.year, t.month, t.day);
-  String two(int v) => v.toString().padLeft(2, '0');
-  final hm = '${two(t.hour)}:${two(t.minute)}';
-  final diff = today.difference(that).inDays;
-  if (diff == 0) {
-    return now.difference(t).inMinutes < 3 ? l10nNow.justNow : hm;
-  }
-  if (diff == 1) return l10nNow.dateYesterday(hm);
-  return '${t.month}/${t.day}';
 }

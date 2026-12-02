@@ -21,6 +21,7 @@ import 'package:plana_app/features/assistant/domain/agent_result.dart';
 import 'package:plana_app/features/assistant/domain/agent_scope.dart';
 import 'package:plana_app/features/assistant/domain/conversation.dart';
 import 'package:plana_app/features/assistant/domain/turn_request.dart';
+import 'package:plana_app/features/assistant/domain/usage.dart';
 import 'package:plana_app/features/assistant/llm/llm_provider.dart';
 import 'package:plana_app/features/assistant/protocol/reply_parser.dart';
 import 'package:plana_app/features/assistant/runtime/local_runtime.dart';
@@ -76,6 +77,7 @@ class _ScriptedLlm implements LlmProvider {
     required http.Client client,
     bool stream = true,
     Duration? timeout,
+    void Function(TokenUsage usage)? onUsage,
   }) async* {
     requests.add(request);
     final i = requests.length - 1;
@@ -419,20 +421,34 @@ void main() {
       expect(back.fieldOn(AgentField.positive), isTrue);
     });
 
-    test('锁了什么、现在多大,都告诉模型', () {
-      final notes = scopeNotes(
-        const AgentTurnRequest(
-          userText: '',
-          imageModel: 'nai_v45_full',
-          locked: {AgentField.negative},
-          canvasWidth: 1024,
-          canvasHeight: 1536,
-        ),
-        _texts(),
-      ).join('\n');
+    test('锁了什么、现在多大,都告诉模型(尺寸跟着本轮那条,不进系统提示)', () {
+      const req = AgentTurnRequest(
+        userText: '',
+        imageModel: 'nai_v45_full',
+        locked: {AgentField.negative},
+        canvasWidth: 1024,
+        canvasHeight: 1536,
+      );
+      final notes = scopeNotes(req, _texts()).join('\n');
       expect(notes, contains('负面提示词'));
-      expect(notes, contains('1024x1536'));
-      expect(notes, contains('点数'));
+      expect(notes, isNot(contains('1024x1536')));
+      final size = sizeNote(req, _texts());
+      expect(size, contains('1024x1536'));
+      expect(size, contains('点数'));
+      // 尺寸锁着就不提
+      expect(
+        sizeNote(
+          const AgentTurnRequest(
+            userText: '',
+            imageModel: 'nai_v45_full',
+            locked: {AgentField.size},
+            canvasWidth: 1024,
+            canvasHeight: 1536,
+          ),
+          _texts(),
+        ),
+        isEmpty,
+      );
     });
   });
 

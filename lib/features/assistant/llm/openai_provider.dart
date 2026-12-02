@@ -1,5 +1,6 @@
 import '../../../l10n/l10n.dart';
 import '../assistant_settings.dart' show ThinkLevel;
+import 'anthropic_provider.dart' show AnthropicProvider;
 import 'http_provider.dart';
 import 'llm_provider.dart';
 
@@ -14,6 +15,32 @@ int _thinkBudget(ThinkLevel l) => switch (l) {
   ThinkLevel.ultra => 24576,
   _ => 8192,
 };
+
+/// 走 OpenAI 格式的 Claude(OpenRouter、各家中转)。
+final _claudeModel = RegExp(r'claude', caseSensitive: false);
+
+/// Claude 的缓存标记,见 `anthropic_provider.dart`。
+const _cache = {'type': 'ephemeral'};
+
+/// 请求被拒时报错原话里出现这些,多半是不认我们加的 `stream_options` / `cache_control`
+/// (老中转、严格校验字段的本地推理)。
+const _extrasRejected = [
+  'stream_options',
+  'include_usage',
+  'cache_control',
+  'unrecognized',
+  'unknown field',
+  'unknown param',
+  'unknown name',
+  'extra',
+  'additional propert',
+  'not permitted',
+  'not supported',
+  'unsupported',
+  'invalid type',
+  'expected string',
+  'must be a string',
+];
 
 /// [host] 是 [domain] 本身或它的子域。
 bool _hostIs(String host, String domain) =>
@@ -79,29 +106,108 @@ class OpenAiProvider extends HttpLlmProvider {
   @override
   Map<String, String> get authHeaders => {'Authorization': 'Bearer $apiKey'};
 
+  /// 模型是 Claude:OpenAI 和多数国产模型按前缀自动缓存,Claude 换了个壳也还是
+  /// 不标就不缓存。OpenRouter、LiteLLM、new-api 这些都认 OpenAI 格式分段里的
+  /// `cache_control`,原样转给 Claude。
+  bool get _claude => _claudeModel.hasMatch(endpoint.model);
+
   @override
-  Map<String, dynamic> requestBody(LlmRequest r, {required bool stream}) => {
-    'model': endpoint.model,
-    'messages': [
-      {'role': 'system', 'content': r.system},
-      for (final m in r.messages)
+  Map<String, dynamic> requestBody(LlmRequest r, {required bool stream}) {
+    final claude = _claude;
+    return {
+      'model': endpoint.model,
+      'messages': [
         {
-          'role': m.role,
-          'content': m.images.isEmpty
-              ? m.content
-              : [
-                  for (final i in m.images)
-                    {
-                      'type': 'image_url',
-                      'image_url': {'url': 'data:${i.mime};base64,${i.data}'},
-                    },
-                  if (m.content.isNotEmpty) {'type': 'text', 'text': m.content},
-                ],
+          'role': 'system',
+          'content': claude && r.system.isNotEmpty
+              ? [
+                  {'type': 'text', 'text': r.system, 'cache_control': _cache},
+                ]
+              : r.system,
         },
-    ],
-    if (stream) 'stream': true,
-    ..._think(r.think, stream: stream),
-  };
+        for (final (i, m) in r.messages.indexed)
+          {
+            'role': m.role,
+            'content': _content(
+              m,
+              cache: claude && AnthropicProvider.cachePoint(r, i),
+            ),
+          },
+      ],
+      if (stream) ...{
+        'stream': true,
+        // 不要的话流式回复一个字的用量都不报(非流式默认就带)
+        'stream_options': {'include_usage': true},
+      },
+      ..._think(r.think, stream: stream),
+    };
+  }
+
+  /// 一条消息的 content:有图就分段,图在前字在后。[cache] = 在文字那段挂 Claude
+  /// 的缓存标记(只有图没字的不挂:有的中转只认文字段上的标记)。
+  static Object _content(LlmMessage m, {required bool cache}) {
+    if (m.images.isEmpty && (!cache || m.content.isEmpty)) return m.content;
+    return [
+      for (final i in m.images)
+        {
+          'type': 'image_url',
+          'image_url': {'url': 'data:${i.mime};base64,${i.data}'},
+        },
+      if (m.content.isNotEmpty)
+        {'type': 'text', 'text': m.content, if (cache) 'cache_control': _cache},
+    ];
+  }
+
+  /// 我们自己加的 `stream_options` / `cache_control` 被拒了:去掉再发一次,和没加之前
+  /// 一模一样 —— 为了看用量、为了省钱把人整个挡在外面不值。
+  ///
+  /// 只在报错原话像是不认字段时重发([_extrasRejected]),别的错(Key 不对、模型名写错)
+  /// 照常报,不白跑一趟。
+  @override
+  Map<String, dynamic>? retryBody(
+    Map<String, dynamic> body,
+    int status,
+    String error,
+  ) {
+    if (status != 400 && status != 422) return null;
+    final msgs = body['messages'];
+    bool marked(Object? m) =>
+        m is Map &&
+        m['content'] is List &&
+        (m['content'] as List).any(
+          (p) => p is Map && p.containsKey('cache_control'),
+        );
+    final hasMarks = msgs is List && msgs.any(marked);
+    if (!hasMarks && !body.containsKey('stream_options')) return null;
+    final e = error.toLowerCase();
+    if (!_extrasRejected.any(e.contains)) return null;
+    return {
+      for (final k in body.keys)
+        if (k != 'stream_options') k: body[k],
+      if (msgs is List)
+        'messages': [
+          for (final m in msgs)
+            marked(m) ? {...(m as Map), 'content': _unmark(m['content'])} : m,
+        ],
+    };
+  }
+
+  /// 去掉分段上的缓存标记。本来是纯文字、为了挂标记才拆成一段的,还原成字符串。
+  static Object? _unmark(Object? content) {
+    if (content is! List) return content;
+    final parts = [
+      for (final p in content)
+        if (p is Map)
+          {
+            for (final e in p.entries)
+              if (e.key != 'cache_control') e.key: e.value,
+          }
+        else
+          p,
+    ];
+    if (parts case [{'type': 'text', 'text': final String t}]) return t;
+    return parts;
+  }
 
   @override
   Map<String, dynamic> thinkFields(ThinkLevel level) =>

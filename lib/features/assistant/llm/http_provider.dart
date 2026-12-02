@@ -11,6 +11,7 @@ import '../../../l10n/l10n.dart';
 import '../assistant_settings.dart' show ThinkLevel;
 import '../custom_endpoint.dart';
 import '../domain/agent_event.dart' show AgentFailure;
+import '../domain/usage.dart';
 import 'anthropic_provider.dart';
 import 'gemini_provider.dart';
 import 'llm_provider.dart';
@@ -95,6 +96,7 @@ abstract class HttpLlmProvider implements LlmProvider {
     required http.Client client,
     bool stream = true,
     Duration? timeout,
+    void Function(TokenUsage usage)? onUsage,
   }) async* {
     final uri = chatUri(stream: stream);
     http.Request requestOf(Map<String, dynamic> body) =>
@@ -161,6 +163,7 @@ abstract class HttpLlmProvider implements LlmProvider {
       final j = _tryJson(raw);
       final text = parseResponse(j);
       if (text.isNotEmpty || !stream || !raw.contains('data:')) {
+        if (TokenUsage.of(j) case final u?) onUsage?.call(u);
         yield (text: text, reasoning: parseResponseReasoning(j));
         return;
       }
@@ -170,6 +173,7 @@ abstract class HttpLlmProvider implements LlmProvider {
 
     final text = StringBuffer();
     final reasoning = StringBuffer();
+    TokenUsage? usage;
     var lastFrame = 0;
     await for (final line in lines) {
       // `event:` 行与 `:` 心跳不看:三家的 data 自带类型
@@ -181,6 +185,13 @@ abstract class HttpLlmProvider implements LlmProvider {
       if (frame is Map &&
           (frame['type'] == 'error' || frame['type'] == 'response.failed')) {
         throw AgentFailure(data);
+      }
+      // 用量多半单独一帧(OpenAI 兼容最后那帧 choices 是空的),不带字也得看
+      // 每收到一份就报一次:流半路断了,开头那帧报的输入也不丢
+      if (TokenUsage.of(frame) case final u?) {
+        final merged = usage?.merge(u) ?? u;
+        usage = merged;
+        onUsage?.call(merged);
       }
       final d = parseDelta(frame);
       if (d.text.isEmpty && d.reasoning.isEmpty) continue;

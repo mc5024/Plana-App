@@ -561,13 +561,13 @@ class AppLocalizationsJa extends AppLocalizations {
   String get disable => '停用';
 
   @override
-  String get edit => '编辑';
+  String get edit => '編集';
 
   @override
   String get view => '查看';
 
   @override
-  String get close => '关闭';
+  String get close => '閉じる';
 
   @override
   String get name => '名称';
@@ -1771,7 +1771,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get alreadyInGenerate => '已在生成面板中';
 
   @override
-  String get notAvailableYet => '暂未开放';
+  String get notAvailableYet => 'まだ利用できません';
 
   @override
   String get vibeManager => 'Vibe 管理器';
@@ -4458,7 +4458,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get nothingToDraw => '当前没有可抽的词条';
 
   @override
-  String get retry => '重试';
+  String get retry => '再試行';
 
   @override
   String get categoryLabel => '类别';
@@ -4955,7 +4955,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get aiAssistant => 'AI 助手';
 
   @override
-  String get selectModel => '选择模型';
+  String get selectModel => 'モデルを選択';
 
   @override
   String get assistantSettings => '助手设置';
@@ -5089,7 +5089,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get myEndpoints => '我的接口';
 
   @override
-  String get addEndpoint => '添加接口';
+  String get addEndpoint => 'エンドポイントを追加';
 
   @override
   String get notComplete => '还没填全';
@@ -5423,10 +5423,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get planaBackend => 'Plana Bot';
 
   @override
-  String get freeModels => '免费模型';
+  String get freeModels => '無料モデル';
 
   @override
-  String get incompleteTapToFix => '还没填全,点一下去补';
+  String get incompleteTapToFix => '未入力の項目があります。タップして入力';
 
   @override
   String get writtenToCreate => '已写入创作页';
@@ -5513,7 +5513,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get contextTurns => '上下文轮数';
 
   @override
-  String get contextTurnsDesc => '每次发送带上最近几轮对话';
+  String get contextTurnsDesc => '每次发送最多带上最近几轮对话';
 
   @override
   String get failRetries => '失败重试';
@@ -6454,4 +6454,153 @@ class AppLocalizationsJa extends AppLocalizations {
   String stPrevPtsToday(String n) {
     return '昨日 $n';
   }
+
+  @override
+  String usageCacheHit(String pct) {
+    return 'キャッシュヒット $pct';
+  }
+
+  @override
+  String get usageCacheWritten => 'キャッシュに書き込み済み';
+
+  @override
+  String get usageCacheMiss => 'キャッシュ未ヒット';
+
+  @override
+  String usageInput(String n) {
+    return '入力 $n';
+  }
+
+  @override
+  String usageOutput(String n) {
+    return '出力 $n';
+  }
+
+  @override
+  String usageSecs(String s) {
+    return '$s 秒';
+  }
+
+  @override
+  String usageRequests(int n) {
+    return 'リクエスト $n 回';
+  }
+
+  @override
+  String usageRequestN(int n) {
+    return '$n 回目';
+  }
+
+  @override
+  String usageCacheRead(String n) {
+    return 'キャッシュ読み取り $n';
+  }
+
+  @override
+  String usageCacheWrite(String n) {
+    return 'キャッシュ書き込み $n';
+  }
+
+  @override
+  String usageFresh(String n) {
+    return '通常料金 $n';
+  }
+
+  @override
+  String usageThinking(String n) {
+    return 'うち思考 $n';
+  }
+
+  @override
+  String get usageNotReported =>
+      'このモデルの API は応答に使用量を含めていないため、キャッシュにヒットしたかは分かりません。';
+
+  @override
+  String get usageTitle => '使用量とキャッシュ';
+
+  @override
+  String get usageNavDesc => 'この会話と全会話のトークン使用量とキャッシュヒット率';
+
+  @override
+  String get usageOpen => '会話の使用量';
+
+  @override
+  String get usageThisChat => 'この会話';
+
+  @override
+  String get usageAllChats => 'すべての会話';
+
+  @override
+  String get usageHitLabel => 'キャッシュヒット';
+
+  @override
+  String usageHitSub(String input, String read) {
+    return '入力 $input のうち $read がキャッシュから';
+  }
+
+  @override
+  String get usageInputLabel => '入力';
+
+  @override
+  String get usageOutputLabel => '出力';
+
+  @override
+  String get usageRequestsLabel => 'リクエスト';
+
+  @override
+  String usageTimesN(int n) {
+    return '$n 回';
+  }
+
+  @override
+  String get usageUnreportedLabel => '使用量の報告なし';
+
+  @override
+  String get usageByModel => 'モデル別';
+
+  @override
+  String get usageByChat => '会話別';
+
+  @override
+  String get usageCurrentChat => '現在';
+
+  @override
+  String get usageUnknownModel => '名前のないモデル';
+
+  @override
+  String get usageEmptyTitle => 'まだ使用量の記録がありません';
+
+  @override
+  String get usageEmptyBody => 'このバージョンから返信ごとに使用量を記録します。何回か話してからまた見てください。';
+
+  @override
+  String get usageScopeNote =>
+      'すべての会話には、現在の会話と履歴に残っている会話（最大 30 件）が含まれます。削除した会話やアップデート前の会話は記録されません。使用量を報告しなかったリクエストも含まれません。';
+
+  @override
+  String get modelTabChat => '会話';
+
+  @override
+  String get modelTabImage => '画像';
+
+  @override
+  String get modelImageHint => '画像モデルを選ぶと、メッセージは会話モデルを通さずそのまま画像生成に渡されます。';
+
+  @override
+  String get searchModels => 'モデルを検索';
+
+  @override
+  String get noMatchingModels => '一致するモデルがありません';
+
+  @override
+  String get modelDegraded => '不安定';
+
+  @override
+  String get modelDown => '利用不可';
+
+  @override
+  String get editEndpoint => 'エンドポイントを編集';
+
+  @override
+  String get recommendedBadge => 'おすすめ';
 }
