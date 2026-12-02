@@ -7181,4 +7181,77 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get recommendedBadge => 'Recommended';
+
+  @override
+  String get vertexAuthField => 'Auth';
+
+  @override
+  String get vertexServiceAccount => 'Service account';
+
+  @override
+  String get vertexAccountField => 'Account';
+
+  @override
+  String get vertexProjectField => 'Project';
+
+  @override
+  String get vertexLocationField => 'Region';
+
+  @override
+  String get vertexProjectHint => 'Project ID';
+
+  @override
+  String get vertexProjectHintExpress => 'Leave empty for express mode';
+
+  @override
+  String get vertexRegions => 'Common regions';
+
+  @override
+  String get vertexImportJson => 'Choose JSON file';
+
+  @override
+  String get vertexPasteJson => 'Paste JSON';
+
+  @override
+  String get vertexReplaceJson => 'Replace';
+
+  @override
+  String get vertexCredDesc =>
+      'The key JSON of a service account (IAM → Service accounts → Keys → Add key). The account needs the Vertex AI User role. The application_default_credentials.json from gcloud sign-in also works. Stored only in encrypted storage on this device.';
+
+  @override
+  String get vertexCredBad =>
+      'This JSON isn\'t recognized. A service account key needs client_email and private_key';
+
+  @override
+  String vertexCredProject(String project) {
+    return 'Project $project';
+  }
+
+  @override
+  String get vertexKeyOnlyGemini =>
+      'Vertex API keys only work with Gemini. Use a service account for Claude and open models';
+
+  @override
+  String get vertexModelsNote =>
+      'Gemini, Claude and open models can be mixed: names starting with claude go to Claude, \"publisher/model\" names (e.g. deepseek-ai/deepseek-v3.2-maas) go to the OpenAI-compatible endpoint, everything else is treated as Gemini';
+
+  @override
+  String get vertexNoCredential => 'No service account JSON imported yet';
+
+  @override
+  String get vertexNoProject => 'No project ID yet';
+
+  @override
+  String get vertexKeyNoList =>
+      'Vertex API keys can\'t list models. Just type the model id (e.g. gemini-2.5-flash)';
+
+  @override
+  String vertexTokenFailed(String error) {
+    return 'Couldn\'t get an access token with the service account: $error';
+  }
+
+  @override
+  String get vertexBadPrivateKey =>
+      'Couldn\'t read the private key in the credentials JSON. Download a new key and import it again';
 }

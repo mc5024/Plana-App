@@ -1958,5 +1958,27 @@
   "modelDegraded": "Unstable",
   "modelDown": "Down",
   "editEndpoint": "Edit endpoint",
-  "recommendedBadge": "Recommended"
+  "recommendedBadge": "Recommended",
+
+  "vertexAuthField": "Auth",
+  "vertexServiceAccount": "Service account",
+  "vertexAccountField": "Account",
+  "vertexProjectField": "Project",
+  "vertexLocationField": "Region",
+  "vertexProjectHint": "Project ID",
+  "vertexProjectHintExpress": "Leave empty for express mode",
+  "vertexRegions": "Common regions",
+  "vertexImportJson": "Choose JSON file",
+  "vertexPasteJson": "Paste JSON",
+  "vertexReplaceJson": "Replace",
+  "vertexCredDesc": "The key JSON of a service account (IAM → Service accounts → Keys → Add key). The account needs the Vertex AI User role. The application_default_credentials.json from gcloud sign-in also works. Stored only in encrypted storage on this device.",
+  "vertexCredBad": "This JSON isn't recognized. A service account key needs client_email and private_key",
+  "vertexCredProject": "Project {project}",
+  "vertexKeyOnlyGemini": "Vertex API keys only work with Gemini. Use a service account for Claude and open models",
+  "vertexModelsNote": "Gemini, Claude and open models can be mixed: names starting with claude go to Claude, \"publisher/model\" names (e.g. deepseek-ai/deepseek-v3.2-maas) go to the OpenAI-compatible endpoint, everything else is treated as Gemini",
+  "vertexNoCredential": "No service account JSON imported yet",
+  "vertexNoProject": "No project ID yet",
+  "vertexKeyNoList": "Vertex API keys can't list models. Just type the model id (e.g. gemini-2.5-flash)",
+  "vertexTokenFailed": "Couldn't get an access token with the service account: {error}",
+  "vertexBadPrivateKey": "Couldn't read the private key in the credentials JSON. Download a new key and import it again"
 }

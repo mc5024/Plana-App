@@ -12,10 +12,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../core/auth/secure_storage.dart';
+import 'vertex.dart';
+
+export 'vertex.dart' show VertexAuth;
 
 const _key = 'assistant_endpoints';
 
-/// 接口的报文格式。三家的鉴权头、请求体、模型列表路径都不一样。
+/// 接口的报文格式。各家的鉴权头、请求体、模型列表路径都不一样。
 enum AgentApiFormat {
   /// OpenAI 兼容(`/chat/completions`,`Authorization: Bearer`)。
   /// 绝大多数第三方中转、本地推理都是这个。
@@ -26,14 +29,20 @@ enum AgentApiFormat {
 
   /// Anthropic(`/messages`,`x-api-key` + `anthropic-version`)。
   anthropic,
+
+  /// Google Vertex AI。地址由项目和区域拼出来,不填地址;鉴权是 API Key 或服务账号;
+  /// 报文按模型分:Gemini / Claude 走各自的原生格式,别的开放模型走 OpenAI 兼容口
+  /// (见 `vertex.dart`)。
+  vertex,
 }
 
-/// 分段选择器上那三个字。用大家叫得出口的名字(Gemini / Claude),
-/// 不用公司名 —— 三段并排放不下「Google Gemini」这种长度。
+/// 分段选择器上那几个字。用大家叫得出口的名字(Gemini / Claude),
+/// 不用公司名 —— 几段并排放不下「Google Gemini」这种长度。
 String agentApiFormatLabel(AgentApiFormat f) => switch (f) {
   AgentApiFormat.openai => 'OpenAI',
   AgentApiFormat.google => 'Gemini',
   AgentApiFormat.anthropic => 'Claude',
+  AgentApiFormat.vertex => 'Vertex',
 };
 
 /// 各家默认基址。用户留空时用它,省得为官方地址还要查一遍文档。
@@ -41,6 +50,7 @@ String agentApiDefaultBase(AgentApiFormat f) => switch (f) {
   AgentApiFormat.openai => 'https://api.openai.com/v1',
   AgentApiFormat.google => 'https://generativelanguage.googleapis.com/v1beta',
   AgentApiFormat.anthropic => 'https://api.anthropic.com/v1',
+  AgentApiFormat.vertex => 'https://aiplatform.googleapis.com',
 };
 
 /// 各家的对话接口路径。中转服务改路径是常事,所以它可填。
@@ -50,6 +60,8 @@ String agentApiDefaultPath(AgentApiFormat f) => switch (f) {
   AgentApiFormat.openai => '/chat/completions',
   AgentApiFormat.google => '/models/{model}:generateContent',
   AgentApiFormat.anthropic => '/messages',
+  // 按模型和项目拼,见 vertexChatUri
+  AgentApiFormat.vertex => '',
 };
 
 /// 添加接口时可以直接选的服务:格式和地址都带好。不在表里的走「自定义」自己填。
@@ -87,6 +99,12 @@ const kEndpointPresets = [
     'https://console.anthropic.com/settings/keys',
   ),
   EndpointPreset(
+    'Vertex AI',
+    AgentApiFormat.vertex,
+    'https://aiplatform.googleapis.com',
+    'https://console.cloud.google.com/apis/credentials',
+  ),
+  EndpointPreset(
     'DeepSeek',
     AgentApiFormat.openai,
     'https://api.deepseek.com/v1',
@@ -100,8 +118,19 @@ const kEndpointPresets = [
   ),
 ];
 
+/// Vertex 那一家。
+final kVertexPreset = kEndpointPresets.firstWhere(
+  (p) => p.format == AgentApiFormat.vertex,
+);
+
+/// 建服务账号密钥的页面(Vertex 选了服务账号时「获取」去这儿)。
+const kVertexServiceAccountUrl =
+    'https://console.cloud.google.com/iam-admin/serviceaccounts';
+
 /// 按格式 + 地址认出是哪一家;认不出(中转、自建)返回 null。地址留空的按该格式的官方地址算。
+/// Vertex 不填地址,恒为 Vertex。
 EndpointPreset? endpointPresetOf(AgentApiFormat format, String baseUrl) {
+  if (format == AgentApiFormat.vertex) return kVertexPreset;
   String norm(String u) =>
       u.trim().toLowerCase().replaceAll(RegExp(r'/+$'), '');
   final b = norm(baseUrl.isEmpty ? agentApiDefaultBase(format) : baseUrl);
@@ -125,6 +154,7 @@ String normalizeEndpointBase(String raw, AgentApiFormat format) {
       r'/models/[^/]+:(?:stream)?generateContent.*$',
       caseSensitive: false,
     ),
+    AgentApiFormat.vertex => RegExp(r'/v1(?:beta1)?(?:/.*)?$'),
   };
   b = b.replaceFirst(tail, '');
   // OpenAI 那条还可能是 Responses 的地址
@@ -177,6 +207,10 @@ class CustomEndpoint {
     this.headers = const {},
     this.responses = false,
     this.safety = const {},
+    this.vertexAuth = VertexAuth.apiKey,
+    this.project = '',
+    this.location = '',
+    this.credentials = '',
   });
 
   final String id;
@@ -201,11 +235,54 @@ class CustomEndpoint {
   /// 出图模型(「生成图片」用),和对话模型分开存。Claude 格式不出图,恒为空。
   final List<String> imageModels;
 
-  /// 这个接口能不能出图:格式支持、填了 Key、有出图模型。
+  /// 这个接口能不能出图:格式支持、凭据齐了、有出图模型。
   bool get canDraw =>
       format != AgentApiFormat.anthropic &&
-      apiKey.trim().isNotEmpty &&
+      hasCredential &&
       imageModels.isNotEmpty;
+
+  /// 鉴权要的东西填齐了:一般是 API Key;Vertex 选了服务账号的,是一份认得出的凭据 JSON
+  /// 加上项目(没填项目就用 JSON 里的)。
+  bool get hasCredential => usesServiceAccount
+      ? vertexCredential != null && vertexProject.isNotEmpty
+      : apiKey.trim().isNotEmpty;
+
+  /// Vertex 的鉴权方式。别的格式恒为 [VertexAuth.apiKey]。
+  final VertexAuth vertexAuth;
+
+  /// Vertex 的项目 ID。API Key 留空 = 快速模式;服务账号留空 = 用凭据 JSON 里的。
+  final String project;
+
+  /// Vertex 的区域。空 = `global`。
+  final String location;
+
+  /// Vertex 的凭据 JSON 原文(服务账号密钥或 gcloud 用户凭据)。别的格式恒为空。
+  final String credentials;
+
+  /// 这是个用服务账号的 Vertex 接口。
+  bool get usesServiceAccount =>
+      format == AgentApiFormat.vertex &&
+      vertexAuth == VertexAuth.serviceAccount;
+
+  /// 解析好的凭据;没选服务账号、没导入或认不出为 null。
+  VertexCredential? get vertexCredential =>
+      usesServiceAccount ? VertexCredential.tryParse(credentials) : null;
+
+  /// 实际用的项目:填了用填的,服务账号没填用 JSON 里的。
+  String get vertexProject {
+    final p = project.trim();
+    if (p.isNotEmpty || !usesServiceAccount) return p;
+    return vertexCredential?.projectId ?? '';
+  }
+
+  /// 实际用的区域。
+  String get vertexLocation =>
+      location.trim().isEmpty ? kVertexDefaultLocation : location.trim();
+
+  /// 说 Gemini 报文的格式(Gemini、Vertex):带安全设置、出图能给分辨率和比例。
+  /// Vertex 上 Claude 和开放模型不用安全设置,但设置按接口存、按接口显示。
+  bool get speaksGemini =>
+      format == AgentApiFormat.google || format == AgentApiFormat.vertex;
 
   /// [models] 为空时(只给了 [model] 的)按 [model] 一个算。
   List<String> get allModels =>
@@ -266,6 +343,9 @@ class CustomEndpoint {
       effectiveBase;
 
   String get effectiveBase {
+    if (format == AgentApiFormat.vertex) {
+      return 'https://${vertexHost(vertexLocation)}';
+    }
     final b = baseUrl.trim();
     return (b.isEmpty ? agentApiDefaultBase(format) : b).replaceAll(
       RegExp(r'/+$'),
@@ -283,10 +363,19 @@ class CustomEndpoint {
   }
 
   /// 完整的对话接口地址(非流式)。流式地址各家不同,见 `llm/` 下的实现。
-  Uri get chatUri => Uri.parse('$effectiveBase$effectivePath');
+  /// Vertex 按模型、项目、区域拼(见 [vertexChatUri])。
+  Uri get chatUri => format == AgentApiFormat.vertex
+      ? vertexChatUri(
+          model: model,
+          // 快速模式只有 API Key 有
+          project: vertexProject,
+          location: vertexLocation,
+          stream: false,
+        )
+      : Uri.parse('$effectiveBase$effectivePath');
 
   /// 填全了才能用。缺一样就发不出去,列表里置灰。
-  bool get usable => apiKey.trim().isNotEmpty && model.trim().isNotEmpty;
+  bool get usable => hasCredential && model.trim().isNotEmpty;
 
   CustomEndpoint copyWith({
     String? name,
@@ -300,6 +389,10 @@ class CustomEndpoint {
     Map<String, String>? headers,
     bool? responses,
     Map<GeminiHarm, GeminiBlock>? safety,
+    VertexAuth? vertexAuth,
+    String? project,
+    String? location,
+    String? credentials,
   }) => CustomEndpoint(
     id: id,
     name: name ?? this.name,
@@ -313,6 +406,10 @@ class CustomEndpoint {
     headers: headers ?? this.headers,
     responses: responses ?? this.responses,
     safety: safety ?? this.safety,
+    vertexAuth: vertexAuth ?? this.vertexAuth,
+    project: project ?? this.project,
+    location: location ?? this.location,
+    credentials: credentials ?? this.credentials,
   );
 
   Map<String, dynamic> toJson() => {
@@ -327,11 +424,17 @@ class CustomEndpoint {
     if (apiPath.isNotEmpty) 'apiPath': apiPath,
     if (headers.isNotEmpty) 'headers': headers,
     if (responses && format == AgentApiFormat.openai) 'responses': true,
-    if (format == AgentApiFormat.google && !safetyDefault)
+    if (speaksGemini && !safetyDefault)
       'safety': {
         for (final h in GeminiHarm.values)
           if (safetyOf(h) != GeminiBlock.off) h.name: safetyOf(h).name,
       },
+    if (format == AgentApiFormat.vertex) ...{
+      'vertexAuth': vertexAuth.name,
+      if (project.trim().isNotEmpty) 'project': project.trim(),
+      if (location.trim().isNotEmpty) 'location': location.trim(),
+      if (credentials.trim().isNotEmpty) 'credentials': credentials.trim(),
+    },
   };
 
   static CustomEndpoint? fromJson(Object? e) {
@@ -375,14 +478,29 @@ class CustomEndpoint {
           format == AgentApiFormat.openai &&
           (legacyResponses || e['responses'] == true),
       safety: switch (e['safety']) {
-        final Map m when format == AgentApiFormat.google => {
-          for (final x in m.entries)
-            if (GeminiHarm.values.asNameMap()[x.key] case final h?)
-              if (GeminiBlock.values.asNameMap()[x.value] case final b?)
-                if (b != GeminiBlock.off) h: b,
-        },
+        final Map m
+            when format == AgentApiFormat.google ||
+                format == AgentApiFormat.vertex =>
+          {
+            for (final x in m.entries)
+              if (GeminiHarm.values.asNameMap()[x.key] case final h?)
+                if (GeminiBlock.values.asNameMap()[x.value] case final b?)
+                  if (b != GeminiBlock.off) h: b,
+          },
         _ => const {},
       },
+      vertexAuth: format == AgentApiFormat.vertex
+          ? VertexAuth.values.asNameMap()[e['vertexAuth']] ?? VertexAuth.apiKey
+          : VertexAuth.apiKey,
+      project: format == AgentApiFormat.vertex
+          ? e['project']?.toString() ?? ''
+          : '',
+      location: format == AgentApiFormat.vertex
+          ? e['location']?.toString() ?? ''
+          : '',
+      credentials: format == AgentApiFormat.vertex
+          ? e['credentials']?.toString() ?? ''
+          : '',
     );
   }
 }

@@ -6603,4 +6603,75 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get recommendedBadge => '推荐';
+
+  @override
+  String get vertexAuthField => '鉴权';
+
+  @override
+  String get vertexServiceAccount => '服务账号';
+
+  @override
+  String get vertexAccountField => '账号';
+
+  @override
+  String get vertexProjectField => '项目';
+
+  @override
+  String get vertexLocationField => '区域';
+
+  @override
+  String get vertexProjectHint => '项目 ID';
+
+  @override
+  String get vertexProjectHintExpress => '留空走快速模式(express)';
+
+  @override
+  String get vertexRegions => '常用区域';
+
+  @override
+  String get vertexImportJson => '选择 JSON 文件';
+
+  @override
+  String get vertexPasteJson => '粘贴 JSON';
+
+  @override
+  String get vertexReplaceJson => '换一份';
+
+  @override
+  String get vertexCredDesc =>
+      '服务账号的密钥 JSON(IAM → 服务账号 → 密钥 → 添加密钥),账号要有 Vertex AI 用户角色。也认 gcloud 登录生成的 application_default_credentials.json。只存在本机的加密存储里。';
+
+  @override
+  String get vertexCredBad => '认不出这份 JSON:服务账号密钥要有 client_email 和 private_key';
+
+  @override
+  String vertexCredProject(String project) {
+    return '项目 $project';
+  }
+
+  @override
+  String get vertexKeyOnlyGemini =>
+      'Vertex 的 API Key 只能调 Gemini;Claude 和开放模型要用服务账号';
+
+  @override
+  String get vertexModelsNote =>
+      'Gemini、Claude、开放模型可以混着加:claude 开头的走 Claude,写成「厂商/模型」的(如 deepseek-ai/deepseek-v3.2-maas)走 OpenAI 兼容口,其余按 Gemini';
+
+  @override
+  String get vertexNoCredential => '还没导入服务账号 JSON';
+
+  @override
+  String get vertexNoProject => '还没填项目 ID';
+
+  @override
+  String get vertexKeyNoList =>
+      'Vertex 的 API Key 拉不了模型列表,直接手填模型 id 就行(如 gemini-2.5-flash)';
+
+  @override
+  String vertexTokenFailed(String error) {
+    return '服务账号换令牌失败:$error';
+  }
+
+  @override
+  String get vertexBadPrivateKey => '凭据 JSON 里的私钥读不出来,重新下载一份密钥再导入';
 }

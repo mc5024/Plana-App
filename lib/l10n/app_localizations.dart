@@ -11523,6 +11523,132 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'推荐'**
   String get recommendedBadge;
+
+  /// No description provided for @vertexAuthField.
+  ///
+  /// In zh, this message translates to:
+  /// **'鉴权'**
+  String get vertexAuthField;
+
+  /// No description provided for @vertexServiceAccount.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务账号'**
+  String get vertexServiceAccount;
+
+  /// No description provided for @vertexAccountField.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号'**
+  String get vertexAccountField;
+
+  /// No description provided for @vertexProjectField.
+  ///
+  /// In zh, this message translates to:
+  /// **'项目'**
+  String get vertexProjectField;
+
+  /// No description provided for @vertexLocationField.
+  ///
+  /// In zh, this message translates to:
+  /// **'区域'**
+  String get vertexLocationField;
+
+  /// No description provided for @vertexProjectHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'项目 ID'**
+  String get vertexProjectHint;
+
+  /// No description provided for @vertexProjectHintExpress.
+  ///
+  /// In zh, this message translates to:
+  /// **'留空走快速模式(express)'**
+  String get vertexProjectHintExpress;
+
+  /// No description provided for @vertexRegions.
+  ///
+  /// In zh, this message translates to:
+  /// **'常用区域'**
+  String get vertexRegions;
+
+  /// No description provided for @vertexImportJson.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择 JSON 文件'**
+  String get vertexImportJson;
+
+  /// No description provided for @vertexPasteJson.
+  ///
+  /// In zh, this message translates to:
+  /// **'粘贴 JSON'**
+  String get vertexPasteJson;
+
+  /// No description provided for @vertexReplaceJson.
+  ///
+  /// In zh, this message translates to:
+  /// **'换一份'**
+  String get vertexReplaceJson;
+
+  /// No description provided for @vertexCredDesc.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务账号的密钥 JSON(IAM → 服务账号 → 密钥 → 添加密钥),账号要有 Vertex AI 用户角色。也认 gcloud 登录生成的 application_default_credentials.json。只存在本机的加密存储里。'**
+  String get vertexCredDesc;
+
+  /// No description provided for @vertexCredBad.
+  ///
+  /// In zh, this message translates to:
+  /// **'认不出这份 JSON:服务账号密钥要有 client_email 和 private_key'**
+  String get vertexCredBad;
+
+  /// No description provided for @vertexCredProject.
+  ///
+  /// In zh, this message translates to:
+  /// **'项目 {project}'**
+  String vertexCredProject(String project);
+
+  /// No description provided for @vertexKeyOnlyGemini.
+  ///
+  /// In zh, this message translates to:
+  /// **'Vertex 的 API Key 只能调 Gemini;Claude 和开放模型要用服务账号'**
+  String get vertexKeyOnlyGemini;
+
+  /// No description provided for @vertexModelsNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'Gemini、Claude、开放模型可以混着加:claude 开头的走 Claude,写成「厂商/模型」的(如 deepseek-ai/deepseek-v3.2-maas)走 OpenAI 兼容口,其余按 Gemini'**
+  String get vertexModelsNote;
+
+  /// No description provided for @vertexNoCredential.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没导入服务账号 JSON'**
+  String get vertexNoCredential;
+
+  /// No description provided for @vertexNoProject.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没填项目 ID'**
+  String get vertexNoProject;
+
+  /// No description provided for @vertexKeyNoList.
+  ///
+  /// In zh, this message translates to:
+  /// **'Vertex 的 API Key 拉不了模型列表,直接手填模型 id 就行(如 gemini-2.5-flash)'**
+  String get vertexKeyNoList;
+
+  /// No description provided for @vertexTokenFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务账号换令牌失败:{error}'**
+  String vertexTokenFailed(String error);
+
+  /// No description provided for @vertexBadPrivateKey.
+  ///
+  /// In zh, this message translates to:
+  /// **'凭据 JSON 里的私钥读不出来,重新下载一份密钥再导入'**
+  String get vertexBadPrivateKey;
 }
 
 class _AppLocalizationsDelegate

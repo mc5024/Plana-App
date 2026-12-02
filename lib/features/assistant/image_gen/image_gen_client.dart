@@ -1,5 +1,5 @@
 /// 出一张图:后端渠道(`POST /api/agent/image`,SSE)或自定义接口
-/// (OpenAI 格式走 Images 接口,Gemini 格式走 generateContent 出图)。
+/// (OpenAI 格式走 Images 接口,Gemini 和 Vertex 走 generateContent 出图)。
 library;
 
 import 'dart:async';
@@ -12,8 +12,10 @@ import 'package:http_parser/http_parser.dart' show MediaType;
 import '../../../l10n/l10n.dart';
 import '../custom_endpoint.dart';
 import '../domain/agent_event.dart' show AgentFailure;
-import '../llm/gemini_provider.dart' show geminiSafetyRetry;
+import '../llm/gemini_provider.dart' show GeminiProvider, geminiSafetyRetry;
+import '../llm/http_provider.dart' show HttpLlmProvider;
 import '../llm/llm_provider.dart' show LlmImage;
+import '../llm/vertex_provider.dart' show VertexGeminiProvider;
 import 'image_models.dart';
 
 /// [size] / [aspect] 空 = 交给出图模型。
@@ -64,9 +66,11 @@ ImageGenClient imageGenClientFor(
       channel: c.model,
     );
   }
-  return e.format == AgentApiFormat.google
-      ? GeminiImageClient(e, c.model)
-      : OpenAiImageClient(e, c.model);
+  return switch (e.format) {
+    AgentApiFormat.google ||
+    AgentApiFormat.vertex => GeminiImageClient(e, c.model),
+    _ => OpenAiImageClient(e, c.model),
+  };
 }
 
 /// 自定义接口一张图最多等多久。
@@ -281,26 +285,34 @@ class OpenAiImageClient implements ImageGenClient {
 }
 
 /// Gemini 格式:`generateContent`,要图片输出;参考图跟在文字后面。
+/// Vertex 的出图模型也走这条(Gemini 出图模型,地址和鉴权换成 Vertex 的)。
 class GeminiImageClient implements ImageGenClient {
   GeminiImageClient(this.endpoint, this.model);
 
   final CustomEndpoint endpoint;
   final String model;
 
+  /// 地址和鉴权从对话那边的实现取,两边一致。Vertex 上出图模型一律按 Gemini 走。
+  HttpLlmProvider get _provider {
+    final e = endpoint.forModel(model);
+    return e.format == AgentApiFormat.vertex
+        ? VertexGeminiProvider(e)
+        : GeminiProvider(e);
+  }
+
   @override
   Future<Uint8List> generate(
     ImageGenInput input, {
     required http.Client client,
   }) async {
-    http.Request req(Map<String, dynamic> body) =>
-        http.Request('POST', endpoint.forModel(model).chatUri)
-          ..headers.addAll(
-            endpoint.withHeaders({
-              'Content-Type': 'application/json',
-              'x-goog-api-key': endpoint.apiKey.trim(),
-            }),
-          )
-          ..bodyBytes = utf8.encode(jsonEncode(body));
+    final provider = _provider;
+    final uri = provider.chatUri(stream: false);
+    final auth = await provider.authHeadersFor(client);
+    http.Request req(Map<String, dynamic> body) => http.Request('POST', uri)
+      ..headers.addAll(
+        endpoint.withHeaders({'Content-Type': 'application/json', ...auth}),
+      )
+      ..bodyBytes = utf8.encode(jsonEncode(body));
     final first = <String, dynamic>{
       'contents': [
         {

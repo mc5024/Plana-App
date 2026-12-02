@@ -6606,4 +6606,77 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get recommendedBadge => 'おすすめ';
+
+  @override
+  String get vertexAuthField => '認証';
+
+  @override
+  String get vertexServiceAccount => 'サービスアカウント';
+
+  @override
+  String get vertexAccountField => 'アカウント';
+
+  @override
+  String get vertexProjectField => 'プロジェクト';
+
+  @override
+  String get vertexLocationField => 'リージョン';
+
+  @override
+  String get vertexProjectHint => 'プロジェクト ID';
+
+  @override
+  String get vertexProjectHintExpress => '空欄なら Express モード';
+
+  @override
+  String get vertexRegions => '主なリージョン';
+
+  @override
+  String get vertexImportJson => 'JSON ファイルを選択';
+
+  @override
+  String get vertexPasteJson => 'JSON を貼り付け';
+
+  @override
+  String get vertexReplaceJson => '置き換え';
+
+  @override
+  String get vertexCredDesc =>
+      'サービスアカウントの鍵 JSON(IAM → サービスアカウント → 鍵 → 鍵を追加)。Vertex AI ユーザーのロールが必要です。gcloud ログインで作られる application_default_credentials.json も使えます。この端末の暗号化ストレージにのみ保存されます。';
+
+  @override
+  String get vertexCredBad =>
+      'この JSON は認識できません。サービスアカウントの鍵には client_email と private_key が必要です';
+
+  @override
+  String vertexCredProject(String project) {
+    return 'プロジェクト $project';
+  }
+
+  @override
+  String get vertexKeyOnlyGemini =>
+      'Vertex の API キーは Gemini 専用です。Claude やオープンモデルにはサービスアカウントを使ってください';
+
+  @override
+  String get vertexModelsNote =>
+      'Gemini・Claude・オープンモデルを混在できます。claude で始まるものは Claude、「パブリッシャー/モデル」形式(例: deepseek-ai/deepseek-v3.2-maas)は OpenAI 互換エンドポイント、それ以外は Gemini として送ります';
+
+  @override
+  String get vertexNoCredential => 'サービスアカウント JSON がまだインポートされていません';
+
+  @override
+  String get vertexNoProject => 'プロジェクト ID が未入力です';
+
+  @override
+  String get vertexKeyNoList =>
+      'Vertex の API キーではモデル一覧を取得できません。モデル ID を直接入力してください(例: gemini-2.5-flash)';
+
+  @override
+  String vertexTokenFailed(String error) {
+    return 'サービスアカウントでアクセストークンを取得できませんでした:$error';
+  }
+
+  @override
+  String get vertexBadPrivateKey =>
+      '認証情報 JSON の秘密鍵を読み取れません。鍵を再ダウンロードしてインポートし直してください';
 }
