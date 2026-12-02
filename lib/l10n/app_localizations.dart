@@ -1258,24 +1258,6 @@ abstract class AppLocalizations {
   /// **'已合并到「{name}」'**
   String mergedInto(String name);
 
-  /// No description provided for @inspirationAllExist.
-  ///
-  /// In zh, this message translates to:
-  /// **'灵感库里都已有了'**
-  String get inspirationAllExist;
-
-  /// No description provided for @inspirationSavedSkipped.
-  ///
-  /// In zh, this message translates to:
-  /// **'已存 {saved} 条到灵感库,{skipped} 条已有'**
-  String inspirationSavedSkipped(int saved, int skipped);
-
-  /// No description provided for @inspirationSaved.
-  ///
-  /// In zh, this message translates to:
-  /// **'已存 {saved} 条到灵感库'**
-  String inspirationSaved(int saved);
-
   /// No description provided for @inspirationAlreadyHas.
   ///
   /// In zh, this message translates to:

@@ -309,9 +309,7 @@ class _PromptCardState extends ConsumerState<PromptCard> {
     final rows = picked;
     final anyOn = rows.any((s) => s.enabled);
     final canMerge = picked.length >= 2;
-    final canSave = picked.any(
-      (s) => sectionSaveText(s, mainPrompt).positive.isNotEmpty,
-    );
+    final canSave = sectionsSaveText(picked, mainPrompt).positive.isNotEmpty;
     return Row(
       children: [
         RoundIconBtn(
@@ -354,11 +352,7 @@ class _PromptCardState extends ConsumerState<PromptCard> {
           size: size,
           tooltip: context.l10n.saveToInspiration,
           color: canSave ? scheme.primary : scheme.outline,
-          onTap: !canSave
-              ? null
-              : picked.length == 1
-              ? () => _savePicked(context, picked.single)
-              : () => _savePickedAll(context, picked),
+          onTap: canSave ? () => _savePicked(context, picked) : null,
         ),
         const SizedBox(width: 6),
         // 合并是这一栏的正事:勾够两格就填主色
@@ -448,30 +442,14 @@ class _PromptCardState extends ConsumerState<PromptCard> {
     );
   }
 
-  /// 勾的那一格进灵感页的新建页(见 saveSectionToLibrary),进了就退出多选。
-  Future<void> _savePicked(BuildContext anchor, PromptSection section) async {
-    if (await saveSectionToLibrary(anchor, ref, section) && mounted) {
-      _exitSelect();
-    }
-  }
-
-  /// 勾了几格:每格直接存成一条(见 saveSectionsToLibrary),存完退出多选。
-  Future<void> _savePickedAll(
-    BuildContext context,
+  /// 勾中的一格或多格合并进灵感页的新建页(见 saveSectionsToLibrary),进了就退出多选。
+  Future<void> _savePicked(
+    BuildContext anchor,
     List<PromptSection> rows,
   ) async {
-    final r = await saveSectionsToLibrary(ref, rows);
-    if (!mounted || !context.mounted) return;
-    _exitSelect();
-    hintSnack(
-      context,
-      r.saved == 0
-          ? context.l10n.inspirationAllExist
-          : r.skipped > 0
-          ? context.l10n.inspirationSavedSkipped(r.saved, r.skipped)
-          : context.l10n.inspirationSaved(r.saved),
-      icon: Icons.check_circle_outline,
-    );
+    if (await saveSectionsToLibrary(anchor, ref, rows) && mounted) {
+      _exitSelect();
+    }
   }
 
   void _openEditor(BuildContext context, {required bool positive}) {

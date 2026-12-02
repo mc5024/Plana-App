@@ -640,19 +640,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get inspirationAllExist => '灵感库里都已有了';
-
-  @override
-  String inspirationSavedSkipped(int saved, int skipped) {
-    return '已存 $saved 条到灵感库,$skipped 条已有';
-  }
-
-  @override
-  String inspirationSaved(int saved) {
-    return '已存 $saved 条到灵感库';
-  }
-
-  @override
   String inspirationAlreadyHas(String name) {
     return '灵感库里已有「$name」';
   }

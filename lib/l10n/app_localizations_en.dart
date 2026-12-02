@@ -673,19 +673,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get inspirationAllExist => 'All already in the Inspiration Library';
-
-  @override
-  String inspirationSavedSkipped(int saved, int skipped) {
-    return 'Saved $saved to the Inspiration Library; $skipped already there';
-  }
-
-  @override
-  String inspirationSaved(int saved) {
-    return 'Saved $saved to the Inspiration Library';
-  }
-
-  @override
   String inspirationAlreadyHas(String name) {
     return '“$name” is already in the Inspiration Library';
   }
