@@ -48,7 +48,9 @@ import 'package:image/image.dart' as img;
 import 'package:plana_app/features/gallery/gallery_state.dart';
 import 'package:plana_app/features/gallery/models.dart';
 import 'package:plana_app/features/generate/models.dart';
+import 'package:plana_app/features/generate/generate_state.dart';
 import 'package:plana_app/features/generate/prompt_sections.dart';
+import 'package:plana_app/features/shell/shell_state.dart';
 import 'package:plana_app/l10n/app_localizations.dart';
 
 PromptTexts _texts() =>
@@ -1180,8 +1182,20 @@ void main() {
     final png = Uint8List.fromList(
       img.encodePng(img.Image(width: 4, height: 6)),
     );
-    ResultImage shot(String id) =>
-        ResultImage(id: id, width: 832, height: 1216, seed: 1, bytes: png);
+    // 这张图出图时的参数快照(点图回创作页要填的就是它)
+    final snap = GenerateState.initial().copyWith(
+      prompt: '1girl, smile',
+      negativePrompt: 'lowres',
+      params: const GenParams(width: 1024, height: 1024, steps: 23),
+    );
+    ResultImage shot(String id, {bool withInput = true}) => ResultImage(
+      id: id,
+      width: 832,
+      height: 1216,
+      seed: 1,
+      bytes: png,
+      input: withInput ? snap : null,
+    );
     AssistantMsg msg({int batch = 4}) => AssistantMsg(
       id: 'm',
       role: MsgRole.ai,
@@ -1191,20 +1205,30 @@ void main() {
       imageBatch: batch,
     );
 
+    const phone = Size(390, 844);
+    const pad = Size(1194, 834);
+
     Future<void> pump(
       WidgetTester t,
       AssistantMsg m, {
       Map<String, BatchProgress> batches = const {},
+      Size size = phone,
+      bool withInput = true,
     }) async {
+      t.view.physicalSize = size;
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
       await t.pumpWidget(
         ProviderScope(
           overrides: [
+            appStoresProvider.overrideWithValue(AppStores.ephemeral()),
             assistantProvider.overrideWith(
               () => _AskFake(AssistantState(msgs: [m], batches: batches)),
             ),
             galleryProvider.overrideWith(
               () => _Gallery([
-                for (final id in ['old', 'a', 'b', 'c', 'd']) shot(id),
+                for (final id in ['old', 'a', 'b', 'c', 'd'])
+                  shot(id, withInput: withInput),
               ]),
             ),
           ],
@@ -1226,6 +1250,63 @@ void main() {
       expect(find.byType(Image), findsNWidgets(4));
       expect(find.byType(PageView), findsNothing);
       expect(find.text('点开看大图，长按引用到输入框'), findsOneWidget);
+    });
+
+    ProviderContainer scope(WidgetTester t) =>
+        ProviderScope.containerOf(t.element(find.byType(InlineImages)));
+
+    // 选图、写画布都是防抖落盘,提示条也自己定时收:走完再收尾
+    Future<void> drain(WidgetTester t) => t.pump(const Duration(seconds: 5));
+
+    testWidgets('手机上点一格:切去图库看大图', (t) async {
+      await pump(t, msg());
+      final c = scope(t);
+      final before = c.read(generateProvider).prompt;
+      await t.tap(find.byType(Image).at(1));
+      await t.pumpAndSettle();
+      expect(c.read(galleryProvider).selectedId, 'b');
+      expect(c.read(shellIndexProvider), kTabGallery);
+      expect(c.read(generateProvider).prompt, before);
+      await drain(t);
+    });
+
+    testWidgets('iPad 上点一格:回创作页,把这张图的参数填进去', (t) async {
+      await pump(t, msg(), size: pad);
+      expect(find.text('点开填入创作页，长按引用到输入框'), findsOneWidget);
+      final c = scope(t);
+      c.read(shellIndexProvider.notifier).select(kTabAssistant);
+      c.read(generateProvider.notifier).setPrompts(positive: 'cat');
+      final before = c.read(generateProvider);
+      await t.tap(find.byType(Image).at(1));
+      await t.pumpAndSettle();
+      final g = c.read(generateProvider);
+      expect(g.prompt, '1girl, smile');
+      expect(g.negativePrompt, 'lowres');
+      expect(
+        (g.params.width, g.params.height, g.params.steps),
+        (1024, 1024, 23),
+      );
+      expect(c.read(shellIndexProvider), kTabCreate);
+      // 横屏工作台右边那份画布就是这张
+      expect(c.read(galleryProvider).selectedId, 'b');
+      expect(find.text('已导入到创作页'), findsOneWidget);
+      // 提示条上的撤销:整份放回
+      await t.tap(find.text('撤销'));
+      await t.pumpAndSettle();
+      final undone = c.read(generateProvider);
+      expect(undone.prompt, 'cat');
+      expect(undone.params.width, before.params.width);
+      await drain(t);
+    });
+
+    testWidgets('iPad 上没有参数快照的图:照旧看大图', (t) async {
+      await pump(t, msg(), size: pad, withInput: false);
+      final c = scope(t);
+      await t.tap(find.byType(Image).at(1));
+      await t.pumpAndSettle();
+      expect(c.read(shellIndexProvider), kTabGallery);
+      expect(c.read(galleryProvider).selectedId, 'b');
+      await drain(t);
     });
 
     testWidgets('只出了一张:还是单张大框', (t) async {

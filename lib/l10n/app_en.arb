@@ -1765,6 +1765,7 @@
   "webSearchAboutZhipu": "Reachable in mainland China, strong Chinese coverage",
   "webSearchAboutSearxng": "Your own metasearch instance, aggregates many engines",
   "imageGridHint": "Tap to view, long-press to quote",
+  "imageGridHintFill": "Tap to load into Create, long-press to quote",
   "generatedNFrames": "Generated {n} frames",
   "aiGaveNFrames": "AI gave {n} frames",
   "tagsEach": "{n} tags each",

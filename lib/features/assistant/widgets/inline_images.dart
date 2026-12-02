@@ -18,6 +18,9 @@
 /// 一轮出了几张的([AssistantMsg.imageBatch]、AI 排的连续出图)**平铺成网格**,不用一张张
 /// 翻。连续出图跑着的时候整批的格子先排好:出好的是图,手上那张是逐帧预览加进度环,
 /// 还没轮到的是浅浅的空格;按了停,空格收起来。
+///
+/// 点一张图:iPad 上直接回创作页、把这张图的参数填进当前画布(见 [openResult]);
+/// 手机上切去图库看大图。
 library;
 
 import 'dart:math' as math;
@@ -34,9 +37,14 @@ import '../../../core/util/image_pick.dart' show PickedImage;
 import '../../gallery/gallery_state.dart'
     show galleryImageProvider, galleryProvider, galleryThumbProvider;
 import '../../gallery/models.dart' show ResultImage;
+import '../../generate/canvas_state.dart' show canvasWorkspaceProvider;
 import '../../generate/gen_jobs.dart' show GenJob;
+import '../../generate/gen_modules.dart' show genModulesProvider;
+import '../../generate/generate_state.dart' show generateProvider;
 import '../../generate/generation_controller.dart' show generationProvider;
+import '../../generate/models.dart' show GenerateState;
 import '../../generate/widgets/common.dart' show StripeThumb, hintSnack;
+import '../../import/import_prefs.dart' show importPrefsProvider;
 import '../../shell/shell_state.dart';
 import '../domain/conversation.dart';
 import '../application/assistant_controller.dart';
@@ -270,7 +278,7 @@ int gridColumns(int n, double maxW) {
 }
 
 /// 一批几张平铺。格子大小按这一批的画幅(都一样大)算;每一格各自从空格 → 预览 → 成图
-/// 交叉淡入、轻轻放大一点落定,整排不跳。点开看大图,长按引用到输入框。
+/// 交叉淡入、轻轻放大一点落定,整排不跳。点开([openResult]),长按引用到输入框。
 class _Grid extends StatelessWidget {
   const _Grid({
     super.key,
@@ -376,7 +384,10 @@ class _Grid extends StatelessWidget {
                       children: [
                         Expanded(
                           child: Text(
-                            context.l10n.imageGridHint,
+                            // 图像模型出的没有参数可填,点开还是看大图
+                            tapFillsCreate(context) && !imageGen
+                                ? context.l10n.imageGridHintFill
+                                : context.l10n.imageGridHint,
                             style: context.texts.labelSmall!.copyWith(
                               color: context.scheme.outline,
                             ),
@@ -411,7 +422,7 @@ Widget _tile(BuildContext context, Size size, Widget child) => Container(
   ),
 );
 
-/// 出好的一格。点开切去图库看大图;长按引用到输入框,按下去时轻轻缩一下,认出长按就震一下。
+/// 出好的一格。点开见 [openResult];长按引用到输入框,按下去时轻轻缩一下,认出长按就震一下。
 class _GridShot extends ConsumerStatefulWidget {
   const _GridShot({super.key, required this.result, required this.size});
 
@@ -437,10 +448,7 @@ class _GridShotState extends ConsumerState<_GridShot> {
       onTapDown: (_) => _press(true),
       onTapUp: (_) => _press(false),
       onTapCancel: () => _press(false),
-      onTap: () {
-        ref.read(galleryProvider.notifier).select(r.id);
-        ref.read(shellIndexProvider.notifier).revealGallery();
-      },
+      onTap: () => openResult(context, ref, r),
       onLongPressStart: (_) {
         _press(true);
         quoteResult(context, ref, r);
@@ -515,7 +523,7 @@ class _GridEmpty extends StatelessWidget {
   }
 }
 
-/// 框里的一张,点开切去图库看大图 —— 放大、超分、存盘那些都在那边。
+/// 框里的一张,点开见 [openResult]。
 class _Shot extends ConsumerWidget {
   const _Shot({required this.result, required this.size});
 
@@ -526,10 +534,7 @@ class _Shot extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final bytes = _bytesOf(ref, result);
     return GestureDetector(
-      onTap: () {
-        ref.read(galleryProvider.notifier).select(result.id);
-        ref.read(shellIndexProvider.notifier).revealGallery();
-      },
+      onTap: () => openResult(context, ref, result),
       child: bytes != null
           ? _Bitmap(bytes: bytes, size: size)
           : StripeThumb(width: size.width, height: size.height, radius: 0),
@@ -723,7 +728,7 @@ class _GenError extends ConsumerWidget {
 ///
 /// 摆图里而不是图下面:单独占一行太费地方,而它跟这张图是绑死的 —— 浮进去
 /// 既省一行,也说清楚了「对的是这张」。底色带半透明,压在深色浅色图上都看得见。
-/// 48 见方:它压在一整张可点的图上,点偏了就被带去图库。
+/// 48 见方:它压在一整张可点的图上,点偏了就被带走(去图库或回创作页)。
 class _ImageAction extends StatelessWidget {
   const _ImageAction({
     required this.icon,
@@ -743,7 +748,7 @@ class _ImageAction extends StatelessWidget {
       shape: const CircleBorder(),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        // 图本体点了是去图库,这颗要吃掉自己的点击,别顺着漏下去
+        // 图本体点了会跳走,这颗要吃掉自己的点击,别顺着漏下去
         onTap: onTap,
         child: Tooltip(
           message: tooltip,
@@ -755,6 +760,73 @@ class _ImageAction extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 点图回创作页填参数:iPad(窗口短边 ≥ 600,横竖屏都算)。手机,以及 iPad 分屏
+/// 挤成手机宽时,点图还是切去图库看大图 —— 手机上创作页和大图不在一屏,填完看不见图。
+bool tapFillsCreate(BuildContext context) =>
+    MediaQuery.sizeOf(context).shortestSide >= 600;
+
+/// 点开对话里的一张图。
+///
+/// iPad 上直接回创作页,把这张图的参数填进当前画布,提示条给撤销;图库也选中这张,
+/// 横屏工作台右边那份画布就是它 —— 回去正好左边参数、右边这张图。
+/// 没有参数快照的(图像模型出的)和手机上一样,切去图库看大图,放大、超分、存盘那些都在那边。
+Future<void> openResult(
+  BuildContext context,
+  WidgetRef ref,
+  ResultImage result,
+) async {
+  if (tapFillsCreate(context) && result.hasInput) {
+    final input =
+        result.input ??
+        await ref
+            .read(appStoresProvider)
+            .gallery
+            .readInput(
+              result.id,
+              presetFallback: ref.read(generateProvider).promptPresetId,
+            );
+    if (!context.mounted) return;
+    if (input != null) {
+      await _fillCreate(context, ref, result, input);
+      return;
+    }
+  }
+  ref.read(galleryProvider.notifier).select(result.id);
+  ref.read(shellIndexProvider.notifier).revealGallery();
+}
+
+/// 参数填进当前画布、跳创作页。种子跟读图导入同一个开关,没开就不动。
+Future<void> _fillCreate(
+  BuildContext context,
+  WidgetRef ref,
+  ResultImage result,
+  GenerateState input,
+) async {
+  final prefs = await ref.read(importPrefsProvider.future);
+  final modules = await ref.read(genModulesProvider.future);
+  if (!context.mounted) return;
+  final before = ref.read(generateProvider);
+  final canvasId = ref.read(canvasWorkspaceProvider).activeId;
+  final canvases = ref.read(canvasWorkspaceProvider.notifier);
+  ref
+      .read(generateProvider.notifier)
+      .reuseInput(
+        input,
+        modules,
+        seed: prefs.useSeed ? '${result.seed}' : null,
+      );
+  ref.read(galleryProvider.notifier).select(result.id);
+  Haptics.selection();
+  hintSnack(
+    context,
+    context.l10n.importedToCreate,
+    icon: Icons.download_done,
+    actionLabel: context.l10n.undo,
+    onAction: () => canvases.undoWrite(before, canvasId),
+  );
+  ref.read(shellIndexProvider.notifier).select(kTabCreate);
 }
 
 /// 把这张图加进输入框的附图,接着改或者拿去问。满了说一句。
