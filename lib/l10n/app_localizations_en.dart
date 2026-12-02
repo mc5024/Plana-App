@@ -6140,6 +6140,48 @@ class AppLocalizationsEn extends AppLocalizations {
       'OpenAI\'s own reasoning models (o-series, GPT-5) only show their thinking on this API. Most relays and other providers only support the classic one — leave it off';
 
   @override
+  String get epSafety => 'Safety settings';
+
+  @override
+  String get epSafetyDesc =>
+      'Blocks replies by how likely they are to be harmful. Only applies to text output. Gemini\'s built-in hard blocks (e.g. child safety) can\'t be turned off';
+
+  @override
+  String get epSafetyAllOff => 'All off';
+
+  @override
+  String epSafetyOnN(int n) {
+    return '$n blocking';
+  }
+
+  @override
+  String get epSafetyReset => 'Reset defaults';
+
+  @override
+  String get harmHarassment => 'Harassment';
+
+  @override
+  String get harmHate => 'Hate';
+
+  @override
+  String get harmSexual => 'Sexually explicit';
+
+  @override
+  String get harmDangerous => 'Dangerous content';
+
+  @override
+  String get blockOff => 'Off';
+
+  @override
+  String get blockFew => 'Block few';
+
+  @override
+  String get blockSome => 'Block some';
+
+  @override
+  String get blockMost => 'Block most';
+
+  @override
   String get loopIntroForeground =>
       'Generates image after image with the current settings; leave the seed empty for a random one each time. Stops on errors. Keep the app in the foreground while it runs — switching away may drop the connection.';
 

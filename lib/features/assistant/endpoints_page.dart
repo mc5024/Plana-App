@@ -3,7 +3,8 @@
 ///
 /// 表单各栏都摆出来,一行一项、标签在左。点现成的服务替用户填好格式和地址,填完照样能改;
 /// 地址认得出是哪家就亮哪家,认不出亮「自定义」。一个接口下可以存多个模型,选择模型里各占
-/// 一行。名称、接口路径、请求头收在「高级设置」里,默认折起。
+/// 一行。名称、接口路径、请求头收在「高级设置」里,默认折起。Gemini 格式另有一段
+/// 「安全设置」(四类过滤各一根滑杆,默认全关),也默认折起。
 ///
 /// 「模型列表」免得手抄模型 id(抄错的表现是 404,中转上还常被包成别的错);拉不到也不拦着,
 /// 有些自建服务没有列表接口。「测试」用第一个模型发一条最短的对话,地址、Key、模型、格式
@@ -418,6 +419,9 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
   /// OpenAI 格式走 Responses 报文。只在 OpenAI 格式下有意义,换走再换回来还记着。
   late bool _responses = _src?.responses ?? false;
 
+  /// Gemini 的安全过滤,只记不是「关闭」的。只在 Gemini 格式下有意义,换走再换回来还记着。
+  late Map<GeminiHarm, GeminiBlock> _safety = {...?_src?.safety};
+
   late final _name = TextEditingController(text: _src?.name ?? '');
   late final _base = TextEditingController(text: _src?.effectiveBase ?? '');
   final _baseFocus = FocusNode();
@@ -440,6 +444,7 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
   bool _customPicked = false;
 
   bool _advanced = false;
+  bool _safetyOpen = false;
   bool _obscureKey = true;
 
   /// 正在拉列表的那一格:对话模型 false、出图模型 true;没在拉为 null。
@@ -544,6 +549,7 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
       apiPath: _path.text.trim(),
       headers: parseHeaderLines(_headers.text).headers,
       responses: _format == AgentApiFormat.openai && _responses,
+      safety: _format == AgentApiFormat.google ? _safety : const {},
     );
   }
 
@@ -905,6 +911,27 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
                   )
                 : const SizedBox(width: double.infinity),
           ),
+          if (_format == AgentApiFormat.google) ...[
+            _foldHeader(
+              icon: Icons.shield_outlined,
+              title: context.l10n.epSafety,
+              summary: _safety.isEmpty
+                  ? context.l10n.epSafetyAllOff
+                  : context.l10n.epSafetyOnN(_safety.length),
+              // 全关是默认,摘要淡写;有在拦的才用主色
+              strong: _safety.isNotEmpty,
+              open: _safetyOpen,
+              onTap: () => setState(() => _safetyOpen = !_safetyOpen),
+            ),
+            AnimatedSize(
+              duration: Motion.medium,
+              curve: Motion.standard,
+              alignment: Alignment.topCenter,
+              child: _safetyOpen
+                  ? _safetySection()
+                  : const SizedBox(width: double.infinity),
+            ),
+          ],
           if (_result case final r?)
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -1059,7 +1086,6 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
 
   /// 「高级设置」那一行,右边列出填过的几项。
   Widget _advancedHeader() {
-    final scheme = context.scheme;
     final headers = parseHeaderLines(_headers.text).headers.length;
     final summary = [
       if (_name.text.trim().isNotEmpty) context.l10n.name,
@@ -1067,39 +1093,160 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
       if (headers > 0) context.l10n.headersN(headers),
       if (_format == AgentApiFormat.openai && _responses) 'Responses',
     ].join(' · ');
-    return InkWell(
+    return _foldHeader(
+      icon: Icons.tune,
+      title: context.l10n.advancedSettings,
+      summary: summary,
+      open: _advanced,
       onTap: () => setState(() => _advanced = !_advanced),
+    );
+  }
+
+  /// 可折叠一段的标题行。收着时右边写 [summary];[strong] 为假时淡写。
+  Widget _foldHeader({
+    required IconData icon,
+    required String title,
+    required String summary,
+    required bool open,
+    required VoidCallback onTap,
+    bool strong = true,
+  }) {
+    final scheme = context.scheme;
+    return InkWell(
+      onTap: onTap,
       borderRadius: BorderRadius.circular(10),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 10),
         child: Row(
           children: [
-            Icon(Icons.tune, size: 18, color: scheme.primary),
+            Icon(icon, size: 18, color: scheme.primary),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                context.l10n.advancedSettings,
+                title,
                 style: context.texts.bodyMedium!.copyWith(
                   fontWeight: FontWeight.w600,
                 ),
               ),
             ),
-            if (!_advanced && summary.isNotEmpty)
+            if (!open && summary.isNotEmpty)
               Text(
                 summary,
                 style: context.texts.labelMedium!.copyWith(
-                  color: scheme.primary,
-                  fontWeight: FontWeight.w700,
+                  color: strong ? scheme.primary : scheme.outline,
+                  fontWeight: strong ? FontWeight.w700 : FontWeight.w500,
                 ),
               ),
             const SizedBox(width: 2),
             AnimatedRotation(
-              turns: _advanced ? .5 : 0,
+              turns: open ? .5 : 0,
               duration: Motion.fast,
               child: Icon(Icons.expand_more, size: 20, color: scheme.outline),
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  void _setSafety(GeminiHarm h, GeminiBlock b) {
+    if ((_safety[h] ?? GeminiBlock.off) == b) return;
+    Haptics.selection();
+    setState(() {
+      _safety = {
+        for (final x in GeminiHarm.values)
+          if (x == h ? b : _safety[x] case final v?)
+            if (v != GeminiBlock.off) x: v,
+      };
+      _result = null;
+    });
+    _changed();
+  }
+
+  /// 「安全设置」展开后:一句说明、四类各一根滑杆、恢复默认。滑杆从左到右由松到严,
+  /// 和 AI Studio 一个方向;当前档位写在类别名对面,松手后也看得见。
+  Widget _safetySection() {
+    final scheme = context.scheme;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
+          child: Text(
+            context.l10n.epSafetyDesc,
+            style: context.texts.labelSmall!.copyWith(
+              color: scheme.outline,
+              height: 1.4,
+            ),
+          ),
+        ),
+        for (final h in GeminiHarm.values) _safetyRow(h),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: _safety.isEmpty
+                ? null
+                : () {
+                    Haptics.selection();
+                    setState(() {
+                      _safety = {};
+                      _result = null;
+                    });
+                    _changed();
+                  },
+            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            child: Text(context.l10n.epSafetyReset),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _safetyRow(GeminiHarm h) {
+    final scheme = context.scheme;
+    final v = _safety[h] ?? GeminiBlock.off;
+    final on = v != GeminiBlock.off;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    geminiHarmLabel(h),
+                    style: context.texts.labelLarge!.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                AnimatedSwitcher(
+                  duration: Motion.fast,
+                  child: Text(
+                    geminiBlockLabel(v),
+                    key: ValueKey(v),
+                    style: context.texts.labelMedium!.copyWith(
+                      color: on ? scheme.primary : scheme.outline,
+                      fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Slider(
+            value: v.index.toDouble(),
+            max: (GeminiBlock.values.length - 1).toDouble(),
+            divisions: GeminiBlock.values.length - 1,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            onChanged: (x) => _setSafety(h, GeminiBlock.values[x.round()]),
+          ),
+        ],
       ),
     );
   }
@@ -1157,6 +1304,20 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
     );
   }
 }
+
+String geminiHarmLabel(GeminiHarm h) => switch (h) {
+  GeminiHarm.harassment => l10nNow.harmHarassment,
+  GeminiHarm.hate => l10nNow.harmHate,
+  GeminiHarm.sexual => l10nNow.harmSexual,
+  GeminiHarm.dangerous => l10nNow.harmDangerous,
+};
+
+String geminiBlockLabel(GeminiBlock b) => switch (b) {
+  GeminiBlock.off => l10nNow.blockOff,
+  GeminiBlock.few => l10nNow.blockFew,
+  GeminiBlock.some => l10nNow.blockSome,
+  GeminiBlock.most => l10nNow.blockMost,
+};
 
 /// 模型列表多选。条数可能上百,给个搜索框。[selected] 是已经加上的,返回勾完的全部;
 /// 关掉返回 null。

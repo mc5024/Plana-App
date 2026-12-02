@@ -5644,6 +5644,47 @@ class AppLocalizationsZh extends AppLocalizations {
       'OpenAI 官方的推理模型(o 系、GPT-5)只在这个接口上给思考过程。中转和别家模型大多只认老接口,保持关闭';
 
   @override
+  String get epSafety => '安全设置';
+
+  @override
+  String get epSafetyDesc => '按内容有害的可能性拦截回复,只管文字输出。Gemini 自带的硬性拦截(如未成年相关)关不掉';
+
+  @override
+  String get epSafetyAllOff => '全部关闭';
+
+  @override
+  String epSafetyOnN(int n) {
+    return '$n 项在拦';
+  }
+
+  @override
+  String get epSafetyReset => '恢复默认';
+
+  @override
+  String get harmHarassment => '骚扰';
+
+  @override
+  String get harmHate => '仇恨言论';
+
+  @override
+  String get harmSexual => '色情内容';
+
+  @override
+  String get harmDangerous => '危险内容';
+
+  @override
+  String get blockOff => '关闭';
+
+  @override
+  String get blockFew => '少量拦截';
+
+  @override
+  String get blockSome => '部分拦截';
+
+  @override
+  String get blockMost => '大量拦截';
+
+  @override
   String get loopIntroForeground =>
       '按当前参数一张接一张地出图,种子留空就每张随机。中途出错会自动停下;生成期间请保持应用在前台,切到其他应用可能断开连接。';
 

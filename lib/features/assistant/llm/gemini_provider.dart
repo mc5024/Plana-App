@@ -25,6 +25,35 @@ final _gemini25 = RegExp(r'gemini-2\.5', caseSensitive: false);
 /// 只有 Gemini 4 Hydrogen 有 XHIGH。
 bool _hasXHigh(String model) => model.toLowerCase().contains('hydrogen');
 
+/// 被拒的报错像是冲着安全设置来的(老模型不认 `OFF`、中转不认这个字段)。
+final _safetyError = RegExp(r'safety|threshold|harm', caseSensitive: false);
+
+/// 请求因为 `safetySettings` 被 400 拒掉时换一份再发:带 `OFF` 的换成 `BLOCK_NONE`
+/// (都是不拦,老模型只认后者);本来就没有 `OFF` 的整段去掉,按模型默认。
+/// 不是这个原因返回 null。对话和出图共用。
+Map<String, dynamic>? geminiSafetyRetry(
+  Map<String, dynamic> body,
+  int status,
+  String error,
+) {
+  final list = body['safetySettings'];
+  if (status != 400 || list is! List || !_safetyError.hasMatch(error)) {
+    return null;
+  }
+  final hasOff = list.any((s) => s is Map && s['threshold'] == 'OFF');
+  return {
+    for (final e in body.entries)
+      if (e.key != 'safetySettings') e.key: e.value,
+    if (hasOff)
+      'safetySettings': [
+        for (final s in list)
+          s is Map && s['threshold'] == 'OFF'
+              ? {...s, 'threshold': 'BLOCK_NONE'}
+              : s,
+      ],
+  };
+}
+
 /// Google Gemini(`/models/{model}:generateContent`,`x-goog-api-key`)。
 class GeminiProvider extends HttpLlmProvider {
   GeminiProvider(super.endpoint);
@@ -64,8 +93,16 @@ class GeminiProvider extends HttpLlmProvider {
           ],
         },
     ],
+    'safetySettings': endpoint.geminiSafetySettings,
     ...thinkFields(r.think),
   };
+
+  @override
+  Map<String, dynamic>? retryBody(
+    Map<String, dynamic> body,
+    int status,
+    String error,
+  ) => geminiSafetyRetry(body, status, error);
 
   /// 3 及以后给档位,并且始终带 `includeThoughts` 让流里有思考摘要可显示;没有「关」,
   /// 落到 LOW;XHIGH 只有 Hydrogen 有。2.x 给预算,「关」是预算 0。

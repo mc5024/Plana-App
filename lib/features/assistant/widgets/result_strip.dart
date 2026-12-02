@@ -18,10 +18,10 @@
 /// 条上**不列明细**:两三个 tag 名字凑不成完整认知,读数已经把「改了多少」说全了。
 /// 明细走弹层,入口是右边那颗「展开」。
 ///
-/// **连续出图给了几个不同画面([DrawProposal.variants])时**,条上说的是这一整组:
-/// 「生成了 3 个画面 · 各 18 tag」。本体只是给人第一眼看的预览,真正拿去出图的是
-/// 各个画面,再拿本体去报「+13 −20」就是在说一张没人出的图;几个画面各自的增删
-/// 也挤不进一行,所以条上不报增删,弹层里一个画面一页、左右翻着看。
+/// **连续出图给了几个不同画面([DrawProposal.frames])时**,条上说的是这一整组:
+/// 「生成了 3 个画面 · 各 18 tag」。本体只是其中第 1 个,只拿它去报「+13 −20」
+/// 就漏了其余几个;几个画面各自的增删也挤不进一行,所以条上不报增删,
+/// 弹层里一个画面一页、左右翻着看。
 /// 同一个画面连出几张(只有 count)提示词就一份,条照旧。
 library;
 
@@ -58,7 +58,7 @@ class ResultStrip extends ConsumerWidget {
     // token 只有弹层用得上:点开时再算,不必每条结果条每次重建都分一遍词。
     // 这里照样 watch 着,词表才会提前开始加载,点开时拿到的是准数不是估算。
     final tok = ref.watch(naiTokenizerProvider).value;
-    final frames = p.variants.length > 1 ? p.frames : null;
+    final frames = p.frames.length > 1 ? p.frames : null;
 
     ProposalPage page(
       DrawProposal f,
