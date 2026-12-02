@@ -5934,6 +5934,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get imageGridHint => '点开看大图，长按引用到输入框';
 
   @override
+  String get imageGridHintFill => '点开填入创作页，长按引用到输入框';
+
+  @override
   String generatedNFrames(int n) {
     return '生成了 $n 个画面';
   }

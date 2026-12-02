@@ -15,6 +15,7 @@ import 'lora_triggers.dart' show removeLoraTriggersFromPrompt;
 import 'models.dart';
 import 'nai_request.dart' show naiModelId;
 import 'prompt_sections.dart';
+import 'reuse_input.dart';
 
 final generateProvider = NotifierProvider<GenerateNotifier, GenerateState>(
   GenerateNotifier.new,
@@ -1034,6 +1035,15 @@ class GenerateNotifier extends Notifier<GenerateState> {
   /// 将一条队列快照载入创作页，供队列管理中的「编辑」使用。
   /// 这是显式的整状态替换，不会偷偷合并当前页面的旧角色或参考图。
   void loadSnapshot(GenerateState snapshot) => state = snapshot;
+
+  /// 图库里一张图的参数快照填回当前画布(AI 助手里点图回创作页),
+  /// 填哪些、留哪些见 [reuseInputInto]。[seed] 为 null = 种子不动。
+  void reuseInput(
+    GenerateState input,
+    GenModuleSettings modules, {
+    String? seed,
+  }) =>
+      state = reuseInputInto(state, input, modules, seed: seed, newId: _newId);
 
   /// 参数导入:按元数据回填生成参数(仅传入非空字段生效,copyWith 忽略 null)。
   /// 元数据导入落地。只传要改的字段,null = 保持不动。

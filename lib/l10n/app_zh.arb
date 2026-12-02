@@ -2117,6 +2117,7 @@
   "webSearchAboutZhipu": "国内直连，中文内容全",
   "webSearchAboutSearxng": "自己部署的元搜索，聚合多家结果",
   "imageGridHint": "点开看大图，长按引用到输入框",
+  "imageGridHintFill": "点开填入创作页，长按引用到输入框",
   "generatedNFrames": "生成了 {n} 个画面",
   "@generatedNFrames": {"placeholders": {"n": {"type": "int"}}},
   "aiGaveNFrames": "AI 给了 {n} 个画面",

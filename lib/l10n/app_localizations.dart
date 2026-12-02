@@ -10450,6 +10450,12 @@ abstract class AppLocalizations {
   /// **'点开看大图，长按引用到输入框'**
   String get imageGridHint;
 
+  /// No description provided for @imageGridHintFill.
+  ///
+  /// In zh, this message translates to:
+  /// **'点开填入创作页，长按引用到输入框'**
+  String get imageGridHintFill;
+
   /// No description provided for @generatedNFrames.
   ///
   /// In zh, this message translates to:

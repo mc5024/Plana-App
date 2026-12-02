@@ -6468,6 +6468,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get imageGridHint => 'Tap to view, long-press to quote';
 
   @override
+  String get imageGridHintFill =>
+      'Tap to load into Create, long-press to quote';
+
+  @override
   String generatedNFrames(int n) {
     return 'Generated $n frames';
   }
