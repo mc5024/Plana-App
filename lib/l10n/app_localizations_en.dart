@@ -7025,6 +7025,95 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get stSpanDay => 'Day';
+
+  @override
+  String get stSpanWeek => 'Week';
+
+  @override
+  String get stSpanMonth => 'Month';
+
+  @override
+  String get stSpanYear => 'Year';
+
+  @override
+  String get stSpanCustom => 'Custom';
+
+  @override
+  String get stThisYear => 'This Year';
+
+  @override
+  String get stLastWeek => 'Last Week';
+
+  @override
+  String get stLastMonth => 'Last Month';
+
+  @override
+  String get stLastYear => 'Last Year';
+
+  @override
+  String stNDays(int n) {
+    return '$n days';
+  }
+
+  @override
+  String stBackTo(String scope) {
+    return 'Back to $scope';
+  }
+
+  @override
+  String get stJumpTo => 'Jump to another period';
+
+  @override
+  String get stEarlier => 'Earlier';
+
+  @override
+  String get stLater => 'Later';
+
+  @override
+  String get stPickWeek => 'Pick any day in the week';
+
+  @override
+  String get stPickMonth => 'Select month';
+
+  @override
+  String get stPickYear => 'Select year';
+
+  @override
+  String get stVsLastYear => 'vs last year';
+
+  @override
+  String get stVsPrevDay => 'vs prev. day';
+
+  @override
+  String get stVsPrevWeek => 'vs prev. week';
+
+  @override
+  String get stVsPrevMonth => 'vs prev. month';
+
+  @override
+  String get stVsPrevYear => 'vs prev. year';
+
+  @override
+  String stVsPrevDays(int n) {
+    return 'vs prev. $n days';
+  }
+
+  @override
+  String stPrevPtsFull(String n) {
+    return 'Prev. $n';
+  }
+
+  @override
+  String get stTrendMonthly => 'Monthly trend';
+
+  @override
+  String get vsPrevMonth => 'vs. Previous Month';
+
+  @override
+  String get stOpenMonth => 'View month';
+
+  @override
   String usageCacheHit(String pct) {
     return 'Cache hit $pct';
   }

@@ -63,19 +63,22 @@ class KeyGen {
   final bool inpaint;
 }
 
-/// 趋势图一个柱:[label] 轴标(小时/星期/日),[full] 选中详情用的日期文案。
+/// 趋势图一个柱:[label] 轴标(小时/星期/日/月),[full] 选中详情用的日期文案,
+/// [at] 这一格的起点(小时格是那天零点再加几小时)。
 class TrendPoint {
   const TrendPoint({
     required this.label,
     required this.full,
     required this.images,
     required this.pts,
+    this.at,
   });
 
   final String label;
   final String full;
   final int images;
   final int pts;
+  final DateTime? at;
 }
 
 /// 账本流水一行:生成日聚合([gen] 非空)或单笔操作([op] 非空),二选一。

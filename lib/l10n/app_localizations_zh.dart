@@ -6457,6 +6457,95 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get stSpanDay => '日';
+
+  @override
+  String get stSpanWeek => '周';
+
+  @override
+  String get stSpanMonth => '月';
+
+  @override
+  String get stSpanYear => '年';
+
+  @override
+  String get stSpanCustom => '自选';
+
+  @override
+  String get stThisYear => '今年';
+
+  @override
+  String get stLastWeek => '上周';
+
+  @override
+  String get stLastMonth => '上月';
+
+  @override
+  String get stLastYear => '去年';
+
+  @override
+  String stNDays(int n) {
+    return '共 $n 天';
+  }
+
+  @override
+  String stBackTo(String scope) {
+    return '回到$scope';
+  }
+
+  @override
+  String get stJumpTo => '跳到其他时间';
+
+  @override
+  String get stEarlier => '往前';
+
+  @override
+  String get stLater => '往后';
+
+  @override
+  String get stPickWeek => '选一天,看它所在的那周';
+
+  @override
+  String get stPickMonth => '选择月份';
+
+  @override
+  String get stPickYear => '选择年份';
+
+  @override
+  String get stVsLastYear => '较去年同期';
+
+  @override
+  String get stVsPrevDay => '较前一天';
+
+  @override
+  String get stVsPrevWeek => '较前一周';
+
+  @override
+  String get stVsPrevMonth => '较前一月';
+
+  @override
+  String get stVsPrevYear => '较前一年';
+
+  @override
+  String stVsPrevDays(int n) {
+    return '较前 $n 天';
+  }
+
+  @override
+  String stPrevPtsFull(String n) {
+    return '上一期 $n';
+  }
+
+  @override
+  String get stTrendMonthly => '每月趋势';
+
+  @override
+  String get vsPrevMonth => '较上一月';
+
+  @override
+  String get stOpenMonth => '看这个月';
+
+  @override
   String usageCacheHit(String pct) {
     return '缓存命中 $pct';
   }

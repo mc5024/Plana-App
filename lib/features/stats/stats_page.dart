@@ -16,6 +16,7 @@ import 'key_ledger.dart';
 import 'platform_page.dart';
 import 'stats_breakdown.dart';
 import 'stats_charts.dart';
+import 'stats_period_bar.dart';
 import 'stats_providers.dart';
 import 'stats_widgets.dart';
 import 'wallet_page.dart';
@@ -23,13 +24,16 @@ import '../../l10n/l10n.dart';
 
 /// 统计主页:右上角下拉切数据源(Bot 服务端 / 直连 Key 本机)。
 ///
-/// 自上而下:时间范围 → 概览(张数 + 点数 + 较上期同期 + 可点可拖的趋势柱)
-/// → 八格指标 → 明细分析(模型 / 画幅与参数 / 出图时段 / 点数去向 / 活跃日历
-/// / 累计)→ 钱包、全平台、图库分析入口。宽屏(iPad)明细卡排成两栏。
+/// 自上而下:粒度(日 / 周 / 月 / 年 / 自选)+ 翻页条(往前翻、点段名跳转)
+/// → 概览(张数 + 点数 + 较上期 + 可点可拖的趋势柱)→ 八格指标 → 明细分析
+/// (模型 / 画幅与参数 / 出图时段 / 点数去向 / 活跃日历 / 累计)→ 钱包、
+/// 全平台、图库分析入口。宽屏(iPad)明细卡排成两栏。
 ///
-/// 明细分析按逐笔记录算:Bot 取 `/api/user/stats/calls`(单次最多 1000 条),
-/// Key 取本机留存的最近 [KeyLedgerStore.maxGens] 条。样本不全时卡上注明,
-/// 不把部分当整体。
+/// 数据:Bot 的本日 / 本周 / 本月合计与逐日走服务端汇总端点;别的段(今年、
+/// 往前翻的、自选的)服务端没有汇总口径,由逐笔 `/api/user/stats/calls` 自己
+/// 汇总(一次最多 1000 条,拿满就拆段重拉,见 [fetchAllCalls])。Key 全从本机
+/// 账本算:按天聚合覆盖全部留存的日子,逐笔明细只留最近
+/// [KeyLedgerStore.maxGens] 条 —— 分布样本不全时卡上注明,不把部分当整体。
 class StatsPage extends ConsumerStatefulWidget {
   const StatsPage({super.key});
 
@@ -40,7 +44,8 @@ class StatsPage extends ConsumerStatefulWidget {
 /// 一屏要用的数,Bot / Key 两套数据源各自填进来,下面的卡只认这一份。
 class _StatsData {
   _StatsData({
-    required this.series,
+    required this.byDay,
+    required this.byHour,
     required this.seriesLoading,
     required this.images,
     required this.pts,
@@ -62,13 +67,17 @@ class _StatsData {
     this.days,
   });
 
-  final List<TrendPoint> series;
+  /// 逐日 `yyyy-MM-dd` → (张, 点);拉不到 / 还在拉为 null。
+  final Map<String, (int, int)>? byDay;
+
+  /// 逐小时 (张, 点),日档趋势用。
+  final List<(int, int)>? byHour;
   final bool seriesLoading;
   final int? images;
   final int? pts;
   final bool totalsLoading;
 
-  /// 上期同期张数;null = 拿不到可比的数。
+  /// 上期(本期比同期,过完的段比整段)张数;null = 拿不到可比的数。
   final int? prevImages;
   final int? prevPts;
   final UsageSample? sample;
@@ -93,9 +102,20 @@ class _StatsData {
 class _StatsPageState extends ConsumerState<StatsPage> {
   late bool _bot;
 
-  /// 时间范围。**与平台页共用一份记忆** —— 两页问的是同一件事:
-  /// 我习惯看多长时间。
-  late String _range = ref.read(uiPrefsProvider).statsRange;
+  /// 粒度。**与平台页共用一份记忆**(今年 / 自选平台页没有,它按本月看)——
+  /// 两页问的是同一件事:我习惯看多长时间。自选段不记,下次进来回到上次的粒度。
+  late StatsSpan _span = switch (ref.read(uiPrefsProvider).statsRange) {
+    'today' => StatsSpan.day,
+    'month' => StatsSpan.month,
+    'year' => StatsSpan.year,
+    _ => StatsSpan.week,
+  };
+
+  /// 正在看的那一段。每次进来都是本期。
+  late StatsPeriod _period = StatsPeriod.of(_span, DateTime.now());
+
+  /// 翻页条上一次往哪翻(段名滑动的方向)。
+  int _dir = 0;
 
   /// 趋势图选中柱;换范围/换数据源都清空。
   int? _picked;
@@ -118,13 +138,83 @@ class _StatsPageState extends ConsumerState<StatsPage> {
 
   void _push(Widget page) => Navigator.of(context).push(sharedAxisRoute(page));
 
-  void _setRange(String v) {
-    ref.read(uiPrefsProvider.notifier).patch((p) => p.copyWith(statsRange: v));
+  void _show(StatsPeriod p, {int? dir}) {
+    if (p == _period) return;
     setState(() {
-      _range = v;
+      _dir = dir ?? p.start.compareTo(_period.start).sign;
+      _span = p.span;
+      _period = p;
       _picked = null;
       _hourPicked = null;
     });
+  }
+
+  /// 换粒度。看着本期就换到新粒度的本期;往前翻过就留在那附近(拿原来那段的
+  /// 最后一天落到新粒度里),不把人拽回今天。选「自选」先弹起止日期,取消不换。
+  Future<void> _setSpan(StatsSpan v) async {
+    final now = DateTime.now();
+    if (v == StatsSpan.custom) {
+      final p = await pickStatsPeriod(
+        context,
+        span: v,
+        current: _period,
+        floor: _floor(now),
+        now: now,
+      );
+      if (p != null && mounted) _show(p, dir: 0);
+      return;
+    }
+    final pref = switch (v) {
+      StatsSpan.day => 'today',
+      StatsSpan.week => 'week',
+      StatsSpan.year => 'year',
+      _ => 'month',
+    };
+    ref
+        .read(uiPrefsProvider.notifier)
+        .patch((p) => p.copyWith(statsRange: pref));
+    final anchor = _period.isCurrent(now) ? now : _period.lastDay;
+    _show(StatsPeriod.of(v, anchor), dir: 0);
+  }
+
+  /// 最早能翻到哪天:Key 是本机账本最早有记录的那天;Bot 是全平台第一条记录
+  /// (拿不到就从 2023 年起 —— 空着的段照常显示「没有出图」)。
+  DateTime _floor(DateTime now) {
+    final today = DateTime(now.year, now.month, now.day);
+    if (_bot) {
+      final first = DateTime.tryParse(
+        ref.read(platformAllProvider).value?.firstRecord ?? '',
+      );
+      return first == null
+          ? DateTime(2023)
+          : DateTime(first.year, first.month, first.day);
+    }
+    final ledger = ref.read(appStoresProvider).ledger;
+    var floor = today;
+    for (final k in ledger.days.keys) {
+      final d = DateTime.tryParse(k);
+      if (d != null && d.isBefore(floor)) floor = d;
+    }
+    for (final ts in [
+      if (ledger.gens.isNotEmpty) ledger.gens.last.ts,
+      if (ledger.ops.isNotEmpty) ledger.ops.last.ts,
+    ]) {
+      final t = DateTime.fromMillisecondsSinceEpoch(ts);
+      final d = DateTime(t.year, t.month, t.day);
+      if (d.isBefore(floor)) floor = d;
+    }
+    return floor;
+  }
+
+  Future<void> _pick(DateTime now) async {
+    final p = await pickStatsPeriod(
+      context,
+      span: _span,
+      current: _period,
+      floor: _floor(now),
+      now: now,
+    );
+    if (p != null && mounted) _show(p);
   }
 
   @override
@@ -160,8 +250,7 @@ class _StatsPageState extends ConsumerState<StatsPage> {
                 ref.invalidate(userDailyProvider);
                 ref.invalidate(walletSummaryProvider);
                 ref.invalidate(platformHourlyProvider);
-                ref.invalidate(rangeCallsProvider);
-                ref.invalidate(prevPeriodProvider);
+                ref.invalidate(windowUsageProvider);
               },
               child: ListView(
                 padding: EdgeInsets.fromLTRB(pad, 8, pad, 28),
@@ -188,18 +277,49 @@ class _StatsPageState extends ConsumerState<StatsPage> {
   Widget _body(BuildContext context, bool wide, bool hasSession) {
     var order = 0;
     Widget s(Widget w) => StaggerIn(index: order++, child: w);
+    final now = DateTime.now();
+    final l10n = context.l10n;
+    if (_bot) ref.watch(platformAllProvider); // 最早能翻到哪天要用
 
-    final range = Align(
-      alignment: Alignment.centerLeft,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: wide ? 380 : double.infinity),
-        child: SegmentSwitch<String>(
-          items: [for (final e in rangeLabels.entries) (e.key, e.value)],
-          value: _range,
-          onChanged: _setRange,
-        ),
-      ),
+    final seg = SegmentSwitch<StatsSpan>(
+      items: [
+        (StatsSpan.day, l10n.stSpanDay),
+        (StatsSpan.week, l10n.stSpanWeek),
+        (StatsSpan.month, l10n.stSpanMonth),
+        (StatsSpan.year, l10n.stSpanYear),
+        (StatsSpan.custom, l10n.stSpanCustom),
+      ],
+      value: _span,
+      onChanged: _setSpan,
     );
+    final bar = PeriodBar(
+      period: _period,
+      now: now,
+      direction: _dir,
+      canBack: _period.shift(-1).end.isAfter(_floor(now)),
+      canForward: !_period.shift(1).isFuture(now),
+      onShift: (n) => _show(_period.shift(n), dir: n),
+      onPick: () => _pick(now),
+      onReset: () => _show(StatsPeriod.of(_span, now)),
+    );
+    // 宽屏一行排开,手机上下两行
+    final range = wide
+        ? Row(
+            children: [
+              SizedBox(width: 400, child: seg),
+              const SizedBox(width: 12),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 520),
+                  child: bar,
+                ),
+              ),
+            ],
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [seg, const SizedBox(height: 8), bar],
+          );
 
     if (_bot && !hasSession) {
       return Column(
@@ -214,7 +334,8 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       );
     }
 
-    final d = _bot ? _botData() : _keyData();
+    final d = _bot ? _botData(now) : _keyData(now);
+    final series = _series(d, now);
     final cards = <Widget>[
       ..._sampleCards(context, d),
       if (d.spend != null && _spendTotal(d.spend!) > 0) _spendCard(context, d),
@@ -227,9 +348,9 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       children: [
         range,
         const SizedBox(height: 14),
-        s(_heroCard(context, d, wide)),
+        s(_heroCard(context, d, series, now, wide)),
         const SizedBox(height: 12),
-        s(_metrics(context, d)),
+        s(_metrics(context, d, series, now)),
         const SizedBox(height: 12),
         TwoColumn(wide: wide, children: [for (final c in cards) s(c)]),
         const SizedBox(height: 12),
@@ -240,29 +361,56 @@ class _StatsPageState extends ConsumerState<StatsPage> {
 
   // ── 数据 ────────────────
 
-  _StatsData _botData() {
-    final stAsync = ref.watch(userStatsProvider(_range));
-    final st = stAsync.value;
-    final dailyAsync = ref.watch(userDailyProvider(_range));
-    final sampleAsync = ref.watch(rangeCallsProvider(_range));
-    final sample = sampleAsync.value;
-    final prev = ref.watch(prevPeriodProvider(_range)).value;
+  _StatsData _botData(DateTime now) {
+    final w = _period.window(now);
+    final usageAsync = ref.watch(windowUsageProvider(w));
+    final u = usageAsync.value;
+    final prev = ref.watch(windowUsageProvider(_period.prevWindow(now))).value;
+    final prevOk = prev != null && !prev.sample.truncated;
     final allAsync = ref.watch(userStatsAllProvider);
     final all = allAsync.value;
+    final uLoading = usageAsync.isLoading && u == null;
+
+    // 本日 / 本周 / 本月:合计走服务端汇总(权威、便宜);周 / 月的逐日也是。
+    // 其余的段全由逐笔汇总
+    final server = serverRangeOf(_period, now);
+    int? images = u?.images, pts = u?.pts, v5 = u?.v5, v5Pts = u?.v5Pts;
+    var totalsLoading = uLoading;
+    Map<String, (int, int)>? byDay = u?.byDay;
+    var seriesLoading = uLoading;
+    if (server != null) {
+      final stAsync = ref.watch(userStatsProvider(server));
+      final st = stAsync.value;
+      images = st?.imageCalls;
+      pts = st?.pointsSpent;
+      v5 = st?.v5Calls;
+      v5Pts = st?.v5Points;
+      totalsLoading = stAsync.isLoading;
+      if (server != 'today') {
+        final dailyAsync = ref.watch(userDailyProvider(server));
+        final daily = dailyAsync.value;
+        byDay = daily == null
+            ? null
+            : {for (final d in daily) d.date: (d.imageCalls, d.pointsSpent)};
+        seriesLoading = dailyAsync.isLoading && daily == null;
+      }
+    }
+
     return _StatsData(
-      series: _series(),
-      seriesLoading: dailyAsync.isLoading,
-      images: st?.imageCalls,
-      pts: st?.pointsSpent,
-      totalsLoading: stAsync.isLoading,
-      prevImages: prev?.images,
-      prevPts: prev?.pts,
-      sample: sample,
-      sampleLoading: sampleAsync.isLoading && sample == null,
-      free: sample?.breakdown.free,
-      avgPrice: sample?.breakdown.avgPtsPerPaid,
-      v5: st?.v5Calls,
-      v5Pts: st?.v5Points,
+      byDay: byDay,
+      byHour: u?.byHour,
+      seriesLoading: seriesLoading,
+      images: images,
+      pts: pts,
+      totalsLoading: totalsLoading,
+      prevImages: prevOk ? prev.images : null,
+      prevPts: prevOk ? prev.pts : null,
+      sample: u?.sample,
+      sampleLoading: uLoading,
+      free: u?.free,
+      avgPrice: u?.sample.breakdown.avgPtsPerPaid,
+      v5: v5,
+      v5Pts: v5Pts,
       allImages: all?.imageCalls,
       allPts: all?.pointsSpent,
       allV5: all?.v5Calls,
@@ -271,38 +419,33 @@ class _StatsPageState extends ConsumerState<StatsPage> {
     );
   }
 
-  _StatsData _keyData() {
+  _StatsData _keyData(DateTime now) {
     final ledger = ref.read(appStoresProvider).ledger;
-    final now = DateTime.now();
-    final sum = ledger.sumRange(_range);
-    final prevW = prevWindow(_range, now);
-    final curW = rangeWindow(_range, now);
-    final gens = ledger.gensInWindow(curW.start, curW.end);
-    final prevSum = ledger.sumWindow(prevW.start, prevW.end);
-    final paid = sum.images - sum.free;
+    final u = WindowUsage.fromLedger(ledger, _period.window(now), now);
+    final pw = _period.prevWindow(now);
+    final prevSum = ledger.sumWindow(pw.start, pw.end);
+    final paid = u.images - u.free;
     return _StatsData(
-      series: _series(),
+      byDay: u.byDay,
+      byHour: u.byHour,
       seriesLoading: false,
-      images: sum.images,
-      pts: sum.genPts + sum.vibePts + sum.upsPts,
+      images: u.images,
+      pts: u.pts,
       totalsLoading: false,
       prevImages: prevSum.images,
       prevPts: prevSum.pts,
-      sample: UsageSample(
-        UsageBreakdown.of(gens.map(UsageRecord.fromKeyGen)),
-        truncated: gens.length < sum.images,
-      ),
+      sample: u.sample,
       sampleLoading: false,
-      free: sum.free,
-      avgPrice: paid <= 0 ? null : sum.genPts / paid,
-      v5: sum.v5,
-      v5Pts: sum.v5Pts,
+      free: u.free,
+      avgPrice: paid <= 0 ? null : u.spend!.gen / paid,
+      v5: u.v5,
+      v5Pts: u.v5Pts,
       allImages: ledger.totalImages,
       allPts: ledger.totalPts,
       allV5: ledger.totalV5,
       allFree: ledger.totalFree,
       allLoading: false,
-      spend: (gen: sum.genPts, vibe: sum.vibePts, ups: sum.upsPts),
+      spend: u.spend,
       days: {for (final e in ledger.days.entries) e.key: e.value.images},
     );
   }
@@ -311,10 +454,16 @@ class _StatsPageState extends ConsumerState<StatsPage> {
 
   // ── 概览 + 趋势 ────────────────
 
-  Widget _heroCard(BuildContext context, _StatsData d, bool wide) {
+  Widget _heroCard(
+    BuildContext context,
+    _StatsData d,
+    List<TrendPoint> series,
+    DateTime now,
+    bool wide,
+  ) {
     final scheme = context.scheme;
     final l10n = context.l10n;
-    final series = d.series;
+    final unit = barUnitOf(_period);
     final picked = _picked != null && _picked! < series.length
         ? series[_picked!]
         : null;
@@ -329,7 +478,9 @@ class _StatsPageState extends ConsumerState<StatsPage> {
             children: [
               Expanded(
                 child: Text(
-                  l10n.stScopeGens(rangeLabels[_range]!),
+                  l10n.stScopeGens(periodScope(context, _period, now)),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: context.texts.labelLarge!.copyWith(
                     color: scheme.onSurfaceVariant,
                     fontWeight: FontWeight.w600,
@@ -341,8 +492,8 @@ class _StatsPageState extends ConsumerState<StatsPage> {
                 switchInCurve: Motion.standard,
                 switchOutCurve: Motion.standard,
                 child: KeyedSubtree(
-                  key: ValueKey('$_range-${d.prevImages}-${d.images}'),
-                  child: _deltaChip(context, d),
+                  key: ValueKey('$_period-${d.prevImages}-${d.images}'),
+                  child: _deltaChip(context, d, now),
                 ),
               ),
             ],
@@ -383,7 +534,11 @@ class _StatsPageState extends ConsumerState<StatsPage> {
           Row(
             children: [
               Text(
-                _range == 'today' ? l10n.stTrendHourly : l10n.stTrendDaily,
+                switch (unit) {
+                  BarUnit.hour => l10n.stTrendHourly,
+                  BarUnit.day => l10n.stTrendDaily,
+                  BarUnit.month => l10n.stTrendMonthly,
+                },
                 style: context.texts.labelMedium!.copyWith(
                   fontWeight: FontWeight.w600,
                 ),
@@ -425,7 +580,7 @@ class _StatsPageState extends ConsumerState<StatsPage> {
           else
             BarTrend(
               height: wide ? 190 : 140,
-              bars: _bars(series),
+              bars: _bars(series, now),
               selected: _picked,
               onSelect: (i) => setState(() => _picked = i),
               tooltip: (i) => l10n.stTip(
@@ -448,17 +603,30 @@ class _StatsPageState extends ConsumerState<StatsPage> {
     );
   }
 
-  /// 较上期同期。今日档不算百分比:拿还没过完的今天比整天的昨天没意义,
-  /// 只把昨天的数摆出来当参照。
-  Widget _deltaChip(BuildContext context, _StatsData d) {
+  /// 较上期。本期还没过完时比同期(今日档不算百分比:拿还没过完的今天比
+  /// 整天的昨天没意义,只把昨天的数摆出来当参照);过完的段比整个上一段。
+  Widget _deltaChip(BuildContext context, _StatsData d, DateTime now) {
     final l10n = context.l10n;
     final prev = d.prevImages;
     final cur = d.images;
     if (prev == null || cur == null) return const SizedBox.shrink();
-    if (_range == 'today') {
+    final toDate = _period.comparesToDate(now);
+    if (toDate && _span == StatsSpan.day) {
       return _Chip(icon: Icons.history, text: l10n.stYesterdayN(fmtInt(prev)));
     }
-    final label = _range == 'week' ? l10n.stVsLastWeek : l10n.stVsLastMonth;
+    final label = toDate
+        ? switch (_span) {
+            StatsSpan.week => l10n.stVsLastWeek,
+            StatsSpan.year => l10n.stVsLastYear,
+            _ => l10n.stVsLastMonth,
+          }
+        : switch (_span) {
+            StatsSpan.day => l10n.stVsPrevDay,
+            StatsSpan.week => l10n.stVsPrevWeek,
+            StatsSpan.month => l10n.stVsPrevMonth,
+            StatsSpan.year => l10n.stVsPrevYear,
+            StatsSpan.custom => l10n.stVsPrevDays(_period.days),
+          };
     if (prev == 0) {
       if (cur == 0) return const SizedBox.shrink();
       return _Chip(
@@ -481,25 +649,22 @@ class _StatsPageState extends ConsumerState<StatsPage> {
     );
   }
 
-  List<BarDatum> _bars(List<TrendPoint> series) {
-    final now = DateTime.now();
+  List<BarDatum> _bars(List<TrendPoint> series, DateTime now) {
     final n = series.length;
-    // 「现在」落在哪根:今日档按小时(Bot 3 小时一段),周档按星期,月档是最后一根
-    final int nowIdx = switch (_range) {
-      'today' => n > 12 ? now.hour : now.hour ~/ 3,
-      'week' => now.weekday - 1,
-      _ => n - 1,
-    };
+    final unit = barUnitOf(_period);
+    final nowIdx = _nowIndex(series, now);
     String axis(int i, TrendPoint p) {
-      switch (_range) {
-        case 'today':
-          return n > 12 ? (i % 6 == 0 ? p.label : '') : p.label;
-        case 'week':
-          return p.label;
-        default:
-          final day = i + 1;
-          if (day == 1 || day == n) return p.label;
-          return day % 5 == 0 && n - day >= 3 ? p.label : '';
+      if (n <= 12) return p.label;
+      switch (unit) {
+        case BarUnit.hour:
+          return i % 6 == 0 ? p.label : '';
+        case BarUnit.day:
+          // 首尾 + 每 5 天(长的自选段每 10 天);离末根太近的省掉,免得挤
+          if (i == 0 || i == n - 1) return p.label;
+          final step = n > 45 ? 10 : 5;
+          return (i + 1) % step == 0 && n - 1 - i >= 3 ? p.label : '';
+        case BarUnit.month:
+          return i % (n / 8).ceil() == 0 ? p.label : '';
       }
     }
 
@@ -508,23 +673,39 @@ class _StatsPageState extends ConsumerState<StatsPage> {
         BarDatum(
           value: (_trendPts ? p.pts : p.images).toDouble(),
           label: axis(i, p),
-          future: i > nowIdx,
+          future: nowIdx >= 0 && i > nowIdx,
           emphasize: i == nowIdx,
         ),
     ];
   }
 
+  /// 「现在」落在哪根;看的不是本期就没有(-1)。
+  int _nowIndex(List<TrendPoint> series, DateTime now) {
+    if (!_period.isCurrent(now)) return -1;
+    for (var i = series.length - 1; i >= 0; i--) {
+      final at = series[i].at;
+      if (at != null && !at.isAfter(now)) return i;
+    }
+    return -1;
+  }
+
   /// 选中某柱时的明细行:较上一格 + 两个当日明细入口(与指标格同版式,不跳版)。
+  /// 按月的柱(年档)没有「当日」:换成当月点数 + 「看这个月」,点了就翻到那个月。
   Widget _pickedRow(
     BuildContext context,
     List<TrendPoint> series,
     TrendPoint picked,
   ) {
     final scheme = context.scheme;
+    final l10n = context.l10n;
+    final unit = barUnitOf(_period);
     final i = series.indexOf(picked);
     final prev = i > 0 ? series[i - 1] : null;
     final delta = prev == null ? null : picked.images - prev.images;
-    final (:n, :loading) = _billedCount(picked);
+    final months = unit == BarUnit.month;
+    final (:n, :loading) = months
+        ? (n: null, loading: false)
+        : _billedCount(picked);
 
     return Column(
       children: [
@@ -540,9 +721,11 @@ class _StatsPageState extends ConsumerState<StatsPage> {
                 icon: delta == null || delta == 0
                     ? Icons.remove
                     : (delta > 0 ? Icons.north_east : Icons.south_east),
-                label: _range == 'today'
-                    ? context.l10n.vsPrevSlot
-                    : context.l10n.vsPrevDay,
+                label: switch (unit) {
+                  BarUnit.hour => l10n.vsPrevSlot,
+                  BarUnit.day => l10n.vsPrevDay,
+                  BarUnit.month => l10n.vsPrevMonth,
+                },
                 value: delta == null
                     ? '—'
                     : (delta == 0
@@ -553,29 +736,52 @@ class _StatsPageState extends ConsumerState<StatsPage> {
                     : context.l10n.unitImages,
               ),
             ),
-            Expanded(
-              child: _DetailEntry(
-                icon: _bot
-                    ? Icons.account_balance_wallet_outlined
-                    : Icons.toll_outlined,
-                label: _bot
-                    ? DayDetailMode.points.botTitle
-                    : DayDetailMode.points.title,
-                value: n == null ? null : fmtInt(n),
-                unit: context.l10n.unitTxns,
-                loading: loading,
-                onTap: () => _openDay(picked, DayDetailMode.points),
+            if (months) ...[
+              Expanded(
+                child: StatTile(
+                  icon: Icons.toll_outlined,
+                  label: _bot ? l10n.stPointsSpent : l10n.estimatedSpend,
+                  value: fmtInt(picked.pts),
+                  suffix: l10n.stUnitPts,
+                ),
               ),
-            ),
-            Expanded(
-              child: _DetailEntry(
-                icon: Icons.photo_library_outlined,
-                label: context.l10n.genDetails,
-                value: fmtInt(picked.images),
-                unit: context.l10n.unitImages,
-                onTap: () => _openDay(picked, DayDetailMode.gens),
+              Expanded(
+                child: _DetailEntry(
+                  icon: Icons.calendar_view_month_outlined,
+                  label: l10n.stOpenMonth,
+                  value: fmtInt(picked.images),
+                  unit: l10n.unitImages,
+                  onTap: () => _show(
+                    StatsPeriod.of(StatsSpan.month, picked.at!),
+                    dir: 0,
+                  ),
+                ),
               ),
-            ),
+            ] else ...[
+              Expanded(
+                child: _DetailEntry(
+                  icon: _bot
+                      ? Icons.account_balance_wallet_outlined
+                      : Icons.toll_outlined,
+                  label: _bot
+                      ? DayDetailMode.points.botTitle
+                      : DayDetailMode.points.title,
+                  value: n == null ? null : fmtInt(n),
+                  unit: l10n.unitTxns,
+                  loading: loading,
+                  onTap: () => _openDay(picked, DayDetailMode.points),
+                ),
+              ),
+              Expanded(
+                child: _DetailEntry(
+                  icon: Icons.photo_library_outlined,
+                  label: l10n.genDetails,
+                  value: fmtInt(picked.images),
+                  unit: l10n.unitImages,
+                  onTap: () => _openDay(picked, DayDetailMode.gens),
+                ),
+              ),
+            ],
           ],
         ),
         const SizedBox(height: 4),
@@ -585,13 +791,38 @@ class _StatsPageState extends ConsumerState<StatsPage> {
 
   // ── 指标 ────────────────
 
-  Widget _metrics(BuildContext context, _StatsData d) {
+  /// 八格指标。活跃 / 峰值 / 平均:日档按小时格算,别的按天算(年档的柱是
+  /// 按月的,但「最高单日」还是那一天);只算已经到了的格,还没到的不进分母。
+  Widget _metrics(
+    BuildContext context,
+    _StatsData d,
+    List<TrendPoint> series,
+    DateTime now,
+  ) {
     final l10n = context.l10n;
-    final today = _range == 'today';
-    final series = d.series;
+    final today = barUnitOf(_period) == BarUnit.hour;
+    final toDate = _period.comparesToDate(now);
+    final List<TrendPoint> cells;
+    if (today) {
+      final nowIdx = _nowIndex(series, now);
+      cells = nowIdx < 0 ? series : series.sublist(0, nowIdx + 1);
+    } else if (d.byDay == null) {
+      cells = const [];
+    } else {
+      cells = [
+        for (final b in elapsedDaysOf(_period, now, d.byDay!))
+          TrendPoint(
+            label: '',
+            full: _md(b.at, now),
+            images: b.images,
+            pts: b.pts,
+            at: b.at,
+          ),
+      ];
+    }
     TrendPoint? peak;
     var active = 0;
-    for (final p in series) {
+    for (final p in cells) {
       if (peak == null || p.images > peak.images) peak = p;
       if (p.images > 0) active++;
     }
@@ -615,7 +846,9 @@ class _StatsPageState extends ConsumerState<StatsPage> {
           suffix: l10n.stUnitPts,
           caption: d.prevPts == null
               ? null
-              : (today
+              : (!toDate
+                    ? l10n.stPrevPtsFull(fmtInt(d.prevPts!))
+                    : today
                     ? l10n.stPrevPtsToday(fmtInt(d.prevPts!))
                     : l10n.stPrevPts(fmtInt(d.prevPts!))),
           loading: tl,
@@ -623,9 +856,9 @@ class _StatsPageState extends ConsumerState<StatsPage> {
         MetricCard(
           icon: Icons.calendar_today_outlined,
           label: today ? l10n.activeSlots : l10n.activeDays,
-          value: series.isEmpty ? null : active,
-          suffix: series.isEmpty ? null : '/ ${series.length}',
-          progress: series.isEmpty ? null : active / series.length,
+          value: cells.isEmpty ? null : active,
+          suffix: cells.isEmpty ? null : '/ ${cells.length}',
+          progress: cells.isEmpty ? null : active / cells.length,
           loading: sl,
         ),
         MetricCard(
@@ -641,7 +874,7 @@ class _StatsPageState extends ConsumerState<StatsPage> {
           label: today ? l10n.avgPerSlot : l10n.avgPerDay,
           value: active == 0
               ? (sl ? null : 0)
-              : series.fold(0, (s, p) => s + p.images) / active,
+              : cells.fold(0, (s, p) => s + p.images) / active,
           suffix: l10n.unitImages,
           caption: today ? l10n.stByActiveSlots : l10n.stByActiveDays,
           loading: sl,
@@ -738,7 +971,7 @@ class _StatsPageState extends ConsumerState<StatsPage> {
     return [
       _modelCard(context, s),
       _canvasCard(context, s),
-      if (_range != 'today') _hoursCard(context, s),
+      if (barUnitOf(_period) != BarUnit.hour) _hoursCard(context, s),
     ];
   }
 
@@ -1189,90 +1422,79 @@ class _StatsPageState extends ConsumerState<StatsPage> {
     return (n: day.value?.items.length, loading: day.isLoading);
   }
 
-  /// 选中格归属的日期(今日档整天;其余按 `MM-dd` 配当前年份还原)。
+  /// 选中格归属的那一天(小时格就是那天)。
   DateTime _dayOf(TrendPoint p) {
-    final now = DateTime.now();
-    if (_range == 'today') return DateTime(now.year, now.month, now.day);
-    final parts = p.full.split('-');
-    final m = int.tryParse(parts.first) ?? now.month;
-    final d = parts.length > 1 ? (int.tryParse(parts[1]) ?? now.day) : now.day;
-    // 周档跨年(1 月第一周里有去年 12 月的日子)时别配成今年 12 月
-    final y = m > now.month ? now.year - 1 : now.year;
-    return DateTime(y, m, d);
+    final at = p.at ?? _period.start;
+    return DateTime(at.year, at.month, at.day);
   }
 
-  /// 打开选中格所属那天的明细。今日档选的是时段,归属仍是今天。
+  /// `MM-dd`;不是今年的带上年份。
+  String _md(DateTime d, DateTime now) {
+    final k = KeyLedgerStore.dayKey(d);
+    return d.year == now.year ? k.substring(5) : k;
+  }
+
+  /// 打开选中格所属那天的明细。日档选的是时段,归属仍是那一天。
   void _openDay(TrendPoint picked, DayDetailMode mode) {
+    final now = DateTime.now();
+    final day = _dayOf(picked);
     _push(
       DayDetailPage(
         bot: _bot,
-        day: _dayOf(picked),
-        label: _range == 'today' ? context.l10n.today : picked.full,
+        day: day,
+        label: day == DateTime(now.year, now.month, now.day)
+            ? context.l10n.today
+            : _md(day, now),
         mode: mode,
       ),
     );
   }
 
-  /// 当前范围与数据源对应的趋势序列。
-  ///
-  /// Bot 侧要自己补齐日历:后端 `stats/daily` 只回「有记录的天」
-  /// (源码 `all_days = sorted(set(...))`),空档天直接缺席,不补会让
-  /// 柱子挤在一起、日期对不上。今日档后端按 3 小时一段(`range(0,24,3)`,
-  /// 共 8 段),app 端无法凭空细化到逐小时,按段展示并在标签写明区间。
-  List<TrendPoint> _series() {
-    if (!_bot) {
-      return ref.read(appStoresProvider).ledger.seriesFor(_range);
+  /// 当前这段的趋势柱:日档 24 小时、周 / 月 / 短的自选段逐日、年和长的自选段
+  /// 逐月(见 [barUnitOf]、[bucketsOf])。逐日的数本来就只有「有记录的天」
+  /// (Bot 服务端 `stats/daily` 也是,源码 `all_days = sorted(set(...))`),
+  /// 空档天在这里补 0,柱子才和日期对得上。
+  List<TrendPoint> _series(_StatsData d, DateTime now) {
+    final unit = barUnitOf(_period);
+    if (unit == BarUnit.hour ? d.byHour == null : d.byDay == null) {
+      return const [];
     }
-    final daily = ref.watch(userDailyProvider(_range)).value;
-    if (daily == null) return const [];
-    final byKey = {for (final d in daily) d.date: d};
-    final now = DateTime.now();
-
-    if (_range == 'today') {
-      return [
-        for (var h = 0; h < 24; h += 3)
-          () {
-            final k = '${h.toString().padLeft(2, '0')}:00';
-            final d = byKey[k];
-            final end = (h + 3) % 24;
-            return TrendPoint(
-              label: '$h',
-              full: l10nNow.todayRange(
-                k,
-                '${end.toString().padLeft(2, '0')}:00',
-              ),
-              images: d?.imageCalls ?? 0,
-              pts: d?.pointsSpent ?? 0,
-            );
-          }(),
-      ];
-    }
-
-    final start = _range == 'week'
-        ? DateTime(
-            now.year,
-            now.month,
-            now.day,
-          ).subtract(Duration(days: now.weekday - 1))
-        : DateTime(now.year, now.month, 1);
-    final count = _range == 'week' ? 7 : now.day;
+    final ml = MaterialLocalizations.of(context);
+    final today = DateTime(now.year, now.month, now.day);
+    String hh(int h) => '${(h % 24).toString().padLeft(2, '0')}:00';
     const weekLabels = ['一', '二', '三', '四', '五', '六', '日'];
+    final buckets = bucketsOf(
+      _period,
+      now,
+      byDay: d.byDay ?? const {},
+      byHour: d.byHour,
+    );
     return [
-      for (var i = 0; i < count; i++)
-        () {
-          final day = DateTime(start.year, start.month, start.day + i);
-          final k =
-              '${day.year.toString().padLeft(4, '0')}-'
-              '${day.month.toString().padLeft(2, '0')}-'
-              '${day.day.toString().padLeft(2, '0')}';
-          final d = byKey[k];
-          return TrendPoint(
-            label: _range == 'week' ? weekLabels[i] : '${day.day}',
-            full: k.substring(5),
-            images: d?.imageCalls ?? 0,
-            pts: d?.pointsSpent ?? 0,
-          );
-        }(),
+      for (final (i, b) in buckets.indexed)
+        TrendPoint(
+          label: switch (unit) {
+            BarUnit.hour => '${b.at.hour}',
+            BarUnit.day when _span == StatsSpan.week =>
+              weekLabels[b.at.weekday - 1],
+            // 自选段跨月:起头和每月 1 号标上月份
+            BarUnit.day
+                when _span == StatsSpan.custom && (i == 0 || b.at.day == 1) =>
+              '${b.at.month}/${b.at.day}',
+            BarUnit.day => '${b.at.day}',
+            BarUnit.month => '${b.at.month}',
+          },
+          full: switch (unit) {
+            BarUnit.hour =>
+              DateTime(b.at.year, b.at.month, b.at.day) == today
+                  ? l10nNow.todayRange(hh(b.at.hour), hh(b.at.hour + 1))
+                  : '${_md(b.at, now)} ${hh(b.at.hour)}–${hh(b.at.hour + 1)}',
+            BarUnit.day => _md(b.at, now),
+            BarUnit.month => ml.formatMonthYear(b.at),
+          },
+          images: b.images,
+          pts: b.pts,
+          at: b.at,
+        ),
     ];
   }
 

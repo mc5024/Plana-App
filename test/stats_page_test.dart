@@ -73,13 +73,52 @@ void main() {
       await tester.tap(find.text('直连 Key').last);
       await settle(tester);
 
-      for (final r in ['今日', '本月', '本周']) {
+      for (final r in ['日', '月', '年', '周']) {
         await tester.tap(find.text(r).first);
         await settle(tester);
         expect(tester.takeException(), isNull);
       }
       expect(find.byType(BarTrend), findsWidgets);
       expect(find.byType(ActivityCalendar), findsOneWidget);
+
+      // 往前翻两周:冒出「回到本周」,往后的箭头还能点;点回来又收起
+      await tester.tap(find.byIcon(Icons.chevron_left));
+      await settle(tester);
+      await tester.tap(find.byIcon(Icons.chevron_left));
+      await settle(tester);
+      expect(find.text('回到本周'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('回到本周'));
+      await settle(tester);
+      expect(find.text('回到本周'), findsNothing);
+
+      // 上个月整月
+      await tester.tap(find.text('月').first);
+      await settle(tester);
+      await tester.tap(find.byIcon(Icons.chevron_left));
+      await settle(tester);
+      expect(find.text('上月'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // 年档点一根月柱 →「看这个月」翻到那个月
+      await tester.tap(find.text('年').first);
+      await settle(tester);
+      expect(find.text('回到今年'), findsNothing);
+      final yearChart = find.byType(BarTrend).first;
+      final box = tester.getRect(yearChart);
+      final month = DateTime.now().month;
+      await tester.tapAt(
+        Offset(box.left + box.width * (month - .5) / 12, box.center.dy),
+      );
+      await settle(tester);
+      expect(find.text('看这个月'), findsOneWidget);
+      await tester.tap(find.text('看这个月'));
+      await settle(tester);
+      expect(find.text('本月'), findsWidgets);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('周').first);
+      await settle(tester);
 
       // 趋势图切到点数,再点一根柱子展开当日明细入口
       await tester.tap(find.text('点数').first);
