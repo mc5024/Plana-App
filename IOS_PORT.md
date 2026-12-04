@@ -123,6 +123,7 @@ chmod +x tool/prepare_ios.sh
   # --rendition: Default / Dark / TintedLight / TintedDark / ClearLight / ClearDark
   ```
 
+- README 顶上那颗是 ictool 渲染的浅色外观（`screenshots/app_icon.png`，256²、sRGB），改了 `.icon` 记得重出一张。
 - 两张图层是从 `icons/app_icon.png` 里拆出来的（被角色挡住的那截 NAI 字按字形补齐）。换了平面图，
   `.icon` 不会跟着变，要重新拆层。
 
