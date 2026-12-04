@@ -328,6 +328,56 @@ class OnlineGalleryService {
     return response.bodyBytes;
   }
 
+  final _artists = <String, Future<GalleryArtistMatch?>>{};
+
+  /// 拿作者主页的规范链接(见 [GallerySourceLookup.profileUrl])问 Danbooru
+  /// 画师库是哪位画师;画师库没收录是 null。同一条链接只问一次,失败的不记,
+  /// 下回重问。
+  Future<GalleryArtistMatch?> findArtist(String profileUrl) {
+    final cached = _artists[profileUrl];
+    if (cached != null) return cached;
+    final future = _artists[profileUrl] = _findArtist(profileUrl);
+    unawaited(
+      future.then<void>(
+        (_) {},
+        onError: (Object _) {
+          if (identical(_artists[profileUrl], future)) {
+            _artists.remove(profileUrl);
+          }
+        },
+      ),
+    );
+    return future;
+  }
+
+  Future<GalleryArtistMatch?> _findArtist(String profileUrl) async {
+    final url = Uri.parse('$_donmaiApi/artists.json').replace(
+      queryParameters: {
+        // 画师库自己会把 x.com / twitter.com、/en/users 之类的写法规范化
+        'search[url_matches]': profileUrl,
+        'search[is_deleted]': 'false',
+        'only': 'name,other_names,is_banned',
+        'limit': '5',
+      },
+    );
+    final raw = await _getJson(url.toString(), creds: await _creds());
+    if (raw is! List) throw const FormatException('画师库返回格式异常');
+    for (final value in raw) {
+      if (value is! Map) continue;
+      final name = _string(value['name']).trim();
+      if (name.isEmpty) continue;
+      return GalleryArtistMatch(
+        name: name,
+        otherNames: [
+          for (final other in (value['other_names'] as List?) ?? const [])
+            if ('$other'.trim().isNotEmpty) '$other'.trim(),
+        ],
+        banned: value['is_banned'] == true,
+      );
+    }
+    return null;
+  }
+
   Future<OnlineGalleryPageResult> _fetchDonmai(
     OnlineGallerySource source, {
     required OnlineGalleryCredentials creds,
@@ -341,8 +391,18 @@ class OnlineGalleryService {
   }) async {
     const base = _donmaiApi;
     final safe = source == OnlineGallerySource.safebooru;
-    // 粘贴的出处链接(Pixiv / X …)换成 Danbooru 认的反查写法
-    var tags = rewriteGallerySourceQuery(query);
+    // 粘贴的出处链接(Pixiv / X …)换成 Danbooru 认的反查写法;作者主页先去
+    // 画师库换成画师标签
+    final profiles = feed == OnlineGalleryFeed.ranking
+        ? const <String>[]
+        : galleryProfileUrlsIn(query);
+    final artists = {for (final url in profiles) url: await findArtist(url)};
+    final rewritten = rewriteGallerySourceQuery(query, artists: artists);
+    // 画师库里没有、也没有退路(Pixiv 用户页):不必再搜帖子
+    if (rewritten == null) {
+      return const OnlineGalleryPageResult(items: [], hasMore: false);
+    }
+    var tags = rewritten;
     if (safe) {
       // rating: 不占匿名用户的两个标签名额
       tags = _join(tags, 'rating:g');
@@ -1237,6 +1297,15 @@ final onlineGalleryServiceProvider = Provider<OnlineGalleryService>((ref) {
   ref.onDispose(service.dispose);
   return service;
 });
+
+/// 作者主页 → Danbooru 画师(提示条、空状态用)。和搜帖子共用服务里的缓存,
+/// 不会多问一次。
+final galleryArtistProvider = FutureProvider.autoDispose
+    .family<GalleryArtistMatch?, String>(
+      (ref, profileUrl) =>
+          ref.watch(onlineGalleryServiceProvider).findArtist(profileUrl),
+      retry: (_, _) => null,
+    );
 
 final onlineGalleryProvider =
     NotifierProvider<OnlineGalleryNotifier, OnlineGalleryState>(
