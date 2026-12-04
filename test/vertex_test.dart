@@ -559,6 +559,43 @@ void main() {
       },
     );
 
+    test(
+      'gcloud 用户凭据:带 x-goog-user-project(先 quota_project_id,没有用填的项目)',
+      () async {
+        String user({String quota = ''}) => jsonEncode({
+          'type': 'authorized_user',
+          'client_id': 'cid',
+          'client_secret': 'cs',
+          'refresh_token': 'rt',
+          if (quota.isNotEmpty) 'quota_project_id': quota,
+        });
+        final mock = MockClient((req) async => _TokenServer().handle(req)!);
+        final withQuota = _vertex(
+          auth: VertexAuth.serviceAccount,
+          credentials: user(quota: 'qp'),
+          project: 'p1',
+        );
+        final h = await (llmProviderFor(withQuota) as VertexAccess)
+            .authHeadersFor(mock);
+        expect(h['x-goog-user-project'], 'qp');
+        clearVertexTokens();
+        final noQuota = _vertex(
+          auth: VertexAuth.serviceAccount,
+          credentials: user(),
+          project: 'p1',
+        );
+        final h2 = await (llmProviderFor(noQuota) as VertexAccess)
+            .authHeadersFor(mock);
+        expect(h2['x-goog-user-project'], 'p1');
+        // 服务账号不带
+        clearVertexTokens();
+        final sa = await (llmProviderFor(
+          _vertex(auth: VertexAuth.serviceAccount),
+        ) as VertexAccess).authHeadersFor(mock);
+        expect(sa.containsKey('x-goog-user-project'), isFalse);
+      },
+    );
+
     test('开放模型:OpenAI 兼容口,模型名写全', () {
       final e = _vertex(
         auth: VertexAuth.serviceAccount,
