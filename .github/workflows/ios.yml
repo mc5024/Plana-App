@@ -5,6 +5,8 @@
 #
 # 工程(ios/)不入库,所以这里也是在验证「本机 Flutter 模板 + prepare_ios.sh」这条
 # 路还走得通 —— Flutter 模板一变、原生桥没接上,这里先红。
+#
+# 只改文档 / 截图的 PR 不跑 test、build(见 changes 这个 job);推送到 main、手动触发照常全跑。
 name: iOS
 
 on:
@@ -28,7 +30,49 @@ env:
   FLUTTER_VERSION: 3.50.1
 
 jobs:
+  # 看 PR 改了哪些文件:只动了文档(assets/ 外的 *.md)和 screenshots/ 就输出 code=false,
+  # test、build 被 if 跳过。被 if 跳过的 job 在分支保护里算「通过」,自动合并几秒就合。
+  # 不能用 on.pull_request.paths-ignore —— 那样整个工作流不跑,必需检查一直挂着 Pending,
+  # PR 永远合不了。assets/prompts/*.md 会打进 app,不算文档。
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          # PR 检出的是合并提交,多拿一层才有 HEAD^1(base 的最新提交)
+          fetch-depth: 2
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          code=false
+          n=0
+          while IFS= read -r -d '' f; do
+            n=$((n + 1))
+            echo "  $f"
+            case "$f" in
+              assets/*) code=true ;;
+              *.md | screenshots/*) ;;
+              *) code=true ;;
+            esac
+          done < <(git diff --name-only --no-renames -z HEAD^1 HEAD)
+          # 拿不到改动列表就按改了代码算,宁可多跑不漏跑
+          [ "$n" -gt 0 ] || code=true
+          echo "改动 $n 个文件,code=$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    # changes 自己挂了(输出为空)也照跑
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -45,6 +89,9 @@ jobs:
 
   build:
     needs: test
+    # 只认 test 的结果:默认的 success() 会连带看 changes,changes 挂了 build 就会被悄悄跳过。
+    # test 被跳过(只改文档)时 build 跟着跳过。
+    if: ${{ !cancelled() && needs.test.result == 'success' }}
     runs-on: macos-latest
     timeout-minutes: 60
     permissions:
