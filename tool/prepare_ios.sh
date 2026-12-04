@@ -132,6 +132,27 @@ flutter pub get
 # 只生成 iOS 图标:pubspec 里那份配置会连安卓图标一起重写,把入库的 android/ 改脏
 dart run flutter_launcher_icons -f tool/ios/launcher_icons.yaml
 
+# iOS 26 起的 Liquid Glass 图标:icons/AppIcon.icon 是 Icon Composer 的文档包(背景渐变、
+# NAI 字、角色分层),系统自己加玻璃高光,并出深色 / 着色 / 透明几种外观。它和上面刚生成
+# 的 AppIcon.appiconset 同名:iOS 26+ 用 .icon;更早的系统关掉「从 .icon 生成回退图」,
+# 照旧用 appiconset 那套平面图(Icon Composer 图标回退到旧系统渲染不稳,背景可能丢)。
+# Xcode 26 以前的 actool 不认 .icon,也不认那个开关,这种情况只用平面图标。
+XCODE_MAJOR="$(xcodebuild -version 2>/dev/null | awk '/^Xcode /{split($2, v, "."); print v[1]; exit}')"
+if [[ "${XCODE_MAJOR:-0}" -ge 26 ]]; then
+  rm -rf ios/Runner/AppIcon.icon
+  cp -R "$ROOT/icons/AppIcon.icon" ios/Runner/AppIcon.icon
+  python3 "$ROOT/tool/ios/pbx_add_resource.py" "$PBX" AppIcon.icon
+  if ! grep -q 'enable-icon-stack-fallback-generation' "$PBX"; then
+    perl -0pi -e 's/^([ \t]*)ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;\n/$1ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;\n$1ASSETCATALOG_OTHER_FLAGS = "--enable-icon-stack-fallback-generation=disabled";\n/mg' "$PBX"
+  fi
+  if ! grep -q 'enable-icon-stack-fallback-generation' "$PBX"; then
+    echo "错误：没能给 Runner 设上 ASSETCATALOG_OTHER_FLAGS(模板里找不到 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon)。" >&2
+    exit 1
+  fi
+else
+  echo "提示：Xcode ${XCODE_MAJOR:-?} 不支持 Icon Composer 图标，这次只用平面图标。" >&2
+fi
+
 # Podfile 是 Flutter 在准备 Xcode 配置时才生成的(用 CocoaPods 集成插件时),
 # 刚 create 完的工程里还没有:先让 Flutter 把配置备好,再改 Podfile。
 flutter build ios --config-only --no-codesign

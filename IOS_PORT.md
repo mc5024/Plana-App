@@ -84,7 +84,8 @@ chmod +x tool/prepare_ios.sh
 3. 设置最低 iOS 16；
 4. 写入照片保存、局域网权限说明；
 5. 仅允许 ATS 本地网络访问，不为公网全局放开明文流量；
-6. 只生成 iOS 的 App Icon（不含透明通道，不动入库的 android/）；
+6. 只生成 iOS 的 App Icon（不含透明通道，不动入库的 android/），Xcode 26 起再挂上
+   Liquid Glass 分层图标 `icons/AppIcon.icon`（见下方「App 图标」）；
 7. 获取依赖；工程使用 CocoaPods 时改好 Podfile（iOS 16、关掉 file_picker 的音乐选择器）并安装 Pods；
 8. 执行一次无签名 Debug 编译检查。
 
@@ -99,6 +100,30 @@ chmod +x tool/prepare_ios.sh
 ```bash
 ./tool/prepare_ios.sh --skip-build
 ```
+
+## App 图标
+
+- **iOS 26 起**用 `icons/AppIcon.icon`（Icon Composer 的文档包，文件夹形式）。三层：背景渐变
+  （`icon.json` 里的 `fill-specializations`，浅色暖黄、深色暖黑）、`Assets/letters.png`（NAI 字，
+  白色、开玻璃，深色外观改成黄色）、`Assets/character.png`（角色，不开玻璃）。玻璃高光、阴影，
+  以及深色 / 着色 / 透明几种外观都由系统按这份描述现画。`groups` 里**排在前面的组画在上面**。
+- **iOS 26 以前**照旧用 `icons/app_icon.png` 那张平面图（flutter_launcher_icons 生成的
+  `AppIcon.appiconset`）。两者同名 `AppIcon`，`prepare_ios.sh` 给 Runner 设
+  `ASSETCATALOG_OTHER_FLAGS = --enable-icon-stack-fallback-generation=disabled`，Xcode 就不拿
+  `.icon` 去生成旧系统的图标（那样旧系统上渲染不稳，背景可能丢）。Xcode 26 以前不认 `.icon`，
+  脚本自动跳过，只用平面图。
+- **改图标**：用 Xcode 自带的 Icon Composer 打开 `icons/AppIcon.icon` 调整后存回即可。命令行预览
+  某种外观：
+
+  ```bash
+  ICTOOL="$(dirname "$(xcode-select -p)")/Applications/Icon Composer.app/Contents/Executables/ictool"
+  "$ICTOOL" icons/AppIcon.icon --export-image --output-file /tmp/icon.png \
+    --platform iOS --rendition Dark --width 512 --height 512 --scale 1
+  # --rendition: Default / Dark / TintedLight / TintedDark / ClearLight / ClearDark
+  ```
+
+- 两张图层是从 `icons/app_icon.png` 里拆出来的（被角色挡住的那截 NAI 字按字形补齐）。换了平面图，
+  `.icon` 不会跟着变，要重新拆层。
 
 ## 真机运行
 
