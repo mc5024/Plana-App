@@ -501,6 +501,7 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
 
   /// 搜索框里是出处链接时的一行说明:Danbooru / Safebooru 上标明正在按出处
   /// 反查和找到几张;别的来源查不了出处,给一个切到 Danbooru 的按钮。
+  /// 作者主页标「按画师查」,画师库里找到的画师标签跟在主页后面。
   Widget _sourceLookupBar(OnlineGalleryState state, ColorScheme scheme) {
     final lookup = state.feed == OnlineGalleryFeed.favorites
         ? null
@@ -509,16 +510,28 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
     final donmai =
         state.source == OnlineGallerySource.danbooru ||
         state.source == OnlineGallerySource.safebooru;
+    final profile = lookup.profileUrl;
+    final artist = donmai && profile != null
+        ? ref.watch(galleryArtistProvider(profile))
+        : null;
     final muted = context.texts.labelMedium!.copyWith(color: scheme.outline);
     final String? status;
-    if (!donmai || state.error != null) {
+    if (!donmai || state.error != null || (artist?.hasError ?? false)) {
       status = null;
+    } else if (artist != null && artist.isLoading) {
+      status = '查找画师…';
+    } else if (artist != null && artist.value == null && lookup.term == null) {
+      status = '没收录';
     } else if (state.loading || (state.items.isEmpty && state.loadingMore)) {
       status = '查找中…';
     } else {
       final n = state.displayItems.length;
       status = n == 0 ? '没找到' : '$n 张';
     }
+    final found = artist?.value;
+    final alias = found == null || found.otherNames.isEmpty
+        ? ''
+        : found.otherNames.first;
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
       child: Container(
@@ -532,10 +545,21 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
         ),
         child: Row(
           children: [
-            Icon(Icons.link_rounded, size: 17, color: scheme.primary),
+            Icon(
+              profile != null
+                  ? Icons.person_search_rounded
+                  : Icons.link_rounded,
+              size: 17,
+              color: scheme.primary,
+            ),
             const SizedBox(width: 8),
             Text(
-              donmai ? '按出处反查' : '出处链接',
+              switch ((donmai, profile != null)) {
+                (true, true) => '按画师查',
+                (true, false) => '按出处反查',
+                (false, true) => '作者主页',
+                (false, false) => '出处链接',
+              },
               style: context.texts.labelMedium!.copyWith(
                 color: scheme.primary,
                 fontWeight: FontWeight.w700,
@@ -543,8 +567,28 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(
-                '${lookup.site} ${lookup.ref}'.trim(),
+              child: Text.rich(
+                TextSpan(
+                  text: '${lookup.site} ${lookup.ref}'.trim(),
+                  children: [
+                    if (found != null) ...[
+                      const TextSpan(text: '  ·  '),
+                      TextSpan(
+                        text: found.label,
+                        style: TextStyle(
+                          color: galleryTagColor(
+                            OnlineGalleryTagCategory.artist,
+                            scheme,
+                          ),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (alias.isNotEmpty && alias != found.label)
+                        TextSpan(text: '($alias)'),
+                    ],
+                  ],
+                ),
+                key: const ValueKey('online-gallery-source-lookup-ref'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: muted,
@@ -779,10 +823,17 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
           ),
         );
       }
-      if (state.feed != OnlineGalleryFeed.favorites &&
-          (state.source == OnlineGallerySource.danbooru ||
-              state.source == OnlineGallerySource.safebooru) &&
-          gallerySourceLookupIn(state.query) != null) {
+      final lookup = state.feed == OnlineGalleryFeed.favorites
+          ? null
+          : gallerySourceLookupIn(state.query);
+      final donmai =
+          state.source == OnlineGallerySource.danbooru ||
+          state.source == OnlineGallerySource.safebooru;
+      final profile = lookup?.profileUrl;
+      if (donmai && lookup != null && profile != null) {
+        return _profileEmpty(state, lookup, profile, scheme);
+      }
+      if (donmai && lookup != null) {
         return _empty(
           '${state.source.label} 上没找到这个出处',
           scheme,
@@ -904,10 +955,57 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
     return (author, author + _OnlineCard.platformPad.vertical + line);
   }
 
+  /// 作者主页没搜到图:画师库里没收录(给一个在浏览器打开主页的按钮),
+  /// 或收录了但这边还没有帖子。
+  Widget _profileEmpty(
+    OnlineGalleryState state,
+    GallerySourceLookup lookup,
+    String profile,
+    ColorScheme scheme,
+  ) {
+    final artist = ref.watch(galleryArtistProvider(profile));
+    if (artist.isLoading) return const CenteredLoading();
+    final found = artist.value;
+    if (found == null) {
+      return _empty(
+        '${state.source.label} 还没收录这位画师',
+        scheme,
+        hint: '画师库里查不到这个主页，可以去${lookup.site}上看',
+        action: OutlinedButton.icon(
+          key: const ValueKey('online-gallery-open-profile'),
+          onPressed: () => _openProfile(lookup.pageUrl),
+          icon: const Icon(Icons.open_in_new_rounded, size: 18),
+          label: Text('打开${lookup.site}主页'),
+        ),
+      );
+    }
+    return _empty(
+      '${state.source.label} 上还没有 ${found.label} 的作品',
+      scheme,
+      hint: found.banned
+          ? '这位画师在 Danbooru 被下架了，帖子不对外显示'
+          : state.ratings.length < 4 ||
+                state.source == OnlineGallerySource.safebooru
+          ? '可能被分级筛选挡住了'
+          : '可能还没人传到这里',
+    );
+  }
+
+  Future<void> _openProfile(String url) async {
+    final uri = Uri.tryParse(url);
+    final ok =
+        uri != null &&
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && mounted) {
+      hintSnack(context, '打不开这个链接', icon: Icons.link_off);
+    }
+  }
+
   Widget _empty(
     String text,
     ColorScheme scheme, {
     String hint = '调整来源或搜索条件后重试',
+    Widget? action,
   }) => Center(
     child: Column(
       mainAxisSize: MainAxisSize.min,
@@ -925,6 +1023,7 @@ class _OnlineGalleryPageState extends ConsumerState<OnlineGalleryPage> {
           hint,
           style: context.texts.bodySmall!.copyWith(color: scheme.outline),
         ),
+        if (action != null) ...[const SizedBox(height: 14), action],
       ],
     ),
   );
@@ -1787,7 +1886,9 @@ class _OnlineGalleryDetailPageState
         _LinkRow(
           key: const ValueKey('online-gallery-source-lookup-danbooru'),
           label: '反查',
-          text: '在 Danbooru 按出处查找',
+          text: lookup.isProfile
+              ? '在 Danbooru 看这位画师的作品'
+              : '在 Danbooru 按出处查找',
           trailing: Icons.arrow_forward_rounded,
           onTap: () {
             ref
