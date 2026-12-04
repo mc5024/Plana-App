@@ -51,7 +51,7 @@
       "specular": false,
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.5
+        "opacity": 0.6
       },
       "translucency": {
         "enabled": false,
@@ -76,13 +76,14 @@
         }
       ],
       "specular": true,
+      "blur-material": 0.5,
       "shadow": {
-        "kind": "neutral",
+        "kind": "layer-color",
         "opacity": 0.5
       },
       "translucency": {
         "enabled": true,
-        "value": 0.3
+        "value": 0.65
       }
     }
   ],

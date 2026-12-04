@@ -105,7 +105,7 @@ chmod +x tool/prepare_ios.sh
 
 - **iOS 26 起**用 `icons/AppIcon.icon`（Icon Composer 的文档包，文件夹形式）。三层：背景渐变
   （`icon.json` 里的 `fill-specializations`，浅色暖黄、深色暖黑）、`Assets/letters.png`（NAI 字，
-  白色、开玻璃，深色外观改成黄色）、`Assets/character.png`（角色，不开玻璃）。玻璃高光、阴影，
+  白色磨砂玻璃、偏通透，阴影带字的颜色，深色外观改成黄色）、`Assets/character.png`（角色，不开玻璃）。玻璃高光、阴影，
   以及深色 / 着色 / 透明几种外观都由系统按这份描述现画。`groups` 里**排在前面的组画在上面**。
 - **iOS 26 以前**的系统用 Xcode 从 `.icon` 拍平生成的图（浅色外观，渐变背景和玻璃高光都烤进去）。
   `.icon` 和 flutter_launcher_icons 生成的 `AppIcon.appiconset` 同名，Xcode 26+ 只认 `.icon`，
