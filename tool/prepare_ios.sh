@@ -134,23 +134,18 @@ dart run flutter_launcher_icons -f tool/ios/launcher_icons.yaml
 
 # iOS 26 起的 Liquid Glass 图标:icons/AppIcon.icon 是 Icon Composer 的文档包(背景渐变、
 # NAI 字、角色分层),系统自己加玻璃高光,并出深色 / 着色 / 透明几种外观。它和上面刚生成
-# 的 AppIcon.appiconset 同名:iOS 26+ 用 .icon;更早的系统关掉「从 .icon 生成回退图」,
-# 照旧用 appiconset 那套平面图(Icon Composer 图标回退到旧系统渲染不稳,背景可能丢)。
-# Xcode 26 以前的 actool 不认 .icon,也不认那个开关,这种情况只用平面图标。
+# 的 AppIcon.appiconset 同名,Xcode 26+ 的 actool 只认 .icon:appiconset 整套不进包,
+# iOS 26 以前的系统拿到的是 Xcode 从 .icon 拍平出来的图(浅色外观,渐变背景在)。
+# 不要再往 pbxproj 里加 ASSETCATALOG_* 设置:flutter_launcher_icons 每次都会把这类行
+# 改写成 `= AppIcon;`。Xcode 26 以前的 actool 不认 .icon,这种情况只用平面图标。
 XCODE_MAJOR="$(xcodebuild -version 2>/dev/null | awk '/^Xcode /{split($2, v, "."); print v[1]; exit}')"
 if [[ "${XCODE_MAJOR:-0}" -ge 26 ]]; then
   rm -rf ios/Runner/AppIcon.icon
   cp -R "$ROOT/icons/AppIcon.icon" ios/Runner/AppIcon.icon
   python3 "$ROOT/tool/ios/pbx_add_resource.py" "$PBX" AppIcon.icon
-  if ! grep -q 'enable-icon-stack-fallback-generation' "$PBX"; then
-    perl -0pi -e 's/^([ \t]*)ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;\n/$1ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;\n$1ASSETCATALOG_OTHER_FLAGS = "--enable-icon-stack-fallback-generation=disabled";\n/mg' "$PBX"
-  fi
-  if ! grep -q 'enable-icon-stack-fallback-generation' "$PBX"; then
-    echo "错误：没能给 Runner 设上 ASSETCATALOG_OTHER_FLAGS(模板里找不到 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon)。" >&2
-    exit 1
-  fi
+  echo "App 图标：Xcode ${XCODE_MAJOR},用 Liquid Glass 图标 icons/AppIcon.icon。"
 else
-  echo "提示：Xcode ${XCODE_MAJOR:-?} 不支持 Icon Composer 图标，这次只用平面图标。" >&2
+  echo "提示：Xcode ${XCODE_MAJOR:-?} 不支持 Icon Composer 图标，这次只用平面图标 icons/app_icon.png。" >&2
 fi
 
 # Podfile 是 Flutter 在准备 Xcode 配置时才生成的(用 CocoaPods 集成插件时),

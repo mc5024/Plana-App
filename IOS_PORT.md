@@ -84,7 +84,7 @@ chmod +x tool/prepare_ios.sh
 3. 设置最低 iOS 16；
 4. 写入照片保存、局域网权限说明；
 5. 仅允许 ATS 本地网络访问，不为公网全局放开明文流量；
-6. 只生成 iOS 的 App Icon（不含透明通道，不动入库的 android/），Xcode 26 起再挂上
+6. 只生成 iOS 的 App Icon（不含透明通道，不动入库的 android/），Xcode 26 起改用
    Liquid Glass 分层图标 `icons/AppIcon.icon`（见下方「App 图标」）；
 7. 获取依赖；工程使用 CocoaPods 时改好 Podfile（iOS 16、关掉 file_picker 的音乐选择器）并安装 Pods；
 8. 执行一次无签名 Debug 编译检查。
@@ -107,11 +107,12 @@ chmod +x tool/prepare_ios.sh
   （`icon.json` 里的 `fill-specializations`，浅色暖黄、深色暖黑）、`Assets/letters.png`（NAI 字，
   白色、开玻璃，深色外观改成黄色）、`Assets/character.png`（角色，不开玻璃）。玻璃高光、阴影，
   以及深色 / 着色 / 透明几种外观都由系统按这份描述现画。`groups` 里**排在前面的组画在上面**。
-- **iOS 26 以前**照旧用 `icons/app_icon.png` 那张平面图（flutter_launcher_icons 生成的
-  `AppIcon.appiconset`）。两者同名 `AppIcon`，`prepare_ios.sh` 给 Runner 设
-  `ASSETCATALOG_OTHER_FLAGS = --enable-icon-stack-fallback-generation=disabled`，Xcode 就不拿
-  `.icon` 去生成旧系统的图标（那样旧系统上渲染不稳，背景可能丢）。Xcode 26 以前不认 `.icon`，
-  脚本自动跳过，只用平面图。
+- **iOS 26 以前**的系统用 Xcode 从 `.icon` 拍平生成的图（浅色外观，渐变背景和玻璃高光都烤进去）。
+  `.icon` 和 flutter_launcher_icons 生成的 `AppIcon.appiconset` 同名，Xcode 26+ 只认 `.icon`，
+  appiconset 整套不进包；`--enable-icon-stack-fallback-generation=disabled` 这个 actool 开关
+  在 Xcode 27.2 上实测不起作用，也别往 pbxproj 里写 `ASSETCATALOG_*`：flutter_launcher_icons
+  每跑一次都会把这类行改成 `= AppIcon;`。用 Xcode 26 以前编译时脚本跳过 `.icon`，
+  只用 `icons/app_icon.png` 那张平面图。
 - **改图标**：用 Xcode 自带的 Icon Composer 打开 `icons/AppIcon.icon` 调整后存回即可。命令行预览
   某种外观：
 
