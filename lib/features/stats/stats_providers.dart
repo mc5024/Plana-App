@@ -109,42 +109,28 @@ final dayCallsProvider = FutureProvider.autoDispose
       ),
     );
 
-/// 当前范围的逐笔生成(Bot),给统计页的模型 / 画幅 / 时段分布用。
-/// 服务端单次最多 [kBotCallsCap] 条;拿满了就标 truncated,卡片上注明。
-final rangeCallsProvider = FutureProvider.autoDispose
-    .family<UsageSample?, String>(
-      (ref, range) => _withSession(ref, (c, sid) async {
-        final w = rangeWindow(range, DateTime.now());
-        final calls = await c.callRecords(
-          sessionId: sid,
-          from: w.start,
-          to: w.end,
+/// 一段时间的用量(Bot),由逐笔 `/api/user/stats/calls` 汇总:统计页的模型 /
+/// 画幅 / 时段分布、上期对比,以及服务端没有汇总口径的段(今年、往前翻的、
+/// 自选的)的合计与趋势都从这里来。
+///
+/// 一次最多 [kBotCallsCap] 条,拿满就拆段重拉(见 [fetchAllCalls]),所以样本
+/// 是全的。已经过完的段不会再变,拉到就一直留着,来回翻不重拉;下拉刷新照样
+/// 作废重拉。
+final windowUsageProvider = FutureProvider.autoDispose
+    .family<WindowUsage?, StatsWindow>((ref, w) async {
+      final now = DateTime.now();
+      final past = !w.end.isAfter(DateTime(now.year, now.month, now.day));
+      final keep = past ? ref.keepAlive() : null;
+      final usage = await _withSession(ref, (c, sid) async {
+        final r = await fetchAllCalls(
+          (from, to) => c.callRecords(sessionId: sid, from: from, to: to),
+          w,
         );
-        return UsageSample(
-          UsageBreakdown.of(calls.map(UsageRecord.fromCall)),
-          truncated: calls.length >= kBotCallsCap,
-        );
-      }),
-    );
-
-/// 上一期同期(见 [prevWindow])的张数与点数(Bot)。服务端没有「上期」口径的
-/// 汇总端点,只能拿逐笔现数;拿满上限就数不准,返回 null,页面不画变化。
-final prevPeriodProvider = FutureProvider.autoDispose
-    .family<({int images, int pts})?, String>((ref, range) async {
-      final r = await _withSession(ref, (c, sid) async {
-        final w = prevWindow(range, DateTime.now());
-        final calls = await c.callRecords(
-          sessionId: sid,
-          from: w.start,
-          to: w.end,
-        );
-        if (calls.length >= kBotCallsCap) return null;
-        return (
-          images: calls.length,
-          pts: calls.fold(0, (s, x) => s + x.anlas),
-        );
+        return WindowUsage.fromCalls(r.calls, truncated: r.truncated);
       });
-      return r;
+      // 拉失败(null)不留,下次进来再试
+      if (usage == null) keep?.close();
+      return usage;
     });
 
 /// 共享号池的 NAI 官方额度(全平台水位)。**公开端点,不要会话** —— 所以不走
@@ -200,6 +186,18 @@ Map<String, String> get rangeLabels => {
   'week': l10nNow.rangeWeek,
   'month': l10nNow.rangeMonth,
 };
+
+/// 服务端汇总端点认的范围(today/week/month):只有这三种的本期才有。
+/// 别的段(今年、往前翻的、自选的)返回 null,由逐笔自己汇总。
+String? serverRangeOf(StatsPeriod p, DateTime now) {
+  if (!p.isCurrent(now)) return null;
+  return switch (p.span) {
+    StatsSpan.day => 'today',
+    StatsSpan.week => 'week',
+    StatsSpan.month => 'month',
+    _ => null,
+  };
+}
 
 /// 时间范围 → 热力图统计天数(对齐 web)。
 const rangeDays = {'today': 1, 'week': 7, 'month': 30};

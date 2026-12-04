@@ -12,43 +12,270 @@ import 'package:plana_app/features/stats/stats_breakdown.dart';
 void main() {
   final now = DateTime(2026, 1, 15, 12);
 
-  group('时间窗', () {
-    test('本期:今天 / 本周一起 / 本月 1 号起,都到明天 0 点', () {
-      expect(rangeWindow('today', now), (
+  StatsPeriod cur(StatsSpan span) => StatsPeriod.of(span, now);
+
+  group('时间段', () {
+    test('本期整段:今天 / 本周一到周日 / 本月 / 今年', () {
+      expect(
+        (cur(StatsSpan.day).start, cur(StatsSpan.day).end),
+        (DateTime(2026, 1, 15), DateTime(2026, 1, 16)),
+      );
+      expect(
+        (cur(StatsSpan.week).start, cur(StatsSpan.week).end),
+        (DateTime(2026, 1, 12), DateTime(2026, 1, 19)),
+      );
+      expect(
+        (cur(StatsSpan.month).start, cur(StatsSpan.month).end),
+        (DateTime(2026, 1, 1), DateTime(2026, 2, 1)),
+      );
+      expect(
+        (cur(StatsSpan.year).start, cur(StatsSpan.year).end),
+        (DateTime(2026), DateTime(2027)),
+      );
+    });
+
+    test('拉数据的窗截到明天 0 点;过去的段整段拉', () {
+      expect(cur(StatsSpan.day).window(now), (
         start: DateTime(2026, 1, 15),
         end: DateTime(2026, 1, 16),
       ));
-      expect(rangeWindow('week', now), (
+      expect(cur(StatsSpan.week).window(now), (
         start: DateTime(2026, 1, 12),
         end: DateTime(2026, 1, 16),
       ));
-      expect(rangeWindow('month', now), (
+      expect(cur(StatsSpan.month).window(now), (
         start: DateTime(2026, 1, 1),
         end: DateTime(2026, 1, 16),
       ));
+      expect(cur(StatsSpan.year).window(now), (
+        start: DateTime(2026, 1, 1),
+        end: DateTime(2026, 1, 16),
+      ));
+      expect(cur(StatsSpan.month).shift(-1).window(now), (
+        start: DateTime(2025, 12, 1),
+        end: DateTime(2026, 1, 1),
+      ));
     });
 
-    test('上期同期:昨天整天 / 上周头 N 天 / 上月头 N 天', () {
-      expect(prevWindow('today', now), (
+    test('往前往后翻:跨年、月底、周', () {
+      final m = cur(StatsSpan.month);
+      expect(m.shift(-1).start, DateTime(2025, 12, 1));
+      expect(m.shift(-13).start, DateTime(2024, 12, 1));
+      expect(m.shift(-1).shift(1), m);
+      expect(m.shift(-11).end, DateTime(2025, 3, 1));
+      expect(cur(StatsSpan.week).shift(-2).start, DateTime(2025, 12, 29));
+      expect(cur(StatsSpan.year).shift(-1).start, DateTime(2025));
+      expect(cur(StatsSpan.day).shift(-15).start, DateTime(2025, 12, 31));
+      // 自选段按自己的天数平移
+      final c = StatsPeriod.custom(DateTime(2026, 1, 3), DateTime(2026, 1, 12));
+      expect(c.days, 10);
+      expect(c.shift(-1).start, DateTime(2025, 12, 24));
+      expect(c.shift(-1).lastDay, DateTime(2026, 1, 2));
+      // 给反了自动对调
+      expect(
+        StatsPeriod.custom(DateTime(2026, 1, 12), DateTime(2026, 1, 3)),
+        c,
+      );
+    });
+
+    test('本期 / 未来', () {
+      expect(cur(StatsSpan.week).isCurrent(now), isTrue);
+      expect(cur(StatsSpan.week).shift(-1).isCurrent(now), isFalse);
+      expect(cur(StatsSpan.week).shift(1).isFuture(now), isTrue);
+      expect(cur(StatsSpan.week).isFuture(now), isFalse);
+      // 往后翻一个月就是二月,还没到
+      expect(cur(StatsSpan.month).shift(1).isFuture(now), isTrue);
+    });
+
+    test('本期比上期同期:昨天整天 / 上周头 N 天 / 上月头 N 天 / 去年到今天', () {
+      expect(cur(StatsSpan.day).prevWindow(now), (
         start: DateTime(2026, 1, 14),
         end: DateTime(2026, 1, 15),
       ));
       // 周四 → 上周一到上周四(4 天)
-      expect(prevWindow('week', now), (
+      expect(cur(StatsSpan.week).prevWindow(now), (
         start: DateTime(2026, 1, 5),
         end: DateTime(2026, 1, 9),
       ));
       // 1 月 15 日 → 跨年到去年 12 月 1–15 日
-      expect(prevWindow('month', now), (
+      expect(cur(StatsSpan.month).prevWindow(now), (
         start: DateTime(2025, 12, 1),
         end: DateTime(2025, 12, 16),
       ));
+      expect(cur(StatsSpan.year).prevWindow(now), (
+        start: DateTime(2025, 1, 1),
+        end: DateTime(2025, 1, 16),
+      ));
     });
 
-    test('上月天数不够时截到月底', () {
-      final w = prevWindow('month', DateTime(2026, 3, 31, 9));
+    test('上月天数不够时截到月底;闰日对去年 2 月 28 日', () {
+      final t = DateTime(2026, 3, 31, 9);
+      final w = StatsPeriod.of(StatsSpan.month, t).prevWindow(t);
       expect(w.start, DateTime(2026, 2, 1));
       expect(w.end, DateTime(2026, 3, 1));
+      final leap = DateTime(2028, 2, 29, 9);
+      expect(StatsPeriod.of(StatsSpan.year, leap).prevWindow(leap), (
+        start: DateTime(2027, 1, 1),
+        end: DateTime(2027, 3, 1),
+      ));
+    });
+
+    test('过完的段比紧挨着的上一整段', () {
+      expect(cur(StatsSpan.month).shift(-1).prevWindow(now), (
+        start: DateTime(2025, 11, 1),
+        end: DateTime(2025, 12, 1),
+      ));
+      expect(cur(StatsSpan.week).shift(-1).prevWindow(now), (
+        start: DateTime(2025, 12, 29),
+        end: DateTime(2026, 1, 5),
+      ));
+      // 自选段含今天也比整段
+      final c = StatsPeriod.custom(DateTime(2026, 1, 6), DateTime(2026, 1, 15));
+      expect(c.comparesToDate(now), isFalse);
+      expect(c.prevWindow(now), (
+        start: DateTime(2025, 12, 27),
+        end: DateTime(2026, 1, 6),
+      ));
+    });
+  });
+
+  group('趋势柱', () {
+    final byDay = {
+      '2025-12-31': (2, 10),
+      '2026-01-01': (3, 0),
+      '2026-01-15': (1, 5),
+      '2026-02-01': (9, 9), // 窗外
+    };
+
+    test('日档 24 小时', () {
+      final b = bucketsOf(
+        cur(StatsSpan.day),
+        now,
+        byDay: byDay,
+        byHour: [
+          for (var h = 0; h < 24; h++) (h == 9 ? 4 : 0, h == 9 ? 20 : 0),
+        ],
+      );
+      expect(b.length, 24);
+      expect(b[9], (at: DateTime(2026, 1, 15, 9), images: 4, pts: 20));
+    });
+
+    test('本周整周七根,本月只到今天,过去的月整月', () {
+      expect(bucketsOf(cur(StatsSpan.week), now, byDay: byDay).length, 7);
+      final m = bucketsOf(cur(StatsSpan.month), now, byDay: byDay);
+      expect(m.length, 15);
+      expect(m.first.images, 3);
+      expect(m.last.images, 1);
+      final dec = bucketsOf(cur(StatsSpan.month).shift(-1), now, byDay: byDay);
+      expect(dec.length, 31);
+      expect(dec.last, (at: DateTime(2025, 12, 31), images: 2, pts: 10));
+    });
+
+    test('年档按月;长的自选段按月且两头截短', () {
+      final y = bucketsOf(cur(StatsSpan.year), now, byDay: byDay);
+      expect(y.length, 12);
+      expect(y.first, (at: DateTime(2026, 1, 1), images: 4, pts: 5));
+      expect(y[1].images, 9);
+      final c = StatsPeriod.custom(
+        DateTime(2025, 10, 20),
+        DateTime(2026, 1, 31),
+      );
+      expect(barUnitOf(c), BarUnit.month);
+      final cb = bucketsOf(c, now, byDay: byDay);
+      expect(cb.map((e) => e.at), [
+        DateTime(2025, 10, 20),
+        DateTime(2025, 11, 1),
+        DateTime(2025, 12, 1),
+        DateTime(2026, 1, 1),
+      ]);
+      expect(cb[2].images, 2);
+      expect(cb[3].images, 4);
+      expect(
+        barUnitOf(StatsPeriod.custom(DateTime(2026), DateTime(2026, 3, 1))),
+        BarUnit.day,
+      );
+    });
+
+    test('已经到了的日子:本周到今天四天', () {
+      final d = elapsedDaysOf(cur(StatsSpan.week), now, byDay);
+      expect(d.length, 4);
+      expect(d.last.images, 1);
+      expect(elapsedDaysOf(cur(StatsSpan.year), now, byDay).length, 15);
+    });
+  });
+
+  group('逐笔拉全', () {
+    CallRecord at(DateTime t, {int anlas = 0, String model = ''}) => CallRecord(
+      time: t,
+      anlas: anlas,
+      model: model,
+      width: 832,
+      height: 1216,
+    );
+
+    test('拿满就对半拆,拆到每片都没满;一天还满就标不全', () async {
+      // 1 月 1–8 日每天 3 条;上限 10:8 天 24 条 → 拆 4+4 天(12 条仍满)
+      // → 2+2+2+2 天(6 条)
+      final all = [
+        for (var d = 1; d <= 8; d++)
+          for (var i = 0; i < 3; i++) at(DateTime(2026, 1, d, 9 + i)),
+      ];
+      final asked = <(DateTime, DateTime)>[];
+      Future<List<CallRecord>> fetch(DateTime a, DateTime b) async {
+        asked.add((a, b));
+        final got = [
+          for (final c in all)
+            if (!c.time!.isBefore(a) && c.time!.isBefore(b)) c,
+        ];
+        return got.take(10).toList();
+      }
+
+      final r = await fetchAllCalls(fetch, (
+        start: DateTime(2026, 1, 1),
+        end: DateTime(2026, 1, 9),
+      ), cap: 10);
+      expect(r.calls.length, 24);
+      expect(r.truncated, isFalse);
+      expect(asked.length, 7);
+
+      final one = await fetchAllCalls(fetch, (
+        start: DateTime(2026, 1, 1),
+        end: DateTime(2026, 1, 2),
+      ), cap: 3);
+      expect(one.truncated, isTrue);
+    });
+
+    test('超过两个月先按自然月切', () async {
+      final asked = <(DateTime, DateTime)>[];
+      await fetchAllCalls((a, b) async {
+        asked.add((a, b));
+        return const [];
+      }, (start: DateTime(2025, 1, 1), end: DateTime(2025, 4, 10)));
+      asked.sort((x, y) => x.$1.compareTo(y.$1));
+      expect(asked, [
+        (DateTime(2025, 1, 1), DateTime(2025, 2, 1)),
+        (DateTime(2025, 2, 1), DateTime(2025, 3, 1)),
+        (DateTime(2025, 3, 1), DateTime(2025, 4, 1)),
+        (DateTime(2025, 4, 1), DateTime(2025, 4, 10)),
+      ]);
+    });
+
+    test('逐笔汇总:合计、免费、V5、逐日、逐小时', () {
+      final u = WindowUsage.fromCalls([
+        at(
+          DateTime(2026, 1, 14, 9),
+          anlas: 20,
+          model: 'nai-diffusion-4-5-full',
+        ),
+        at(DateTime(2026, 1, 14, 9), model: 'nai-diffusion-5-full'),
+        at(DateTime(2026, 1, 15, 22), anlas: 30, model: 'nai-diffusion-5-full'),
+      ]);
+      expect((u.images, u.pts, u.free, u.v5, u.v5Pts), (3, 50, 1, 2, 30));
+      expect(u.byDay, {'2026-01-14': (2, 20), '2026-01-15': (1, 30)});
+      expect(u.byHour[9], (2, 20));
+      expect(u.byHour[22], (1, 30));
+      expect(u.sample.breakdown.total, 3);
+      expect(u.sample.truncated, isFalse);
     });
   });
 
@@ -225,18 +452,41 @@ void main() {
     });
 
     test('上周同期:张数按天、点数含单笔操作,右端不含', () {
-      final w = prevWindow('week', now); // 1-5 … 1-8
+      final w = cur(StatsSpan.week).prevWindow(now); // 1-5 … 1-8
       expect(s.sumWindow(w.start, w.end), (images: 2, pts: 11));
     });
 
     test('窗口内逐笔', () {
-      final w = rangeWindow('week', now); // 1-12 … 1-15
+      final w = cur(StatsSpan.week).window(now); // 1-12 … 1-15
       final gens = s.gensInWindow(w.start, w.end);
       expect(gens.map((g) => g.pts), [12]);
       expect(
         s.gensInWindow(DateTime(2026, 1, 8), DateTime(2026, 1, 10)).length,
         2,
       );
+    });
+
+    test('本机账本按段汇总:合计、点数去向、逐日含单笔操作', () {
+      final u = WindowUsage.fromLedger(
+        s,
+        cur(StatsSpan.month).window(now),
+        now,
+      );
+      expect((u.images, u.free, u.pts), (4, 1, 9 + 2 + 20 + 7 + 12));
+      expect(u.spend, (gen: 41, vibe: 2, ups: 7));
+      expect(u.byDay['2026-01-06'], (0, 2));
+      expect(u.byDay['2026-01-13'], (0, 7));
+      expect(u.byDay['2026-01-09'], (1, 20));
+      expect(u.sample.truncated, isFalse);
+
+      // 过去的某天:逐小时从逐笔明细凑
+      final day = StatsPeriod.of(StatsSpan.day, DateTime(2026, 1, 8));
+      final d = WindowUsage.fromLedger(s, day.window(now), now);
+      expect(d.images, 1);
+      expect(d.byHour[23], (1, 0));
+      // 今天:用当天的小时桶
+      final t = WindowUsage.fromLedger(s, cur(StatsSpan.day).window(now), now);
+      expect(t.byHour[11], (1, 12));
     });
   });
 }

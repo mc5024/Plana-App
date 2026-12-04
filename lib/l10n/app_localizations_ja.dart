@@ -6459,6 +6459,95 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get stSpanDay => '日';
+
+  @override
+  String get stSpanWeek => '週';
+
+  @override
+  String get stSpanMonth => '月';
+
+  @override
+  String get stSpanYear => '年';
+
+  @override
+  String get stSpanCustom => '期間指定';
+
+  @override
+  String get stThisYear => '今年';
+
+  @override
+  String get stLastWeek => '先週';
+
+  @override
+  String get stLastMonth => '先月';
+
+  @override
+  String get stLastYear => '昨年';
+
+  @override
+  String stNDays(int n) {
+    return '$n 日間';
+  }
+
+  @override
+  String stBackTo(String scope) {
+    return '$scopeに戻る';
+  }
+
+  @override
+  String get stJumpTo => 'ほかの期間へ移動';
+
+  @override
+  String get stEarlier => '前へ';
+
+  @override
+  String get stLater => '次へ';
+
+  @override
+  String get stPickWeek => '週の中の日を選んでください';
+
+  @override
+  String get stPickMonth => '月を選択';
+
+  @override
+  String get stPickYear => '年を選択';
+
+  @override
+  String get stVsLastYear => '昨年同期比';
+
+  @override
+  String get stVsPrevDay => '前日比';
+
+  @override
+  String get stVsPrevWeek => '前週比';
+
+  @override
+  String get stVsPrevMonth => '前月比';
+
+  @override
+  String get stVsPrevYear => '前年比';
+
+  @override
+  String stVsPrevDays(int n) {
+    return '直前 $n 日比';
+  }
+
+  @override
+  String stPrevPtsFull(String n) {
+    return '前期 $n';
+  }
+
+  @override
+  String get stTrendMonthly => '月別の推移';
+
+  @override
+  String get vsPrevMonth => '前月比';
+
+  @override
+  String get stOpenMonth => 'この月を見る';
+
+  @override
   String usageCacheHit(String pct) {
     return 'キャッシュヒット $pct';
   }

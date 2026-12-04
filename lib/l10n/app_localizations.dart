@@ -11278,6 +11278,168 @@ abstract class AppLocalizations {
   /// **'昨天 {n}'**
   String stPrevPtsToday(String n);
 
+  /// No description provided for @stSpanDay.
+  ///
+  /// In zh, this message translates to:
+  /// **'日'**
+  String get stSpanDay;
+
+  /// No description provided for @stSpanWeek.
+  ///
+  /// In zh, this message translates to:
+  /// **'周'**
+  String get stSpanWeek;
+
+  /// No description provided for @stSpanMonth.
+  ///
+  /// In zh, this message translates to:
+  /// **'月'**
+  String get stSpanMonth;
+
+  /// No description provided for @stSpanYear.
+  ///
+  /// In zh, this message translates to:
+  /// **'年'**
+  String get stSpanYear;
+
+  /// No description provided for @stSpanCustom.
+  ///
+  /// In zh, this message translates to:
+  /// **'自选'**
+  String get stSpanCustom;
+
+  /// No description provided for @stThisYear.
+  ///
+  /// In zh, this message translates to:
+  /// **'今年'**
+  String get stThisYear;
+
+  /// No description provided for @stLastWeek.
+  ///
+  /// In zh, this message translates to:
+  /// **'上周'**
+  String get stLastWeek;
+
+  /// No description provided for @stLastMonth.
+  ///
+  /// In zh, this message translates to:
+  /// **'上月'**
+  String get stLastMonth;
+
+  /// No description provided for @stLastYear.
+  ///
+  /// In zh, this message translates to:
+  /// **'去年'**
+  String get stLastYear;
+
+  /// No description provided for @stNDays.
+  ///
+  /// In zh, this message translates to:
+  /// **'共 {n} 天'**
+  String stNDays(int n);
+
+  /// No description provided for @stBackTo.
+  ///
+  /// In zh, this message translates to:
+  /// **'回到{scope}'**
+  String stBackTo(String scope);
+
+  /// No description provided for @stJumpTo.
+  ///
+  /// In zh, this message translates to:
+  /// **'跳到其他时间'**
+  String get stJumpTo;
+
+  /// No description provided for @stEarlier.
+  ///
+  /// In zh, this message translates to:
+  /// **'往前'**
+  String get stEarlier;
+
+  /// No description provided for @stLater.
+  ///
+  /// In zh, this message translates to:
+  /// **'往后'**
+  String get stLater;
+
+  /// No description provided for @stPickWeek.
+  ///
+  /// In zh, this message translates to:
+  /// **'选一天,看它所在的那周'**
+  String get stPickWeek;
+
+  /// No description provided for @stPickMonth.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择月份'**
+  String get stPickMonth;
+
+  /// No description provided for @stPickYear.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择年份'**
+  String get stPickYear;
+
+  /// No description provided for @stVsLastYear.
+  ///
+  /// In zh, this message translates to:
+  /// **'较去年同期'**
+  String get stVsLastYear;
+
+  /// No description provided for @stVsPrevDay.
+  ///
+  /// In zh, this message translates to:
+  /// **'较前一天'**
+  String get stVsPrevDay;
+
+  /// No description provided for @stVsPrevWeek.
+  ///
+  /// In zh, this message translates to:
+  /// **'较前一周'**
+  String get stVsPrevWeek;
+
+  /// No description provided for @stVsPrevMonth.
+  ///
+  /// In zh, this message translates to:
+  /// **'较前一月'**
+  String get stVsPrevMonth;
+
+  /// No description provided for @stVsPrevYear.
+  ///
+  /// In zh, this message translates to:
+  /// **'较前一年'**
+  String get stVsPrevYear;
+
+  /// No description provided for @stVsPrevDays.
+  ///
+  /// In zh, this message translates to:
+  /// **'较前 {n} 天'**
+  String stVsPrevDays(int n);
+
+  /// No description provided for @stPrevPtsFull.
+  ///
+  /// In zh, this message translates to:
+  /// **'上一期 {n}'**
+  String stPrevPtsFull(String n);
+
+  /// No description provided for @stTrendMonthly.
+  ///
+  /// In zh, this message translates to:
+  /// **'每月趋势'**
+  String get stTrendMonthly;
+
+  /// No description provided for @vsPrevMonth.
+  ///
+  /// In zh, this message translates to:
+  /// **'较上一月'**
+  String get vsPrevMonth;
+
+  /// No description provided for @stOpenMonth.
+  ///
+  /// In zh, this message translates to:
+  /// **'看这个月'**
+  String get stOpenMonth;
+
   /// No description provided for @usageCacheHit.
   ///
   /// In zh, this message translates to:

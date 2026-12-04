@@ -20,8 +20,12 @@ class PlatformPage extends ConsumerStatefulWidget {
 }
 
 class _PlatformPageState extends ConsumerState<PlatformPage> {
-  /// 与统计页共用同一份记忆(见 [UiPrefs.statsRange])。
-  late String _range = ref.read(uiPrefsProvider).statsRange;
+  /// 与统计页共用同一份记忆(见 [UiPrefs.statsRange])。服务端平台统计只有
+  /// 今日 / 本周 / 本月,统计页记的是「今年」时按本月看。
+  late String _range = switch (ref.read(uiPrefsProvider).statsRange) {
+    final r when rangeLabels.containsKey(r) => r,
+    _ => 'month',
+  };
 
   @override
   Widget build(BuildContext context) {

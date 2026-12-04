@@ -40,8 +40,9 @@ class UiPrefs {
     this.lastPages = const {},
   });
 
-  /// 统计页的时间范围(`today` / `week` / `month`)。**统计页与平台页共用一个**
-  /// —— 两页问的是同一件事:我习惯看多长时间。
+  /// 统计页的时间范围(`today` / `week` / `month` / `year`)。**统计页与平台页
+  /// 共用一个** —— 两页问的是同一件事:我习惯看多长时间(平台页没有 `year`,
+  /// 按本月看)。
   final String statsRange;
 
   /// 工具页页签下标。
@@ -178,7 +179,8 @@ class UiPrefs {
   /// 每一项各自兜底:某一项是垃圾值不该连累其余项(整份丢掉的话,用户会看到
   /// 「所有偏好一起被重置」,比单项回默认难查得多)。
   factory UiPrefs.fromJson(Map<String, dynamic> j) => UiPrefs(
-    statsRange: const {'today', 'week', 'month'}.contains(j['statsRange'])
+    statsRange:
+        const {'today', 'week', 'month', 'year'}.contains(j['statsRange'])
         ? j['statsRange'] as String
         : 'week',
     // `as num?` 会在存档里是字符串时**抛异常** —— 而 fromJson 整体被 try 包着,
