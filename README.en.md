@@ -81,13 +81,19 @@ img2img, inpainting and outpainting, upscaling, resolution and cost estimates, t
 
 ## Screenshots
 
-| Generate | Prompt editor | Gallery |
-|:---:|:---:|:---:|
-| <img src="screenshots/generate.jpg" width="250" alt="Generate"> | <img src="screenshots/editor.jpg" width="250" alt="Prompt editor"> | <img src="screenshots/gallery.jpg" width="250" alt="Gallery"> |
+Shown on iPad in landscape; on phones the app uses a single-column layout with a bottom navigation bar.
 
-| Codex | Metadata import | Usage stats |
-|:---:|:---:|:---:|
-| <img src="screenshots/codex.jpg" width="250" alt="Codex"> | <img src="screenshots/import.jpg" width="250" alt="Metadata import"> | <img src="screenshots/stats.jpg" width="250" alt="Usage stats"> |
+| Generate | Prompt editor |
+|:---:|:---:|
+| <img src="screenshots/generate.jpg" width="400" alt="Generate"> | <img src="screenshots/editor.jpg" width="400" alt="Prompt editor"> |
+
+| Gallery | Inspiration · Codex |
+|:---:|:---:|
+| <img src="screenshots/gallery.jpg" width="400" alt="Gallery"> | <img src="screenshots/codex.jpg" width="400" alt="Inspiration · Codex"> |
+
+| Metadata import | Usage stats |
+|:---:|:---:|
+| <img src="screenshots/import.jpg" width="400" alt="Metadata import"> | <img src="screenshots/stats.jpg" width="400" alt="Usage stats"> |
 
 ## Usage
 

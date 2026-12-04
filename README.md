@@ -62,13 +62,19 @@ NAI 网页端的常规能力 —— 多角色与位置、Vibe Transfer、角色�
 
 ## 截图
 
-| 创作页 | 提示词编辑器 | 图库 |
-|:---:|:---:|:---:|
-| <img src="screenshots/generate.jpg" width="250" alt="创作页"> | <img src="screenshots/editor.jpg" width="250" alt="提示词编辑器"> | <img src="screenshots/gallery.jpg" width="250" alt="图库"> |
+iPad 横屏界面;手机上为单栏布局,底部导航。
 
-| 法典图鉴 | 参数导入 | 用量统计 |
-|:---:|:---:|:---:|
-| <img src="screenshots/codex.jpg" width="250" alt="法典图鉴"> | <img src="screenshots/import.jpg" width="250" alt="参数导入"> | <img src="screenshots/stats.jpg" width="250" alt="用量统计"> |
+| 创作页 | 提示词编辑器 |
+|:---:|:---:|
+| <img src="screenshots/generate.jpg" width="400" alt="创作页"> | <img src="screenshots/editor.jpg" width="400" alt="提示词编辑器"> |
+
+| 图库 | 灵感 · 法典图鉴 |
+|:---:|:---:|
+| <img src="screenshots/gallery.jpg" width="400" alt="图库"> | <img src="screenshots/codex.jpg" width="400" alt="灵感 · 法典图鉴"> |
+
+| 参数导入 | 用量统计 |
+|:---:|:---:|
+| <img src="screenshots/import.jpg" width="400" alt="参数导入"> | <img src="screenshots/stats.jpg" width="400" alt="用量统计"> |
 
 ## 使用方式
 
