@@ -132,6 +132,22 @@ flutter pub get
 # 只生成 iOS 图标:pubspec 里那份配置会连安卓图标一起重写,把入库的 android/ 改脏
 dart run flutter_launcher_icons -f tool/ios/launcher_icons.yaml
 
+# iOS 26 起的 Liquid Glass 图标:icons/AppIcon.icon 是 Icon Composer 的文档包(背景渐变、
+# NAI 字、角色分层),系统自己加玻璃高光,并出深色 / 着色 / 透明几种外观。它和上面刚生成
+# 的 AppIcon.appiconset 同名,Xcode 26+ 的 actool 只认 .icon:appiconset 整套不进包,
+# iOS 26 以前的系统拿到的是 Xcode 从 .icon 拍平出来的图(浅色外观,渐变背景在)。
+# 不要再往 pbxproj 里加 ASSETCATALOG_* 设置:flutter_launcher_icons 每次都会把这类行
+# 改写成 `= AppIcon;`。Xcode 26 以前的 actool 不认 .icon,这种情况只用平面图标。
+XCODE_MAJOR="$(xcodebuild -version 2>/dev/null | awk '/^Xcode /{split($2, v, "."); print v[1]; exit}')"
+if [[ "${XCODE_MAJOR:-0}" -ge 26 ]]; then
+  rm -rf ios/Runner/AppIcon.icon
+  cp -R "$ROOT/icons/AppIcon.icon" ios/Runner/AppIcon.icon
+  python3 "$ROOT/tool/ios/pbx_add_resource.py" "$PBX" AppIcon.icon
+  echo "App 图标：Xcode ${XCODE_MAJOR},用 Liquid Glass 图标 icons/AppIcon.icon。"
+else
+  echo "提示：Xcode ${XCODE_MAJOR:-?} 不支持 Icon Composer 图标，这次只用平面图标 icons/app_icon.png。" >&2
+fi
+
 # Podfile 是 Flutter 在准备 Xcode 配置时才生成的(用 CocoaPods 集成插件时),
 # 刚 create 完的工程里还没有:先让 Flutter 把配置备好,再改 Podfile。
 flutter build ios --config-only --no-codesign

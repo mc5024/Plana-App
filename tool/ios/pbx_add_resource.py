@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """把 ios/Runner/ 下的一个文件加进 Runner target 的资源(Copy Bundle Resources)。
 
-prepare_ios.sh 用它把 PrivacyInfo.xcprivacy 挂进 Flutter 现生成的 Xcode 工程。
+prepare_ios.sh 用它把 PrivacyInfo.xcprivacy 和 Liquid Glass 图标 AppIcon.icon 挂进
+Flutter 现生成的 Xcode 工程。.icon 是个文件夹(Icon Composer 的文档包),和 Xcode 里
+直接拖进去一样登记成 folder.iconcomposer.icon,由 actool 编进 Assets.car。
 不依赖 xcodeproj gem(Homebrew 装的 CocoaPods 自带一套 Ruby,系统 Ruby 里常常没有),
 只按 Flutter 模板的结构做文本插入:
 
@@ -18,6 +20,20 @@ prepare_ios.sh 用它把 PrivacyInfo.xcprivacy 挂进 Flutter 现生成的 Xcode
 import hashlib
 import re
 import sys
+
+
+# 按扩展名定 lastKnownFileType;其余一律当普通文件
+_FILE_TYPES = {
+    ".xcprivacy": "text.xml",
+    ".icon": "folder.iconcomposer.icon",
+}
+
+
+def _file_type(name: str) -> str:
+    for ext, kind in _FILE_TYPES.items():
+        if name.endswith(ext):
+            return kind
+    return "file"
 
 
 def _id(seed: str) -> str:
@@ -86,7 +102,7 @@ def main() -> None:
         "/* Begin PBXFileReference section */\n",
         "/* Begin PBXFileReference section */\n"
         f"\t\t{ref_id} /* {name} */ = {{isa = PBXFileReference; "
-        f"lastKnownFileType = text.xml; path = {name}; "
+        f"lastKnownFileType = {_file_type(name)}; path = {name}; "
         f'sourceTree = "<group>"; }};\n',
         1,
     )
