@@ -6763,4 +6763,81 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get vertexBadPrivateKey => '凭据 JSON 里的私钥读不出来,重新下载一份密钥再导入';
+
+  @override
+  String get communityLive => '实时';
+
+  @override
+  String get communityLiveFeed => '实时投稿';
+
+  @override
+  String communityWorksN(int n) {
+    return '$n 组';
+  }
+
+  @override
+  String get communityLoading => '正在连接社区绘集…';
+
+  @override
+  String get communitySearchHint => '搜标题 / 提示词 / 作者,逗号分隔';
+
+  @override
+  String get communitySortLatest => '最新公开';
+
+  @override
+  String get communitySortLikes => '最多喜欢';
+
+  @override
+  String get communitySortFeatured => '本周精选';
+
+  @override
+  String get communitySortRandom => '随机刷图';
+
+  @override
+  String get communityFilter => '筛选';
+
+  @override
+  String get communityParamsAndModel => '参数与模型';
+
+  @override
+  String get communityParamsOnly => '仅看含原图参数';
+
+  @override
+  String get communityArtists => '常见画师';
+
+  @override
+  String get communityCreators => '活跃创作者';
+
+  @override
+  String get communityClearFilters => '清除筛选';
+
+  @override
+  String get communityTodayPick => '今日共创精选';
+
+  @override
+  String get communityParamsBadge => '参数';
+
+  @override
+  String get communityHasParams => '原图含生成参数';
+
+  @override
+  String get communityBreakdown => '拆解与原图';
+
+  @override
+  String get communityDetails => '查看详情';
+
+  @override
+  String get communityAnonymous => '匿名投稿';
+
+  @override
+  String get communityNoWeekly => '这周还没有精选作品';
+
+  @override
+  String get communityNoMatch => '没有符合条件的作品';
+
+  @override
+  String get communityRefreshFailed => '刷新失败,先显示刚才的';
+
+  @override
+  String get communityFilterHint => '筛选会和分类、搜索一起生效';
 }

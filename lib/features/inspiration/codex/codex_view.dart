@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +15,8 @@ import '../../../core/ui/scroll_memory.dart';
 import '../../generate/widgets/common.dart' show hintSnack;
 import 'codex_block.dart';
 import 'codex_card.dart';
+import 'codex_community.dart';
+import 'codex_community_view.dart';
 import 'codex_favorites.dart';
 import 'codex_masonry.dart';
 import 'codex_models.dart';
@@ -57,6 +60,73 @@ class _CodexViewState extends ConsumerState<CodexView>
   late final _scroll = MemoScrollController.keyed(
     () => 'inspiration.codex.${_viewId ?? ''}',
   );
+
+  // ---- 社区绘集(只在选中它时用得上;换走再回来原样保留) ----
+  CommunitySort _sort = CommunitySort.latest;
+  CommunityFilter _facets = const CommunityFilter();
+
+  /// 随机刷图的种子:每次选「随机刷图」、下拉刷新时换一个。
+  int _seed = 0;
+
+  /// 社区绘集不落盘,隔这么久再进来就重拉一遍(原站 30 秒)。
+  static const _communityStale = Duration(seconds: 30);
+
+  @override
+  void initState() {
+    super.initState();
+    // 画廊来源切走再切回来 = 这层重建:当时选的若是社区绘集,看看是否该重拉
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ref.read(selectedCodexProvider) == communityCodexId) {
+        _maybeRefreshCommunity();
+      }
+    });
+  }
+
+  void _maybeRefreshCommunity() {
+    final at = ref.read(codexDataProvider(communityCodexId)).value?.fetchedAt;
+    if (at != null && DateTime.now().difference(at) > _communityStale) {
+      ref.invalidate(codexDataProvider(communityCodexId));
+    }
+  }
+
+  /// 下拉刷新:重拉接口(随机刷图顺带换一批)。拉不到就留着刚才那份,
+  /// 提示一句 —— provider 出错时界面照旧显示旧数据(skipError)。
+  Future<void> _refreshCommunity() async {
+    if (_sort == CommunitySort.random) setState(_reseed);
+    ref.invalidate(codexDataProvider(communityCodexId));
+    try {
+      await ref.read(codexDataProvider(communityCodexId).future);
+    } catch (_) {
+      if (mounted) {
+        hintSnack(
+          context,
+          context.l10n.communityRefreshFailed,
+          icon: Icons.wifi_off_outlined,
+        );
+      }
+    }
+  }
+
+  void _reseed() => _seed = math.Random().nextInt(1 << 32);
+
+  /// 换排序 / 筛选:列表整批换了,回到顶上从头看(停在半截看到的是新顺序的中段)。
+  void _toTop() {
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  void _setSort(CommunitySort s) {
+    setState(() {
+      _sort = s;
+      if (s == CommunitySort.random) _reseed();
+    });
+    _toTop();
+  }
+
+  void _setFacets(CommunityFilter f) {
+    if (!mounted) return;
+    setState(() => _facets = f);
+    _toTop();
+  }
 
   /// 搜索框要能被程序清空(换法典时),所以不能是裸 TextField。
   final _searchCtrl = TextEditingController();
@@ -105,6 +175,20 @@ class _CodexViewState extends ConsumerState<CodexView>
       resolveSelectedCodex(index, ref.watch(selectedCodexProvider)).id;
 
   List<CodexEntry> _filtered(CodexData d, CodexBlock block) {
+    if (isCommunityCodex(d.meta.id)) {
+      return communityArrange(
+        [
+          for (final e in d.entries)
+            if (_underCat(e) &&
+                !block.hides(e.path) &&
+                _facets.accepts(e) &&
+                communityMatches(e, _search))
+              e,
+        ],
+        _sort,
+        seed: _seed,
+      );
+    }
     final q = _search.trim().toLowerCase();
     return d.onePerArtist([
       for (final e in d.entries)
@@ -154,6 +238,7 @@ class _CodexViewState extends ConsumerState<CodexView>
         _catPath = to?.cat ?? const [];
         _search = to?.search ?? '';
       });
+      if (next == communityCodexId) _maybeRefreshCommunity();
     });
     final indexAsync = ref.watch(codexIndexProvider);
     return indexAsync.when(
@@ -164,8 +249,9 @@ class _CodexViewState extends ConsumerState<CodexView>
       ),
       data: (index) {
         if (index.isEmpty) return _msg(context.l10n.noCodex);
-        final selId = _viewId = _resolveSelectedId(index);
-        final meta = index.firstWhere((m) => m.id == selId);
+        final books = codexBooksOf(index);
+        final selId = _viewId = _resolveSelectedId(books);
+        final meta = books.firstWhere((m) => m.id == selId);
         // 首次进入法典功能:读盘确认为「没读过」时弹一次说明。
         if (ref.watch(codexIntroProvider) == false) _maybeShowIntro();
         return _body(index, meta);
@@ -230,7 +316,9 @@ class _CodexViewState extends ConsumerState<CodexView>
             const LoadingIndicator(),
             const SizedBox(height: 12),
             Text(
-              context.l10n.loadingEntries(meta.entryCount),
+              isCommunityCodex(meta.id)
+                  ? context.l10n.communityLoading
+                  : context.l10n.loadingEntries(meta.entryCount),
               style: context.texts.bodySmall!.copyWith(
                 color: context.scheme.onSurfaceVariant,
               ),
@@ -255,18 +343,48 @@ class _CodexViewState extends ConsumerState<CodexView>
         final media =
             ref.watch(codexMediaProvider).value ?? CodexMedia.fallback;
         final entries = _filtered(d, block);
+        final community = isCommunityCodex(meta.id);
+        // 今日共创精选:只在「最新公开、没分类没筛选没搜索」时挂在最上面(同原站)
+        final spotlight =
+            community &&
+                _sort == CommunitySort.latest &&
+                !_facets.active &&
+                _search.trim().isEmpty &&
+                _catPath.isEmpty
+            ? communitySpotlight(d.entries, DateTime.now())
+            : null;
         return Column(
           children: [
-            _searchRow(),
+            _searchRow(community: community),
+            if (community)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(_edge, 8, _edge, 0),
+                // 宽屏不铺满:四段各占四分之一屏,按钮被拉成长条
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: CommunitySortBar(value: _sort, onChanged: _setSort),
+                  ),
+                ),
+              ),
             _filterBar(d, meta, media, entries, block),
             Expanded(
               child: entries.isEmpty
-                  ? _msg(
-                      _search.isNotEmpty
-                          ? context.l10n.noMatchingEntries
-                          : context.l10n.noEntries,
-                    )
-                  : _grid(meta, media, entries),
+                  ? (community
+                        ? _communityEmpty()
+                        : _msg(
+                            _search.isNotEmpty
+                                ? context.l10n.noMatchingEntries
+                                : context.l10n.noEntries,
+                          ))
+                  : _grid(
+                      meta,
+                      media,
+                      entries,
+                      spotlight: spotlight,
+                      onRefresh: community ? _refreshCommunity : null,
+                    ),
             ),
           ],
         );
@@ -274,7 +392,7 @@ class _CodexViewState extends ConsumerState<CodexView>
     );
   }
 
-  Widget _searchRow() {
+  Widget _searchRow({bool community = false}) {
     // 选法典单独一行当标题,搜索框占满整行
     return Padding(
       padding: const EdgeInsets.fromLTRB(_edge, 4, _edge, 0),
@@ -291,7 +409,9 @@ class _CodexViewState extends ConsumerState<CodexView>
               textAlignVertical: TextAlignVertical.center,
               decoration: InputDecoration(
                 isDense: true,
-                hintText: context.l10n.searchTitlePromptHint,
+                hintText: community
+                    ? context.l10n.communitySearchHint
+                    : context.l10n.searchTitlePromptHint,
                 prefixIcon: const Icon(Icons.search, size: 20),
                 prefixIconConstraints: const BoxConstraints(
                   minWidth: 40,
@@ -335,6 +455,18 @@ class _CodexViewState extends ConsumerState<CodexView>
                   )
                 : const SizedBox.shrink(),
           ),
+          if (isCommunityCodex(meta.id)) ...[
+            CommunityFilterButton(
+              count: _facets.count,
+              onTap: () => showCommunityFilterSheet(
+                context,
+                entries: d.entries,
+                value: _facets,
+                onChanged: _setFacets,
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
           _favButton(),
           const SizedBox(width: 8),
           _randomButton(meta, media, entries),
@@ -516,54 +648,121 @@ class _CodexViewState extends ConsumerState<CodexView>
 
   /// 瀑布流。几何见 [CodexMasonryLayout];捏合与过渡只重建 pinchBuilder 里那一块,
   /// 上面的筛选(上万条逐条比对)不跟着每帧重跑。
-  Widget _grid(CodexMeta meta, CodexMedia media, List<CodexEntry> entries) =>
-      pinchLayer(
-        child: FastScrollHandle(
-          child: pinchBuilder((_) {
-            // 例图按落定列数下的列宽解码(gridColumns 在换档过渡中是起点那一档)
-            final cols = gridColumns;
-            final decodeW =
-                (MediaQuery.sizeOf(context).width -
-                    _edge * 2 -
-                    _gap * (cols - 1)) /
-                cols;
-            return CustomScrollView(
-              key: ValueKey(meta.id), // 换法典即换一份列表,从那部的滚动账上落位
-              controller: _scroll,
-              physics: pinchPhysics(const AlwaysScrollableScrollPhysics()),
-              slivers: [
-                // 顶部不留边:筛选行自带下外边距,再留一道就叠出双倍空隙
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(_edge, 0, _edge, _gap),
-                  sliver: SliverGrid(
-                    gridDelegate: zoomGridDelegate(
-                      (n) => _masonry.delegate(entries, n),
-                    ),
-                    delegate: SliverChildBuilderDelegate(
-                      (_, i) => CodexCard(
-                        codex: meta,
-                        entry: entries[i],
-                        media: media,
-                        decodeWidth: decodeW,
-                        // 详情页左右滑动就在当前筛选出的这一整批里翻
-                        onTap: () => showCodexDetailSheet(
-                          context,
-                          meta,
-                          media,
-                          entries: entries,
-                          index: i,
-                        ),
-                      ),
-                      childCount: entries.length,
-                    ),
+  Widget _grid(
+    CodexMeta meta,
+    CodexMedia media,
+    List<CodexEntry> entries, {
+    CodexEntry? spotlight,
+    Future<void> Function()? onRefresh,
+  }) => pinchLayer(
+    child: FastScrollHandle(
+      child: pinchBuilder((_) {
+        // 例图按落定列数下的列宽解码(gridColumns 在换档过渡中是起点那一档)
+        final cols = gridColumns;
+        final decodeW =
+            (MediaQuery.sizeOf(context).width - _edge * 2 - _gap * (cols - 1)) /
+            cols;
+        final view = CustomScrollView(
+          key: ValueKey(meta.id), // 换法典即换一份列表,从那部的滚动账上落位
+          controller: _scroll,
+          physics: pinchPhysics(const AlwaysScrollableScrollPhysics()),
+          slivers: [
+            if (spotlight != null)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(_edge, 0, _edge, _gap),
+                sliver: SliverToBoxAdapter(
+                  child: CommunitySpotlightCard(
+                    codex: meta,
+                    entry: spotlight,
+                    media: media,
+                    onOpen: () {
+                      final i = entries.indexOf(spotlight);
+                      showCodexDetailSheet(
+                        context,
+                        meta,
+                        media,
+                        entries: i < 0 ? [spotlight] : entries,
+                        index: i < 0 ? 0 : i,
+                      );
+                    },
                   ),
                 ),
-                const SliverToBoxAdapter(child: SizedBox(height: 20)),
-              ],
-            );
-          }),
-        ),
-      );
+              ),
+            // 顶部不留边:筛选行自带下外边距,再留一道就叠出双倍空隙
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(_edge, 0, _edge, _gap),
+              sliver: SliverGrid(
+                gridDelegate: zoomGridDelegate(
+                  (n) => _masonry.delegate(entries, n),
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (_, i) => CodexCard(
+                    codex: meta,
+                    entry: entries[i],
+                    media: media,
+                    decodeWidth: decodeW,
+                    // 详情页左右滑动就在当前筛选出的这一整批里翻
+                    onTap: () => showCodexDetailSheet(
+                      context,
+                      meta,
+                      media,
+                      entries: entries,
+                      index: i,
+                    ),
+                  ),
+                  childCount: entries.length,
+                ),
+              ),
+            ),
+            const SliverToBoxAdapter(child: SizedBox(height: 20)),
+          ],
+        );
+        return onRefresh == null
+            ? view
+            : RefreshIndicator(onRefresh: onRefresh, child: view);
+      }),
+    ),
+  );
+
+  /// 社区绘集一条都没有:本周精选空着时说「这周还没有」;有筛选时给个一键清除。
+  Widget _communityEmpty() {
+    final scheme = context.scheme;
+    final filtered =
+        _facets.active || _catPath.isNotEmpty || _search.trim().isNotEmpty;
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          EmptyArt(
+            _sort == CommunitySort.featured && !filtered
+                ? Icons.auto_awesome_outlined
+                : Icons.filter_alt_off_outlined,
+            size: 80,
+          ),
+          const SizedBox(height: 16),
+          Text(
+            _sort == CommunitySort.featured && !filtered
+                ? context.l10n.communityNoWeekly
+                : context.l10n.communityNoMatch,
+            style: context.texts.bodyMedium!.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          if (_facets.active || _catPath.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            FilledButton.tonal(
+              onPressed: () => setState(() {
+                _facets = const CommunityFilter();
+                _catPath = const [];
+              }),
+              style: context.pageTonalStyle,
+              child: Text(context.l10n.communityClearFilters),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
   Widget _error(String text, VoidCallback onRetry) {
     final scheme = context.scheme;
@@ -625,7 +824,8 @@ CodexMeta resolveSelectedCodex(List<CodexMeta> index, String? sel) {
       if (m.id == sel) return m;
     }
   }
-  final sfw = index.where((m) => !m.nsfw);
+  // 默认不落在社区绘集上:它要现拉,也不是「一部法典」
+  final sfw = index.where((m) => !m.nsfw && !isCommunityCodex(m.id));
   return sfw.isNotEmpty ? sfw.first : index.first;
 }
 
@@ -639,11 +839,17 @@ class CodexPickerButton extends ConsumerWidget {
     final scheme = context.scheme;
     final index = ref.watch(codexIndexProvider).value;
     if (index == null || index.isEmpty) return const SizedBox(height: 40);
-    final meta = resolveSelectedCodex(index, ref.watch(selectedCodexProvider));
+    final books = codexBooksOf(index);
+    final meta = resolveSelectedCodex(books, ref.watch(selectedCodexProvider));
+    final community = isCommunityCodex(meta.id);
+    // 社区绘集的条数不在索引里,等数据回来再写;回来之前这里空着
+    final communityCount = community
+        ? ref.watch(codexDataProvider(communityCodexId)).value?.entries.length
+        : null;
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: () async {
-        final id = await showCodexPickerSheet(context, index, meta.id);
+        final id = await showCodexPickerSheet(context, books, meta.id);
         if (id != null) {
           ref.read(selectedCodexProvider.notifier).select(id);
         }
@@ -674,6 +880,14 @@ class CodexPickerButton extends ConsumerWidget {
                     const SizedBox(width: 6),
                     _miniTag(context, 'R18', scheme.error),
                   ],
+                  if (community) ...[
+                    const SizedBox(width: 6),
+                    _miniTag(
+                      context,
+                      context.l10n.communityLive,
+                      scheme.primary,
+                    ),
+                  ],
                   const SizedBox(width: 2),
                   Icon(
                     Icons.keyboard_arrow_down,
@@ -685,7 +899,11 @@ class CodexPickerButton extends ConsumerWidget {
             ),
             const SizedBox(width: 10),
             Text(
-              context.l10n.itemsN(meta.entryCount),
+              community
+                  ? (communityCount == null
+                        ? ''
+                        : context.l10n.communityWorksN(communityCount))
+                  : context.l10n.itemsN(meta.entryCount),
               style: context.texts.labelMedium!.copyWith(
                 color: scheme.onSurfaceVariant,
               ),

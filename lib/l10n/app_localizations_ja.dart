@@ -6768,4 +6768,81 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get vertexBadPrivateKey =>
       '認証情報 JSON の秘密鍵を読み取れません。鍵を再ダウンロードしてインポートし直してください';
+
+  @override
+  String get communityLive => 'ライブ';
+
+  @override
+  String get communityLiveFeed => 'リアルタイム投稿';
+
+  @override
+  String communityWorksN(int n) {
+    return '$n 組';
+  }
+
+  @override
+  String get communityLoading => 'コミュニティ作品集に接続中…';
+
+  @override
+  String get communitySearchHint => 'タイトル・プロンプト・投稿者(カンマ区切り)';
+
+  @override
+  String get communitySortLatest => '新着';
+
+  @override
+  String get communitySortLikes => '人気';
+
+  @override
+  String get communitySortFeatured => '今週のピック';
+
+  @override
+  String get communitySortRandom => 'シャッフル';
+
+  @override
+  String get communityFilter => '絞り込み';
+
+  @override
+  String get communityParamsAndModel => 'パラメータとモデル';
+
+  @override
+  String get communityParamsOnly => '生成パラメータ付きのみ';
+
+  @override
+  String get communityArtists => 'よく使われる絵師';
+
+  @override
+  String get communityCreators => 'アクティブな投稿者';
+
+  @override
+  String get communityClearFilters => '絞り込みを解除';
+
+  @override
+  String get communityTodayPick => '今日のコミュニティピック';
+
+  @override
+  String get communityParamsBadge => 'パラメータ';
+
+  @override
+  String get communityHasParams => '元画像に生成パラメータあり';
+
+  @override
+  String get communityBreakdown => '分解と元画像';
+
+  @override
+  String get communityDetails => '詳細を見る';
+
+  @override
+  String get communityAnonymous => '匿名投稿';
+
+  @override
+  String get communityNoWeekly => '今週のピックはまだありません';
+
+  @override
+  String get communityNoMatch => '条件に合う作品がありません';
+
+  @override
+  String get communityRefreshFailed => '更新に失敗しました。前回の一覧を表示しています';
+
+  @override
+  String get communityFilterHint => '絞り込みはカテゴリ・検索と組み合わせて適用されます';
 }

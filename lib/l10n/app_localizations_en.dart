@@ -7343,4 +7343,88 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get vertexBadPrivateKey =>
       'Couldn\'t read the private key in the credentials JSON. Download a new key and import it again';
+
+  @override
+  String get communityLive => 'Live';
+
+  @override
+  String get communityLiveFeed => 'Live submissions';
+
+  @override
+  String communityWorksN(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n sets',
+      one: '1 set',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get communityLoading => 'Connecting to the community gallery…';
+
+  @override
+  String get communitySearchHint => 'Title / prompt / author, comma-separated';
+
+  @override
+  String get communitySortLatest => 'Newest';
+
+  @override
+  String get communitySortLikes => 'Most liked';
+
+  @override
+  String get communitySortFeatured => 'This week\'s picks';
+
+  @override
+  String get communitySortRandom => 'Shuffle';
+
+  @override
+  String get communityFilter => 'Filter';
+
+  @override
+  String get communityParamsAndModel => 'Params & model';
+
+  @override
+  String get communityParamsOnly => 'Only with original params';
+
+  @override
+  String get communityArtists => 'Common artists';
+
+  @override
+  String get communityCreators => 'Active creators';
+
+  @override
+  String get communityClearFilters => 'Clear filters';
+
+  @override
+  String get communityTodayPick => 'Today\'s community pick';
+
+  @override
+  String get communityParamsBadge => 'Params';
+
+  @override
+  String get communityHasParams => 'Original has generation params';
+
+  @override
+  String get communityBreakdown => 'Breakdown & original';
+
+  @override
+  String get communityDetails => 'View details';
+
+  @override
+  String get communityAnonymous => 'Anonymous';
+
+  @override
+  String get communityNoWeekly => 'No picks this week yet';
+
+  @override
+  String get communityNoMatch => 'No works match';
+
+  @override
+  String get communityRefreshFailed =>
+      'Refresh failed, showing the previous list';
+
+  @override
+  String get communityFilterHint => 'Filters combine with category and search';
 }

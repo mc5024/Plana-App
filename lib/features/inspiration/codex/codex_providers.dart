@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'codex_community.dart';
 import 'codex_models.dart';
 import 'codex_service.dart';
 import 'codex_tag_zh.dart';
@@ -55,10 +56,16 @@ class CodexIndexNotifier extends AsyncNotifier<List<CodexMeta>> {
 
 /// 一部法典的完整数据(按 id)。只随这部的版本号重建;失败不自动重试(每次都是
 /// 整部重下,界面上有重试按钮)。
+///
+/// 社区绘集不走索引:直接拉原站接口,只在内存里(见 [CodexService.fetchCommunity]),
+/// 重拉靠界面 invalidate(下拉刷新、隔一阵再进来)。
 final codexDataProvider = FutureProvider.family<CodexData, String>((
   ref,
   id,
 ) async {
+  if (isCommunityCodex(id)) {
+    return ref.read(codexServiceProvider).fetchCommunity();
+  }
   await ref.watch(
     codexIndexProvider.selectAsync(
       (index) => index.where((m) => m.id == id).firstOrNull?.version,

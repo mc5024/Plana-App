@@ -8,6 +8,7 @@
 library;
 
 import '../../../l10n/l10n.dart';
+import 'codex_community.dart' show CommunityInfo;
 
 /// 图床配置(取自原站 data/media.json)。字段缺失时退回已知常量,
 /// 保证即使 media.json 拉不到也能出图。
@@ -208,10 +209,36 @@ class CodexMeta {
 }
 
 /// 词条的一张图(codex 多图词条用)。
+///
+/// 社区绘集的套图可以**逐图留参**:每张有自己的提示词 / 负面 / 角色段。
+/// 这三项非空时,翻到这张就按它的来(见 [CodexEntry.forImage]);
+/// 法典正文里的图一律不带。
 class CodexImage {
-  const CodexImage(this.path, this.original);
+  const CodexImage(
+    this.path,
+    this.original, {
+    this.tags,
+    this.negative,
+    this.characters,
+  });
   final String path;
   final String? original;
+  final String? tags;
+  final String? negative;
+  final List<CodexCharacter>? characters;
+
+  bool get hasOwnPrompt => tags != null || characters != null;
+
+  Map<String, dynamic> toJson() => {
+    'path': path,
+    'original': ?original,
+    'tags': ?tags,
+    'negative': ?negative,
+    if (characters != null)
+      'characterPrompts': [
+        for (final c in characters!) {'label': c.label, 'prompt': c.prompt},
+      ],
+  };
 }
 
 /// 词条自带的一个角色段(数据源里的 `characterPrompts[]`)。
@@ -267,6 +294,8 @@ class CodexEntry {
     this.isNew = false,
     this.images = const [],
     this.characters = const [],
+    this.negative = '',
+    this.community,
   });
 
   final String id;
@@ -274,6 +303,12 @@ class CodexEntry {
 
   /// 成品正向提示词(原样,含 `1.3::x::` / `{}` 等权重语法)。
   final String tags;
+
+  /// 负面提示词。法典正文不带(空串);社区绘集的投稿带。
+  final String negative;
+
+  /// 社区绘集投稿才有:署名、喜欢数、模型、画师等(见 codex_community.dart)。
+  final CommunityInfo? community;
 
   /// 分类路径(对应法典的 tree),末级即所属子类。
   final List<String> path;
@@ -307,6 +342,31 @@ class CodexEntry {
   bool get hasImage =>
       images.isNotEmpty || (image != null && image!.isNotEmpty);
 
+  /// 翻到第 [i] 张图时该看 / 该用的那份提示词:那张逐图留了参就换成它的,
+  /// 否则就是自己。复制、加入提示词、背面芯片都走它。
+  CodexEntry forImage(int i) {
+    if (i < 0 || i >= images.length) return this;
+    final im = images[i];
+    if (!im.hasOwnPrompt && im.negative == null) return this;
+    return CodexEntry(
+      id: id,
+      title: title,
+      tags: im.tags ?? tags,
+      path: path,
+      image: image,
+      original: original,
+      imageWidth: imageWidth,
+      imageHeight: imageHeight,
+      assetRev: assetRev,
+      assetCodexId: assetCodexId,
+      isNew: isNew,
+      images: images,
+      characters: im.characters ?? characters,
+      negative: im.negative ?? negative,
+      community: community,
+    );
+  }
+
   /// 封面宽高比(无尺寸时给个竖图默认,避免瀑布流塌成 0 高)。
   double get aspect {
     final w = imageWidth, h = imageHeight;
@@ -323,6 +383,13 @@ class CodexEntry {
             CodexImage(
               im['path'] as String,
               im['original'] is String ? im['original'] as String : null,
+              tags: im['tags'] is String ? im['tags'] as String : null,
+              negative: im['negative'] is String
+                  ? im['negative'] as String
+                  : null,
+              characters: im['characterPrompts'] is List
+                  ? _parseCharacters(im['characterPrompts'])
+                  : null,
             ),
           );
         }
@@ -348,19 +415,23 @@ class CodexEntry {
           : null,
       isNew: j['isNew'] == true,
       images: images,
-      characters: [
-        if (j['characterPrompts'] is List)
-          for (final c in j['characterPrompts'] as List)
-            if (c is Map &&
-                c['prompt'] is String &&
-                (c['prompt'] as String).trim().isNotEmpty)
-              CodexCharacter(
-                c['label'] is String ? c['label'] as String : '',
-                c['prompt'] as String,
-              ),
-      ],
+      characters: _parseCharacters(j['characterPrompts']),
+      negative: j['negative'] is String ? j['negative'] as String : '',
+      community: CommunityInfo.fromJson(j['community']),
     );
   }
+
+  static List<CodexCharacter> _parseCharacters(Object? v) => [
+    if (v is List)
+      for (final c in v)
+        if (c is Map &&
+            c['prompt'] is String &&
+            (c['prompt'] as String).trim().isNotEmpty)
+          CodexCharacter(
+            c['label'] is String ? c['label'] as String : '',
+            c['prompt'] as String,
+          ),
+  ];
 
   CodexEntry copyWith({String? title, List<String>? path}) => CodexEntry(
     id: id,
@@ -376,6 +447,8 @@ class CodexEntry {
     isNew: isNew,
     images: images,
     characters: characters,
+    negative: negative,
+    community: community,
   );
 
   /// 回写(收藏夹存词条快照用)。只落非空字段:收藏文件里几百条,
@@ -392,16 +465,14 @@ class CodexEntry {
     if (assetRev != null) 'assetRev': assetRev,
     if (assetCodexId != null) 'assetCodexId': assetCodexId,
     if (isNew) 'isNew': true,
-    if (images.isNotEmpty)
-      'images': [
-        for (final im in images)
-          {'path': im.path, if (im.original != null) 'original': im.original},
-      ],
+    if (images.isNotEmpty) 'images': [for (final im in images) im.toJson()],
     // 收藏夹存的是快照:漏了这个,收藏过的多角色词条打开会缺主体
     if (characters.isNotEmpty)
       'characterPrompts': [
         for (final c in characters) {'label': c.label, 'prompt': c.prompt},
       ],
+    if (negative.isNotEmpty) 'negative': negative,
+    if (community != null) 'community': community!.toJson(),
   };
 }
 
@@ -412,7 +483,11 @@ class CodexData {
     required this.entries,
     this.tree = const [],
     this.specimens = const {},
+    this.fetchedAt,
   });
+
+  /// 拉到这份数据的时刻。只有社区绘集记(它不落盘,过一阵进来要重拉)。
+  final DateTime? fetchedAt;
 
   final CodexMeta meta;
   final List<CodexEntry> entries;

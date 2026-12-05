@@ -40,7 +40,7 @@
 - **素材库** 灵感库按角色 / 画风 / 场景归类存储并可生成预览图;Vibe 库支持 `.naiv4vibe` 导入导出与逐模型编码管理;
   角色参考图库留存用过的参考图
 
-- **法典图鉴** 可浏览社区整理的提示词、画师串与合集,一键加入创作页
+- **法典图鉴** 可浏览社区整理的提示词、画师串与合集,一键加入创作页;选法典里还有「社区绘集」实时投稿广场,能按最新 / 最多喜欢 / 本周精选 / 随机刷,按分类、模型、画师、创作者筛,原图带生成参数可直接导入
 
 - **用量统计** 本机按天记账,统计张数与消耗点数,提供趋势图与当日明细
 
@@ -152,7 +152,7 @@ NAI 5 载荷契约、Argon2id 派生均由参考向量钉住,改动对不上即�
 | [Auto-NovelAI-Refactor](https://github.com/zhulinyv/Auto-NovelAI-Refactor) · zhulinyv | 离线补全词库(`assets/danbooru.tsv`,随包分发)的标签表、热度、类目与中文译名,取自其 `danbooru_tags_full_zh.csv`(GPL-3.0) |
 | [DanbooruSearchOnline](https://github.com/SuzumiyaAkizuki/DanbooruSearchOnline) · SuzumiyaAkizuki | 补全的在线中文语义搜词(直接问其 [Hugging Face 实例](https://huggingface.co/spaces/SAkizuki/DanbooruSearch),后端代理兜底)、译名与一句话简介;离线词库的中文同义叫法(`assets/danbooru_zh.tsv`,随包分发)也取自其建库产物(GPL-3.0) |
 | [pypinyin](https://github.com/mozillazg/python-pinyin) · mozillazg | 拼音联想的汉字常用读音(`assets/zh_pinyin.tsv`,随包分发)(MIT) |
-| [quicktagcloud](https://novelai.quicktagcloud.com/) | 法典图鉴的全部数据(词条 / 画师串 / 合集 / 例图)。只读接入,数据不随包分发,本应用不修改也不发布法典内容,所有内容归原作者所有 |
+| [quicktagcloud](https://novelai.quicktagcloud.com/) | 法典图鉴的全部数据(词条 / 画师串 / 合集 / 例图)与社区绘集的公开投稿(实时读取、不落盘)。只读接入,数据不随包分发,本应用不修改也不发布法典内容,所有内容归原作者所有 |
 | [@huggingface/tokenizers](https://github.com/huggingface/tokenizers) | T5 分词器移植的参照实现 |
 | [nai5-prompting](https://github.com/Miint-Sunny/nai5-prompting) · Miint-Sunny | AI 助手预设的漫画部分(`assets/prompts/nai5.json`,随包分发)(GPL-3.0) |
 | [anime_censor_detection](https://huggingface.co/deepghs/anime_censor_detection) · deepghs | 自动打码的检测模型(`assets/models/censor_n.mlpackage`,随包分发),即其 `censor_detect_v1.0_n`,本项目只把权重转成了 Core ML(MIT) |
