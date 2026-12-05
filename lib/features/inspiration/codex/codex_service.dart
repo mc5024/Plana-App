@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../../core/store/atomic_file.dart';
 import 'codex_artist_styles.dart';
+import 'codex_community.dart';
 import 'codex_models.dart';
 import 'codex_tag_zh.dart';
 import '../../../l10n/l10n.dart';
@@ -273,6 +274,23 @@ class CodexService {
     if (meta.version.isEmpty) return null;
     return '${meta.id}@${_safeName(meta.version)}.json';
   }
+
+  /// 社区绘集(原站 `api/community`):一次拉全部已审核投稿,解析放 isolate。
+  /// **不落盘、不回落副本** —— 原站特意如此:下架的作品不能被旧数据补回来。
+  /// 拉不到就抛,界面给重试。
+  Future<CodexData> fetchCommunity() async {
+    final raw = await _get(communityApiUrl, deadline: _communityTimeout);
+    final data = await compute(communityParsePayload, raw);
+    return CodexData(
+      meta: data.meta,
+      entries: data.entries,
+      tree: data.tree,
+      fetchedAt: DateTime.now(),
+    );
+  }
+
+  /// 社区绘集整包 400KB 上下;原站前端等 12 秒,这里多给一点慢线路余量。
+  static const _communityTimeout = Duration(seconds: 20);
 
   /// 原站的 tag 中文对照(`data/tag_zh/<name>.json`,name = `core` 或法典 id)。
   /// 按 [stamp](见 [codexIndexStamp])落盘到 `codex_cache/tag_zh/`,戳不变即命中

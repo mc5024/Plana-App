@@ -4,6 +4,8 @@ import '../../../core/net/remote_image.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/fade_in_once.dart';
 import '../../../core/ui/press_scale.dart';
+import 'codex_community_view.dart'
+    show communityCardBadges, communityCardByline;
 import 'codex_models.dart';
 
 /// 法典的共用卡片与图片渐显。
@@ -64,6 +66,10 @@ class CodexCard extends StatelessWidget {
     final scheme = context.scheme;
     final url = codexImageUrl(codex, entry, media);
     final aspect = fixedAspect ?? (entry.aspect <= 0 ? 0.75 : entry.aspect);
+    final community = entry.community;
+    final badges = community == null
+        ? const <Widget>[]
+        : communityCardBadges(context, community);
     // 例图盖住了 InkWell 的按压高亮,靠按下微缩给手感
     return PressScale(
       child: Material(
@@ -109,17 +115,46 @@ class CodexCard extends StatelessWidget {
                         ],
                       ),
                     ),
-                    child: Text(
-                      entry.title,
-                      maxLines: compact ? 1 : 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: compact ? 11.5 : 12.5,
-                        height: 1.25,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          entry.title,
+                          // 社区投稿下面还有一行署名,标题让出一行
+                          maxLines: compact || community != null ? 1 : 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: compact ? 11.5 : 12.5,
+                            height: 1.25,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                        if (community != null && !compact)
+                          Text(
+                            communityCardByline(context, community),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              height: 1.3,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white.withValues(alpha: .78),
+                            ),
+                          ),
+                      ],
                     ),
+                  ),
+                ),
+              if (badges.isNotEmpty)
+                Positioned(
+                  left: 7,
+                  top: 7,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 4,
+                    children: badges,
                   ),
                 ),
               if (entry.isNew)

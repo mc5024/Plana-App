@@ -11811,6 +11811,156 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'凭据 JSON 里的私钥读不出来,重新下载一份密钥再导入'**
   String get vertexBadPrivateKey;
+
+  /// No description provided for @communityLive.
+  ///
+  /// In zh, this message translates to:
+  /// **'实时'**
+  String get communityLive;
+
+  /// No description provided for @communityLiveFeed.
+  ///
+  /// In zh, this message translates to:
+  /// **'实时投稿'**
+  String get communityLiveFeed;
+
+  /// No description provided for @communityWorksN.
+  ///
+  /// In zh, this message translates to:
+  /// **'{n} 组'**
+  String communityWorksN(int n);
+
+  /// No description provided for @communityLoading.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在连接社区绘集…'**
+  String get communityLoading;
+
+  /// No description provided for @communitySearchHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'搜标题 / 提示词 / 作者,逗号分隔'**
+  String get communitySearchHint;
+
+  /// No description provided for @communitySortLatest.
+  ///
+  /// In zh, this message translates to:
+  /// **'最新公开'**
+  String get communitySortLatest;
+
+  /// No description provided for @communitySortLikes.
+  ///
+  /// In zh, this message translates to:
+  /// **'最多喜欢'**
+  String get communitySortLikes;
+
+  /// No description provided for @communitySortFeatured.
+  ///
+  /// In zh, this message translates to:
+  /// **'本周精选'**
+  String get communitySortFeatured;
+
+  /// No description provided for @communitySortRandom.
+  ///
+  /// In zh, this message translates to:
+  /// **'随机刷图'**
+  String get communitySortRandom;
+
+  /// No description provided for @communityFilter.
+  ///
+  /// In zh, this message translates to:
+  /// **'筛选'**
+  String get communityFilter;
+
+  /// No description provided for @communityParamsAndModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'参数与模型'**
+  String get communityParamsAndModel;
+
+  /// No description provided for @communityParamsOnly.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅看含原图参数'**
+  String get communityParamsOnly;
+
+  /// No description provided for @communityArtists.
+  ///
+  /// In zh, this message translates to:
+  /// **'常见画师'**
+  String get communityArtists;
+
+  /// No description provided for @communityCreators.
+  ///
+  /// In zh, this message translates to:
+  /// **'活跃创作者'**
+  String get communityCreators;
+
+  /// No description provided for @communityClearFilters.
+  ///
+  /// In zh, this message translates to:
+  /// **'清除筛选'**
+  String get communityClearFilters;
+
+  /// No description provided for @communityTodayPick.
+  ///
+  /// In zh, this message translates to:
+  /// **'今日共创精选'**
+  String get communityTodayPick;
+
+  /// No description provided for @communityParamsBadge.
+  ///
+  /// In zh, this message translates to:
+  /// **'参数'**
+  String get communityParamsBadge;
+
+  /// No description provided for @communityHasParams.
+  ///
+  /// In zh, this message translates to:
+  /// **'原图含生成参数'**
+  String get communityHasParams;
+
+  /// No description provided for @communityBreakdown.
+  ///
+  /// In zh, this message translates to:
+  /// **'拆解与原图'**
+  String get communityBreakdown;
+
+  /// No description provided for @communityDetails.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看详情'**
+  String get communityDetails;
+
+  /// No description provided for @communityAnonymous.
+  ///
+  /// In zh, this message translates to:
+  /// **'匿名投稿'**
+  String get communityAnonymous;
+
+  /// No description provided for @communityNoWeekly.
+  ///
+  /// In zh, this message translates to:
+  /// **'这周还没有精选作品'**
+  String get communityNoWeekly;
+
+  /// No description provided for @communityNoMatch.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有符合条件的作品'**
+  String get communityNoMatch;
+
+  /// No description provided for @communityRefreshFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'刷新失败,先显示刚才的'**
+  String get communityRefreshFailed;
+
+  /// No description provided for @communityFilterHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'筛选会和分类、搜索一起生效'**
+  String get communityFilterHint;
 }
 
 class _AppLocalizationsDelegate

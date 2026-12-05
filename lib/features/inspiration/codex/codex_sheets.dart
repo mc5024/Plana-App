@@ -29,6 +29,8 @@ import '../widgets/prompt_chips.dart';
 import 'codex_block.dart';
 import 'codex_card.dart';
 import 'codex_char_split.dart';
+import 'codex_community.dart';
+import 'codex_community_view.dart' show communityCardByline;
 import 'codex_favorites.dart';
 import 'codex_models.dart';
 import 'codex_providers.dart';
@@ -537,7 +539,15 @@ class _DetailSheetState extends ConsumerState<_DetailSheet>
                                 if (e.path.isNotEmpty) ...[
                                   const SizedBox(height: 3),
                                   Text(
-                                    e.path.join(' / '),
+                                    // 社区投稿:分类后面接署名与喜欢数
+                                    [
+                                      e.path.join(' / '),
+                                      if (e.community != null)
+                                        communityCardByline(
+                                          context,
+                                          e.community!,
+                                        ),
+                                    ].join(' · '),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: context.texts.labelSmall!.copyWith(
@@ -610,6 +620,8 @@ class _DetailSheetState extends ConsumerState<_DetailSheet>
   /// 底部常驻操作条:随机模式头上多一枚整宽的「继续抽」;顶部一道细线与滚动
   /// 区分隔。钉在 SafeArea 内,按钮永远露在系统栏之上,不被长内容挤出屏幕。
   Widget _bottomActions(ColorScheme scheme, CodexEntry e, bool canReroll) {
+    // 套图逐图留参:复制和加入提示词跟着当前这张走(收藏仍记整条)
+    final shown = e.forImage(_imgPage);
     return Container(
       decoration: BoxDecoration(
         border: Border(
@@ -639,13 +651,13 @@ class _DetailSheetState extends ConsumerState<_DetailSheet>
                 children: [
                   _favButton(scheme, e),
                   const SizedBox(width: 8),
-                  _copyButton(e),
+                  _copyButton(shown),
                   const SizedBox(width: 8),
                   // 2:3 差不多就是「导入」与「加入提示词」各自最小宽之比;
                   // 五五开等于把富余全给短的那枚,长的先换行
                   Expanded(flex: 2, child: _importButton(icons: icons)),
                   const SizedBox(width: 8),
-                  Expanded(flex: 3, child: _addButton(e, icons: icons)),
+                  Expanded(flex: 3, child: _addButton(shown, icons: icons)),
                 ],
               );
             },
@@ -995,7 +1007,7 @@ class _CodexHeroImagesState extends ConsumerState<_CodexHeroImages>
 
   // 背面展示的是**整条**内容:tags 只是公共部分,多角色词条的主体在
   // characterPrompts 里(全站 8091 条带它,其中 401 条 tags 是空的)。
-  String get _prompt => widget.entry.fullText;
+  String get _prompt => widget.entry.forImage(widget.page).fullText;
 
   int get _imgCount => widget.entry.images.isNotEmpty
       ? widget.entry.images.length
@@ -1428,7 +1440,7 @@ class _CodexHeroImagesState extends ConsumerState<_CodexHeroImages>
   /// 点它就是点卡片,照样翻回去。
   Widget _promptFace() => _PromptFace(
     codexId: widget.codex.id,
-    entry: widget.entry,
+    entry: widget.entry.forImage(widget.page),
     bgUrl: _imgCount == 0
         ? null
         : codexImageItemUrl(
@@ -1715,6 +1727,10 @@ List<PromptSection> _codexPromptSections(CodexEntry e) {
       parts.add((label: null, body: e.tags));
     }
   }
+  // 社区投稿带负面:拆解里一并列出(法典正文没有这段)
+  if (e.negative.trim().isNotEmpty) {
+    parts.add((label: l10nNow.negativeShort, body: e.negative));
+  }
   return parts;
 }
 
@@ -1755,7 +1771,11 @@ class _PickerSheet extends ConsumerWidget {
               ],
             ),
           ),
-          for (final m in index) ...[
+          // 社区绘集排最前:它是「另一种看法」(实时投稿广场),不混在各部法典中间
+          for (final m in [
+            ...index.where((m) => isCommunityCodex(m.id)),
+            ...index.where((m) => !isCommunityCodex(m.id)),
+          ]) ...[
             _codexTile(context, ref, m, m.id == current),
             const SizedBox(height: 8),
           ],
@@ -1803,7 +1823,14 @@ class _PickerSheet extends ConsumerWidget {
                             ),
                           ),
                         ),
-                        if (m.type.label.isNotEmpty) ...[
+                        if (isCommunityCodex(m.id)) ...[
+                          const SizedBox(width: 6),
+                          _tag(
+                            context,
+                            context.l10n.communityLive,
+                            solid ? scheme.onPrimary : scheme.primary,
+                          ),
+                        ] else if (m.type.label.isNotEmpty) ...[
                           const SizedBox(width: 6),
                           _tag(
                             context,
@@ -1824,7 +1851,7 @@ class _PickerSheet extends ConsumerWidget {
                     const SizedBox(height: 2),
                     Text(
                       '${m.author.isNotEmpty ? '${m.author} · ' : ''}'
-                      '${context.l10n.itemsN(m.entryCount)}',
+                      '${isCommunityCodex(m.id) ? context.l10n.communityLiveFeed : context.l10n.itemsN(m.entryCount)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: context.texts.labelSmall!.copyWith(
@@ -1883,6 +1910,7 @@ class _FavoritesSheet extends ConsumerWidget {
   /// 索引里找不到(法典下架 / 换了 id)时给个占位 meta:图可能加载不出,
   /// 但至少不会让那几条收藏凭空从列表里消失。
   CodexMeta _metaOf(List<CodexMeta> index, String id) {
+    if (isCommunityCodex(id)) return communityCodexMeta;
     for (final m in index) {
       if (m.id == id) return m;
     }
