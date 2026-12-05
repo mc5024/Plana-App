@@ -83,6 +83,8 @@ class CommunityInfo {
     this.author = '',
     this.authorUid,
     this.authorUrl = '',
+    this.avatar = '',
+    this.avatarPreset = '',
     this.note = '',
     this.models = const [],
     this.artists = const [],
@@ -100,6 +102,12 @@ class CommunityInfo {
   /// 站内账号(新投稿才有);老投稿只有署名。
   final int? authorUid;
   final String authorUrl;
+
+  /// 头像图的绝对地址;空 = 没传头像。
+  final String avatar;
+
+  /// 没传图时原站给的配色预设(如 `accent`);空 = 没有。
+  final String avatarPreset;
 
   /// 投稿说明。
   final String note;
@@ -146,6 +154,8 @@ class CommunityInfo {
     if (author.isNotEmpty) 'author': author,
     'authorUid': ?authorUid,
     if (authorUrl.isNotEmpty) 'authorUrl': authorUrl,
+    if (avatar.isNotEmpty) 'avatar': avatar,
+    if (avatarPreset.isNotEmpty) 'avatarPreset': avatarPreset,
     if (note.isNotEmpty) 'note': note,
     if (models.isNotEmpty) 'models': models,
     if (artists.isNotEmpty) 'artists': artists,
@@ -170,6 +180,10 @@ class CommunityInfo {
       author: j['author'] is String ? j['author'] as String : '',
       authorUid: j['authorUid'] is int ? j['authorUid'] as int : null,
       authorUrl: j['authorUrl'] is String ? j['authorUrl'] as String : '',
+      avatar: j['avatar'] is String ? j['avatar'] as String : '',
+      avatarPreset: j['avatarPreset'] is String
+          ? j['avatarPreset'] as String
+          : '',
       note: j['note'] is String ? j['note'] as String : '',
       models: strs(j['models']),
       artists: strs(j['artists']),
@@ -370,6 +384,7 @@ CodexEntry? _entry(String id, Map s) {
       ...communityPromptArtists(t),
   };
   final uid = s['authorUid'];
+  final avatar = s['authorAvatar'] is Map ? s['authorAvatar'] as Map : null;
   int ms(Object? v) => v is num ? v.toInt() : 0;
   final published = ms(s['firstPublishedAt']) > 0
       ? ms(s['firstPublishedAt'])
@@ -395,6 +410,12 @@ CodexEntry? _entry(String id, Map s) {
       author: _str(s['submitter']).trim(),
       authorUid: uid is int && uid > 0 ? uid : null,
       authorUrl: _safeHttpUrl(_str(s['authorUrl'])),
+      avatar: avatar?['kind'] == 'image'
+          ? communityMediaUrl(avatar?['src'])
+          : '',
+      avatarPreset: avatar?['kind'] == 'preset'
+          ? _str(avatar?['preset']).trim()
+          : '',
       note: _str(s['comment']).trim(),
       models: models.toSet().toList(),
       artists: artists.toList(),
@@ -667,5 +688,35 @@ List<({String value, String label, int count})> communityFacet(
   return [
     for (final kv in list.take(limit))
       (value: kv.key, label: labels[kv.key]!, count: kv.value),
+  ];
+}
+
+/// 活跃创作者:按投稿数从多到少(同数按名字),匿名的不算。头像取这一批里
+/// 第一次碰到的那条(接口按时间新的在前,就是最近一次投稿用的头像)。
+List<({String key, String name, String avatar, String preset, int count})>
+communityCreators(List<CodexEntry> entries, {int limit = 12}) {
+  final counts = <String, int>{};
+  final first = <String, CommunityInfo>{};
+  for (final e in entries) {
+    final c = e.community;
+    if (c == null || c.author.isEmpty) continue;
+    final k = c.authorKey;
+    counts[k] = (counts[k] ?? 0) + 1;
+    first.putIfAbsent(k, () => c);
+  }
+  final keys = counts.keys.toList()
+    ..sort((a, b) {
+      final d = counts[b]! - counts[a]!;
+      return d != 0 ? d : first[a]!.author.compareTo(first[b]!.author);
+    });
+  return [
+    for (final k in keys.take(limit))
+      (
+        key: k,
+        name: first[k]!.author,
+        avatar: first[k]!.avatar,
+        preset: first[k]!.avatarPreset,
+        count: counts[k]!,
+      ),
   ];
 }

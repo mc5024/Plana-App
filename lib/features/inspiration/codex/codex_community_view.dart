@@ -1,21 +1,16 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../../core/util/haptics.dart';
-import '../../../core/net/remote_image.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/app_modals.dart';
-import '../../../core/ui/expressive/button_group.dart';
-import '../../../core/ui/fade_in_once.dart';
-import '../../../core/ui/press_scale.dart';
 import '../../../l10n/l10n.dart';
-import '../../generate/widgets/common.dart' show hintSnack;
 import 'codex_community.dart';
 import 'codex_models.dart';
 
-/// 社区绘集在法典浏览器里多出来的几件:流式排序条、筛选弹层、今日共创精选。
-/// 数据与算法在 codex_community.dart,这里只管长相。
+/// 社区绘集在法典浏览器里多出来的几件:排序文案、筛选弹层、筛选胶囊、角标。
+/// 数据与算法在 codex_community.dart;首页版式(精选大图、创作者、卡片)在
+/// codex_community_home.dart。
 
 String communitySortLabel(BuildContext context, CommunitySort s) => switch (s) {
   CommunitySort.latest => context.l10n.communitySortLatest,
@@ -23,36 +18,6 @@ String communitySortLabel(BuildContext context, CommunitySort s) => switch (s) {
   CommunitySort.featured => context.l10n.communitySortFeatured,
   CommunitySort.random => context.l10n.communitySortRandom,
 };
-
-/// 流式排序:最新公开 / 最多喜欢 / 本周精选 / 随机刷图,整行等分。
-class CommunitySortBar extends StatelessWidget {
-  const CommunitySortBar({
-    super.key,
-    required this.value,
-    required this.onChanged,
-  });
-
-  final CommunitySort value;
-  final ValueChanged<CommunitySort> onChanged;
-
-  @override
-  Widget build(BuildContext context) => ButtonGroup<CommunitySort>(
-    expandedInsets: EdgeInsets.zero,
-    segments: [
-      for (final s in CommunitySort.values)
-        ButtonSegment(
-          value: s,
-          label: Text(
-            communitySortLabel(context, s),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-    ],
-    selected: {value},
-    onSelectionChanged: (v) => onChanged(v.first),
-  );
-}
 
 // ---- 筛选弹层 ----
 
@@ -253,217 +218,6 @@ class _FilterSheetState extends State<_FilterSheet> {
       ),
     );
   }
-}
-
-// ---- 今日共创精选 ----
-
-/// 瀑布流顶上的精选横幅:封面 + 标题 + 提示词摘要 + 复制 / 拆解。
-/// 只在「最新公开、没筛选没搜索」时出现(同原站),一天轮换一张。
-class CommunitySpotlightCard extends StatelessWidget {
-  const CommunitySpotlightCard({
-    super.key,
-    required this.codex,
-    required this.entry,
-    required this.media,
-    required this.onOpen,
-  });
-
-  final CodexMeta codex;
-  final CodexEntry entry;
-  final CodexMedia media;
-  final VoidCallback onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = context.scheme;
-    final l10n = context.l10n;
-    final c = entry.community;
-    final url = codexImageUrl(codex, entry, media);
-    final wide = MediaQuery.sizeOf(context).width >= 600;
-    final thumbW = wide ? 150.0 : 104.0;
-    final features = [
-      if (c != null && c.models.isNotEmpty) c.models.first,
-      if (c?.verified ?? false) l10n.communityHasParams,
-    ];
-    final copy = FilledButton.tonal(
-      onPressed: () async {
-        await Clipboard.setData(ClipboardData(text: entry.fullText));
-        if (context.mounted) {
-          hintSnack(context, l10n.promptCopied, icon: Icons.copy);
-        }
-      },
-      style: _pill,
-      child: Text(l10n.copyPrompt, maxLines: 1),
-    );
-    final open = FilledButton(
-      onPressed: onOpen,
-      style: _pill,
-      child: Text(
-        (c?.verified ?? false)
-            ? l10n.communityBreakdown
-            : l10n.communityDetails,
-        maxLines: 1,
-      ),
-    );
-    return PressScale(
-      child: Material(
-        color: scheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(18),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onOpen,
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: scheme.primary.withValues(alpha: .35),
-                width: 1.2,
-              ),
-            ),
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: SizedBox(
-                    width: thumbW,
-                    child: AspectRatio(
-                      aspectRatio: entry.aspect.clamp(.6, 1.2),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          ColoredBox(color: scheme.surfaceContainerHighest),
-                          if (url != null)
-                            FadeInOnce(
-                              source: url,
-                              builder: (_, frame) => RemoteImage(
-                                url,
-                                fit: BoxFit.cover,
-                                decodeWidth: thumbW,
-                                frameBuilder: frame,
-                                errorBuilder: (_, _, _) =>
-                                    const SizedBox.shrink(),
-                              ),
-                            ),
-                          Positioned(
-                            left: 6,
-                            top: 6,
-                            child: _pillTag(
-                              context,
-                              '★',
-                              scheme.primary,
-                              scheme.onPrimary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(
-                              text: l10n.communityTodayPick,
-                              style: TextStyle(
-                                color: scheme.primary,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            for (final f in features) TextSpan(text: ' · $f'),
-                          ],
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.texts.labelSmall!.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        entry.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.texts.titleLarge!.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.fromLTRB(9, 7, 9, 7),
-                        decoration: BoxDecoration(
-                          color: scheme.surfaceContainerHighest.withValues(
-                            alpha: .6,
-                          ),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          entry.tags.trim().isEmpty
-                              ? entry.fullText
-                              : entry.tags.trim(),
-                          maxLines: wide ? 3 : 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: mono(
-                            context,
-                            size: 11,
-                            weight: FontWeight.w500,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              (c?.author.isNotEmpty ?? false)
-                                  ? c!.author
-                                  : l10n.communityAnonymous,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.texts.labelMedium!.copyWith(
-                                color: scheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          if (wide) ...[copy, const SizedBox(width: 8), open],
-                        ],
-                      ),
-                      if (!wide) ...[
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(child: copy),
-                            const SizedBox(width: 8),
-                            Expanded(child: open),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  static const _pill = ButtonStyle(
-    minimumSize: WidgetStatePropertyAll(Size(0, 36)),
-    padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12)),
-    shape: WidgetStatePropertyAll(StadiumBorder()),
-    visualDensity: VisualDensity.compact,
-  );
 }
 
 Widget _pillTag(BuildContext context, String text, Color bg, Color fg) =>

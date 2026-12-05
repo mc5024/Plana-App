@@ -11896,6 +11896,12 @@ abstract class AppLocalizations {
   /// **'活跃创作者'**
   String get communityCreators;
 
+  /// No description provided for @communitySeeAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看全部'**
+  String get communitySeeAll;
+
   /// No description provided for @communityClearFilters.
   ///
   /// In zh, this message translates to:

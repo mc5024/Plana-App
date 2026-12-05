@@ -635,6 +635,7 @@ class RemoteImage extends StatelessWidget {
     this.url, {
     super.key,
     this.fit,
+    this.alignment = Alignment.center,
     this.width,
     this.height,
     this.decodeWidth,
@@ -648,6 +649,9 @@ class RemoteImage extends StatelessWidget {
 
   final String url;
   final BoxFit? fit;
+
+  /// 裁切时保留哪一侧(cover 裁瘦长竖图时偏上,人物的脸多在上半截)。
+  final AlignmentGeometry alignment;
   final double? width;
   final double? height;
 
@@ -674,6 +678,7 @@ class RemoteImage extends StatelessWidget {
           ? base
           : ResizeImage(base, width: cacheWidth, policy: ResizeImagePolicy.fit),
       fit: fit,
+      alignment: alignment,
       width: width,
       height: height,
       filterQuality: filterQuality,

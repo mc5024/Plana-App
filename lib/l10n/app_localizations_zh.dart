@@ -6809,6 +6809,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get communityCreators => '活跃创作者';
 
   @override
+  String get communitySeeAll => '查看全部';
+
+  @override
   String get communityClearFilters => '清除筛选';
 
   @override

@@ -6814,6 +6814,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get communityCreators => 'アクティブな投稿者';
 
   @override
+  String get communitySeeAll => 'すべて見る';
+
+  @override
   String get communityClearFilters => '絞り込みを解除';
 
   @override
