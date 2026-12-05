@@ -16,6 +16,7 @@ import '../../generate/widgets/common.dart' show hintSnack;
 import 'codex_block.dart';
 import 'codex_card.dart';
 import 'codex_community.dart';
+import 'codex_community_home.dart';
 import 'codex_community_view.dart';
 import 'codex_favorites.dart';
 import 'codex_masonry.dart';
@@ -41,6 +42,11 @@ const _gap = 10.0;
 /// 瀑布流默认列数;捏合可在 1 ~ 4 列之间换。偏好里与标签库四类同表,键 `codex`。
 const _kCols = 2;
 const _kColsKey = 'codex';
+
+/// 社区绘集的列数另记一份:卡片带图下文字、长图裁 3:4,和法典例图不是一个密度。
+/// 没捏过时按窗口宽给(手机 2 列,iPad 竖屏 4 列,横屏 5 ~ 6 列),最多 6 列。
+const _kCommunityColsKey = 'codex_community';
+const _kCommunityMaxCols = 6;
 
 class _CodexViewState extends ConsumerState<CodexView>
     with SingleTickerProviderStateMixin, PinchColumnsMixin {
@@ -141,27 +147,47 @@ class _CodexViewState extends ConsumerState<CodexView>
 
   // ---- 双指捏合改列数(见 PinchColumnsMixin) ----
 
+  /// 眼下的网格按社区绘集的版式排(列数另记、上限更高)。换法典时先改它再
+  /// [jumpGridColumns],夹取才按目标那边的上限。
+  late bool _communityGrid =
+      ref.read(selectedCodexProvider) == communityCodexId;
+
+  int _savedColumns(bool community) {
+    final prefs = ref.read(uiPrefsProvider).inspirationColumns;
+    if (!community) return prefs[_kColsKey] ?? _kCols;
+    final saved = prefs[_kCommunityColsKey];
+    if (saved != null) return saved;
+    // initState 里还拿不到 MediaQuery,直接问窗口
+    final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
+    final w = view == null
+        ? 0.0
+        : view.physicalSize.width / view.devicePixelRatio;
+    return (w / 200).floor().clamp(2, _kCommunityMaxCols);
+  }
+
   @override
-  int get initialGridColumns =>
-      ref.read(uiPrefsProvider).inspirationColumns[_kColsKey] ?? _kCols;
+  int get initialGridColumns => _savedColumns(_communityGrid);
 
   @override
   int get minGridColumns => 1;
 
   @override
-  int get maxGridColumns => 4;
+  int get maxGridColumns => _communityGrid ? _kCommunityMaxCols : 4;
 
   @override
   ScrollController get pinchScrollController => _scroll;
 
   @override
-  void onGridColumnsChanged(int cols) => ref
-      .read(uiPrefsProvider.notifier)
-      .patch(
-        (p) => p.copyWith(
-          inspirationColumns: {...p.inspirationColumns, _kColsKey: cols},
-        ),
-      );
+  void onGridColumnsChanged(int cols) {
+    final key = _communityGrid ? _kCommunityColsKey : _kColsKey;
+    ref
+        .read(uiPrefsProvider.notifier)
+        .patch(
+          (p) => p.copyWith(
+            inspirationColumns: {...p.inspirationColumns, key: cols},
+          ),
+        );
+  }
 
   void _onSearch(String v) {
     _debounce?.cancel();
@@ -238,7 +264,12 @@ class _CodexViewState extends ConsumerState<CodexView>
         _catPath = to?.cat ?? const [];
         _search = to?.search ?? '';
       });
-      if (next == communityCodexId) _maybeRefreshCommunity();
+      final community = next == communityCodexId;
+      if (community != _communityGrid) {
+        _communityGrid = community;
+        jumpGridColumns(_savedColumns(community));
+      }
+      if (community) _maybeRefreshCommunity();
     });
     final indexAsync = ref.watch(codexIndexProvider);
     return indexAsync.when(
@@ -344,31 +375,26 @@ class _CodexViewState extends ConsumerState<CodexView>
             ref.watch(codexMediaProvider).value ?? CodexMedia.fallback;
         final entries = _filtered(d, block);
         final community = isCommunityCodex(meta.id);
-        // 今日共创精选:只在「最新公开、没分类没筛选没搜索」时挂在最上面(同原站)
-        final spotlight =
+        // 首页(最新公开、没分类没筛选没搜索):瀑布流开头挂今日精选和活跃创作者
+        final home =
             community &&
                 _sort == CommunitySort.latest &&
                 !_facets.active &&
                 _search.trim().isEmpty &&
                 _catPath.isEmpty
-            ? communitySpotlight(d.entries, DateTime.now())
+            ? _communityHome(d)
             : null;
+        // 宽屏把排序和分类 / 筛选 / 收藏并成一行,省出一整行给卡片
+        final oneRow = community && MediaQuery.sizeOf(context).width >= 720;
         return Column(
           children: [
             _searchRow(community: community),
-            if (community)
+            if (community && !oneRow)
               Padding(
                 padding: const EdgeInsets.fromLTRB(_edge, 8, _edge, 0),
-                // 宽屏不铺满:四段各占四分之一屏,按钮被拉成长条
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 560),
-                    child: CommunitySortBar(value: _sort, onChanged: _setSort),
-                  ),
-                ),
+                child: CommunitySortTabs(value: _sort, onChanged: _setSort),
               ),
-            _filterBar(d, meta, media, entries, block),
+            _filterBar(d, meta, media, entries, block, sortTabs: oneRow),
             Expanded(
               child: entries.isEmpty
                   ? (community
@@ -382,7 +408,9 @@ class _CodexViewState extends ConsumerState<CodexView>
                       meta,
                       media,
                       entries,
-                      spotlight: spotlight,
+                      community: community,
+                      home: home,
+                      allEntries: d.entries,
                       onRefresh: community ? _refreshCommunity : null,
                     ),
             ),
@@ -440,14 +468,27 @@ class _CodexViewState extends ConsumerState<CodexView>
     CodexMeta meta,
     CodexMedia media,
     List<CodexEntry> entries,
-    CodexBlock block,
-  ) {
+    CodexBlock block, {
+    bool sortTabs = false,
+  }) {
     final tree = d.effectiveTree;
+    final community = isCommunityCodex(meta.id);
     return Padding(
       padding: const EdgeInsets.fromLTRB(_edge, 8, _edge, 8),
       child: Row(
         children: [
+          if (sortTabs) ...[
+            Flexible(
+              flex: 3,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: CommunitySortTabs(value: _sort, onChanged: _setSort),
+              ),
+            ),
+            const SizedBox(width: 12),
+          ],
           Expanded(
+            flex: 2,
             child: tree.isNotEmpty
                 ? Align(
                     alignment: Alignment.centerLeft,
@@ -455,7 +496,7 @@ class _CodexViewState extends ConsumerState<CodexView>
                   )
                 : const SizedBox.shrink(),
           ),
-          if (isCommunityCodex(meta.id)) ...[
+          if (community) ...[
             CommunityFilterButton(
               count: _facets.count,
               onTap: () => showCommunityFilterSheet(
@@ -468,8 +509,11 @@ class _CodexViewState extends ConsumerState<CodexView>
             const SizedBox(width: 8),
           ],
           _favButton(),
-          const SizedBox(width: 8),
-          _randomButton(meta, media, entries),
+          // 社区绘集有「随机刷图」那一段,不再另放抽一条的按钮
+          if (!community) ...[
+            const SizedBox(width: 8),
+            _randomButton(meta, media, entries),
+          ],
         ],
       ),
     );
@@ -646,72 +690,133 @@ class _CodexViewState extends ConsumerState<CodexView>
     );
   }
 
+  /// 社区绘集首页顶上那两块的料:今日精选一张、投稿最多的几位创作者。
+  /// 创作者按这份数据缓存(数一遍全部投稿)。
+  ({CodexEntry? hero, List<CommunityCreator> creators}) _communityHome(
+    CodexData d,
+  ) {
+    if (!identical(d, _creatorsFor)) {
+      _creatorsFor = d;
+      _creators = communityCreators(d.entries);
+    }
+    return (
+      hero: communitySpotlight(d.entries, DateTime.now()),
+      creators: _creators,
+    );
+  }
+
+  CodexData? _creatorsFor;
+  List<CommunityCreator> _creators = const [];
+
   /// 瀑布流。几何见 [CodexMasonryLayout];捏合与过渡只重建 pinchBuilder 里那一块,
   /// 上面的筛选(上万条逐条比对)不跟着每帧重跑。
+  ///
+  /// 社区绘集换一套版式(见 codex_community_home):卡片图下带字、长图裁 3:4,
+  /// 首页时瀑布流开头先排精选大图和创作者两块,占下标 0、1,词条接在后面。
   Widget _grid(
     CodexMeta meta,
     CodexMedia media,
     List<CodexEntry> entries, {
-    CodexEntry? spotlight,
+    bool community = false,
+    ({CodexEntry? hero, List<CommunityCreator> creators})? home,
+    List<CodexEntry> allEntries = const [],
     Future<void> Function()? onRefresh,
   }) => pinchLayer(
     child: FastScrollHandle(
       child: pinchBuilder((_) {
         // 例图按落定列数下的列宽解码(gridColumns 在换档过渡中是起点那一档)
         final cols = gridColumns;
-        final decodeW =
-            (MediaQuery.sizeOf(context).width - _edge * 2 - _gap * (cols - 1)) /
-            cols;
+        final size = MediaQuery.sizeOf(context);
+        final decodeW = (size.width - _edge * 2 - _gap * (cols - 1)) / cols;
+        final hero = home?.hero;
+        final creators = home?.creators ?? const <CommunityCreator>[];
+        final scale = community ? communityTextScale(context) : 1.0;
+        // 精选大图不高过大半屏,底下总得露出一排卡片
+        final maxHero = math.max(320.0, size.height * .62);
+        final style = community
+            ? MasonryStyle(
+                key: (hero?.id, creators.length, scale, maxHero),
+                minAspect: communityMinAspect,
+                footer: (w) => communityFooterHeight(w, scale),
+                leads: (n) => communityLeads(
+                  n,
+                  hero: hero,
+                  creators: creators.length,
+                  textScale: scale,
+                  maxHeroHeight: maxHero,
+                ),
+              )
+            : const MasonryStyle();
+        final leads = <Widget>[
+          if (hero != null)
+            CommunityHero(
+              codex: meta,
+              entry: hero,
+              media: media,
+              onOpen: () {
+                final i = entries.indexOf(hero);
+                showCodexDetailSheet(
+                  context,
+                  meta,
+                  media,
+                  entries: i < 0 ? [hero] : entries,
+                  index: i < 0 ? 0 : i,
+                );
+              },
+            ),
+          if (creators.isNotEmpty)
+            CommunityCreators(
+              creators: creators,
+              onPick: (c) => _setFacets(
+                _facets.copyWith(author: c.key, authorName: c.name),
+              ),
+              onSeeAll: () => showCommunityFilterSheet(
+                context,
+                entries: allEntries,
+                value: _facets,
+                onChanged: _setFacets,
+              ),
+            ),
+        ];
         final view = CustomScrollView(
           key: ValueKey(meta.id), // 换法典即换一份列表,从那部的滚动账上落位
           controller: _scroll,
           physics: pinchPhysics(const AlwaysScrollableScrollPhysics()),
           slivers: [
-            if (spotlight != null)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(_edge, 0, _edge, _gap),
-                sliver: SliverToBoxAdapter(
-                  child: CommunitySpotlightCard(
-                    codex: meta,
-                    entry: spotlight,
-                    media: media,
-                    onOpen: () {
-                      final i = entries.indexOf(spotlight);
-                      showCodexDetailSheet(
-                        context,
-                        meta,
-                        media,
-                        entries: i < 0 ? [spotlight] : entries,
-                        index: i < 0 ? 0 : i,
-                      );
-                    },
-                  ),
-                ),
-              ),
             // 顶部不留边:筛选行自带下外边距,再留一道就叠出双倍空隙
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(_edge, 0, _edge, _gap),
               sliver: SliverGrid(
                 gridDelegate: zoomGridDelegate(
-                  (n) => _masonry.delegate(entries, n),
+                  (n) => _masonry.delegate(entries, n, style: style),
                 ),
-                delegate: SliverChildBuilderDelegate(
-                  (_, i) => CodexCard(
-                    codex: meta,
-                    entry: entries[i],
-                    media: media,
-                    decodeWidth: decodeW,
-                    // 详情页左右滑动就在当前筛选出的这一整批里翻
-                    onTap: () => showCodexDetailSheet(
-                      context,
-                      meta,
-                      media,
-                      entries: entries,
-                      index: i,
-                    ),
-                  ),
-                  childCount: entries.length,
-                ),
+                delegate: SliverChildBuilderDelegate((_, i) {
+                  if (i < leads.length) return leads[i];
+                  final k = i - leads.length;
+                  // 详情页左右滑动就在当前筛选出的这一整批里翻
+                  void open() => showCodexDetailSheet(
+                    context,
+                    meta,
+                    media,
+                    entries: entries,
+                    index: k,
+                  );
+                  return community
+                      ? CommunityCard(
+                          codex: meta,
+                          entry: entries[k],
+                          media: media,
+                          decodeWidth: decodeW,
+                          onTap: open,
+                        )
+                      : CodexCard(
+                          codex: meta,
+                          entry: entries[k],
+                          media: media,
+                          decodeWidth: decodeW,
+                          onTap: open,
+                        );
+                }, childCount: leads.length + entries.length),
               ),
             ),
             const SliverToBoxAdapter(child: SizedBox(height: 20)),

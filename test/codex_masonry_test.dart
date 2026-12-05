@@ -133,6 +133,111 @@ void main() {
     }
   });
 
+  group('版式:顶上横跨块、图下文字、长图裁切', () {
+    // 宽 430、缝 10、四列:列宽 100
+    final entries = [_e(0, 100, 100), _e(1, 100, 400), _e(2, 100, 100)];
+    MasonryStyle style({double heroH = 300, double sideH = 120}) =>
+        MasonryStyle(
+          key: (heroH, sideH),
+          minAspect: .75,
+          footer: (_) => 20,
+          leads: (cols) => cols >= 3
+              ? [
+                  MasonryLead(span: 2, height: (_) => heroH),
+                  MasonryLead(span: cols - 2, height: (_) => sideH),
+                ]
+              : [
+                  MasonryLead(span: cols, height: (_) => heroH),
+                  MasonryLead(span: cols, height: (_) => sideH),
+                ],
+        );
+
+    test('并排:大块占左两列,右块占右两列;卡片先补矮的那边', () {
+      final layout = CodexMasonryLayout(
+        entries,
+        cols: 4,
+        width: 430,
+        gap: 10,
+        style: style(),
+      );
+      SliverGridGeometry g(int i) => layout.getGeometryForChildIndex(i);
+      expect((g(0).crossAxisOffset, g(0).scrollOffset), (0, 0));
+      expect((g(0).crossAxisExtent, g(0).mainAxisExtent), (210, 300));
+      expect((g(1).crossAxisOffset, g(1).scrollOffset), (220, 0));
+      expect((g(1).crossAxisExtent, g(1).mainAxisExtent), (210, 120));
+      // 词条从右边(130 处)接着排:图高 100 + 文字 20
+      expect((g(2).crossAxisOffset, g(2).scrollOffset), (220, 130));
+      expect(g(2).mainAxisExtent, 120);
+      // 1:4 的长图按 .75 裁:133.3 + 20
+      expect((g(3).crossAxisOffset, g(3).scrollOffset), (330, 130));
+      expect(g(3).mainAxisExtent, closeTo(100 / .75 + 20, 1e-9));
+      expect(g(3).crossAxisExtent, 100);
+      expect((g(4).crossAxisOffset, g(4).scrollOffset), (220, 260));
+    });
+
+    test('两列以下:两块各占一整行,上下叠', () {
+      final layout = CodexMasonryLayout(
+        entries,
+        cols: 2,
+        width: 210,
+        gap: 10,
+        style: style(),
+      );
+      SliverGridGeometry g(int i) => layout.getGeometryForChildIndex(i);
+      expect((g(0).scrollOffset, g(0).crossAxisExtent), (0, 210));
+      expect((g(1).scrollOffset, g(1).crossAxisExtent), (310, 210));
+      expect((g(2).crossAxisOffset, g(2).scrollOffset), (0, 440));
+      expect((g(3).crossAxisOffset, g(3).scrollOffset), (110, 440));
+    });
+
+    test('版式的 key 变了才作废缓存', () {
+      final masonry = CodexMasonry(gap: 10);
+      final first = masonry.layout(entries, 4, 430, style: style());
+      expect(
+        identical(masonry.layout(entries, 4, 430, style: style()), first),
+        isTrue,
+      );
+      final taller = masonry.layout(entries, 4, 430, style: style(heroH: 500));
+      expect(identical(taller, first), isFalse);
+      expect(taller.getGeometryForChildIndex(0).mainAxisExtent, 500);
+    });
+
+    test('随机批次 + 横跨块:可见区间不漏建(含换列过渡)', () {
+      final r = math.Random(11);
+      final many = [
+        for (var i = 0; i < 300; i++)
+          _e(i, 200 + r.nextInt(1800), 200 + r.nextInt(1800)),
+      ];
+      final masonry = CodexMasonry(gap: 10);
+      const width = 800.0;
+      final st = style(heroH: 640, sideH: 260);
+      final n = many.length + 2;
+      for (var cols = 1; cols <= 6; cols++) {
+        final layout = masonry.layout(many, cols, width, style: st);
+        final end = layout.computeMaxScrollOffset(n);
+        for (var k = 0; k < 200; k++) {
+          final a = r.nextDouble() * end;
+          _expectCovers(layout, n, a, a + 20 + r.nextDouble() * 900);
+        }
+      }
+      for (final (from, to) in [(2, 3), (4, 2), (5, 6)]) {
+        for (final t in [.2, .5, .9]) {
+          final layout = ZoomGridDelegate(
+            (c) => masonry.delegate(many, c, style: st),
+            from,
+            to,
+            t,
+          ).getLayout(_constraints(width));
+          final end = layout.computeMaxScrollOffset(n);
+          for (var k = 0; k < 150; k++) {
+            final a = r.nextDouble() * end;
+            _expectCovers(layout, n, a, a + 600);
+          }
+        }
+      }
+    });
+  });
+
   test('几何按(批次, 列数, 宽)缓存;换一批词条整份作废', () {
     final masonry = CodexMasonry(gap: 10);
     final a = [_e(0, 1, 1), _e(1, 1, 2)];
@@ -142,9 +247,7 @@ void main() {
     expect(identical(masonry.layout([...a], 2, 300), first), isFalse);
   });
 
-  testWidgets('交给 SliverGrid 真跑:滚到底、来回跳、过渡中都不缺格也不报断言', (
-    tester,
-  ) async {
+  testWidgets('交给 SliverGrid 真跑:滚到底、来回跳、过渡中都不缺格也不报断言', (tester) async {
     final r = math.Random(3);
     final entries = [
       for (var i = 0; i < 300; i++)
@@ -154,24 +257,23 @@ void main() {
     final ctrl = ScrollController();
     addTearDown(ctrl.dispose);
 
-    Future<void> pumpGrid(SliverGridDelegate delegate) =>
-        tester.pumpWidget(
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: CustomScrollView(
-              controller: ctrl,
-              slivers: [
-                SliverGrid(
-                  gridDelegate: delegate,
-                  delegate: SliverChildBuilderDelegate(
-                    (_, i) => SizedBox(key: ValueKey(i)),
-                    childCount: entries.length,
-                  ),
-                ),
-              ],
+    Future<void> pumpGrid(SliverGridDelegate delegate) => tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: CustomScrollView(
+          controller: ctrl,
+          slivers: [
+            SliverGrid(
+              gridDelegate: delegate,
+              delegate: SliverChildBuilderDelegate(
+                (_, i) => SizedBox(key: ValueKey(i)),
+                childCount: entries.length,
+              ),
             ),
-          ),
-        );
+          ],
+        ),
+      ),
+    );
 
     // 800 宽的测试画布,三列时列宽 260
     await pumpGrid(masonry.delegate(entries, 3));

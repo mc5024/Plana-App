@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:plana_app/features/inspiration/codex/codex_community.dart';
+import 'package:plana_app/features/inspiration/codex/codex_community_home.dart';
 import 'package:plana_app/features/inspiration/codex/codex_models.dart';
 import 'package:plana_app/features/inspiration/codex/codex_service.dart';
 
@@ -28,6 +29,10 @@ void main() {
         'category': ['构图'],
         'submitter': '用户 #10156',
         'authorUid': 10156,
+        'authorAvatar': {
+          'kind': 'image',
+          'src': '/api/community-avatar/10156?v=abc',
+        },
         'model': 'NAI v5',
         'likeCount': 3,
         'firstPublishedAt': nowMs - 2 * day,
@@ -84,6 +89,7 @@ void main() {
         'prompt': 'old, artist:ciloranko',
         'category': '没见过的分类/子类',
         'submitter': 'Enter',
+        'authorAvatar': {'kind': 'preset', 'preset': 'accent'},
         'createdAt': nowMs - 30 * day,
         'images': ['old pic.png', 'javascript:alert(1)', '../x.png'],
       },
@@ -288,6 +294,95 @@ void main() {
         labelOf: (c, _) => c.author,
       );
       expect(creators.map((c) => c.label), ['Enter', '用户 #10156']);
+    });
+  });
+
+  group('首页:头像、活跃创作者、顶上两块', () {
+    test('头像:图按站点根补全,预设只留名字,没有就空着', () {
+      expect(
+        byId('a-1').community!.avatar,
+        'https://novelai.quicktagcloud.com/api/community-avatar/10156?v=abc',
+      );
+      expect(byId('a-1').community!.avatarPreset, '');
+      expect(byId('42').community!.avatarPreset, 'accent');
+      expect(byId('42').community!.avatar, '');
+      expect(byId('b-2').community!.avatar, '');
+    });
+
+    test('活跃创作者:按投稿数排,匿名不算,带头像', () {
+      final more = parseCommunity({
+        'entries': [
+          for (var i = 0; i < 3; i++)
+            {
+              'id': 'x$i',
+              'title': 't',
+              'submitter': 'Lzzy',
+              'images': ['a.png'],
+            },
+          {
+            'id': 'y',
+            'title': 't',
+            'submitter': '除非g',
+            'authorUid': 1018,
+            'authorAvatar': {'kind': 'image', 'src': '/api/a/1018'},
+            'images': ['b.png'],
+          },
+          {
+            'id': 'z',
+            'title': 't',
+            'submitter': '',
+            'images': ['c.png'],
+          },
+        ],
+      });
+      final list = communityCreators(more.entries);
+      expect(list.map((c) => (c.name, c.count)), [('Lzzy', 3), ('除非g', 1)]);
+      expect(list.first.key, 'legacy:Lzzy');
+      expect(list.last.key, 'uid:1018');
+      expect(list.last.avatar, 'https://novelai.quicktagcloud.com/api/a/1018');
+      expect(communityCreators(more.entries, limit: 1), hasLength(1));
+    });
+
+    test('顶上两块:三列起并排,两列以下各占一行', () {
+      final hero = byId('b-2'); // 832×1216 竖图
+      List<(int, double)> at(int cols, {CodexEntry? h, int n = 5}) => [
+        for (final l in communityLeads(
+          cols,
+          hero: h,
+          creators: n,
+          textScale: 1,
+          maxHeroHeight: 2000,
+        ))
+          (l.span, l.height(300)),
+      ];
+      // 四列:精选占两列,创作者两列(格子);五列:3 + 2
+      expect(at(4, h: hero).map((x) => x.$1), [2, 2]);
+      expect(at(5, h: hero).map((x) => x.$1), [3, 2]);
+      expect(at(3, h: hero).map((x) => x.$1), [2, 1]);
+      // 两列:都占整行,创作者收成一条
+      final two = at(2, h: hero);
+      expect(two.map((x) => x.$1), [2, 2]);
+      expect(two.last.$2, communityCreatorsStripHeight(1));
+      // 手机上大图压扁到 1.25;并排时按原比例,这张比 .78 还瘦,按 .78
+      expect(two.first.$2, closeTo(300 / 1.25, 1e-9));
+      expect(at(4, h: hero).first.$2, closeTo(300 / .78, 1e-9));
+      // 没有精选:创作者独占一行;没有创作者:只剩大图
+      expect(at(4).map((x) => x.$1), [4]);
+      expect(at(4, h: hero, n: 0).map((x) => x.$1), [2]);
+      // 大图不高过给的上限
+      expect(communityHeroHeight(300, hero, full: false, maxHeight: 200), 200);
+    });
+
+    test('创作者格子:最多两行,窄了每行少放几个', () {
+      // 390 宽一行 4 个,8 位刚好两行;265 宽一行 2 个,还是两行
+      final h1 = communityCreatorsGridHeight(390, 8, 1);
+      final h2 = communityCreatorsGridHeight(390, 12, 1);
+      expect(h1, h2);
+      expect(
+        communityCreatorsGridHeight(390, 3, 1),
+        communityCreatorsStripHeight(1),
+      );
+      expect(communityCreatorsGridHeight(265, 8, 1), h1);
     });
   });
 

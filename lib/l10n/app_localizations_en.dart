@@ -7395,6 +7395,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get communityCreators => 'Active creators';
 
   @override
+  String get communitySeeAll => 'See all';
+
+  @override
   String get communityClearFilters => 'Clear filters';
 
   @override
