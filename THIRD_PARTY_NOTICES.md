@@ -19,9 +19,9 @@ Plana 使用了下列第三方组件。相关许可要求在分发时保留版�
 
 | 许可 | 包 |
 |---|---|
-| BSD | `animations` · `crypto` · `flutter_secure_storage` · `gal` · `http` · `path_provider` · `share_plus` · `url_launcher` |
-| MIT | `archive` · `file_picker` · `flutter_onnxruntime` · `flutter_riverpod` · `image` · `msgpack_dart` · `unorm_dart` |
-| Apache-2.0 | `cryptography` · `material_color_utilities` · `photo_manager` · `photo_manager_image_provider` |
+| BSD | `animations` · `crypto` · `flutter_secure_storage` · `gal` · `google_sign_in` · `google_sign_in_platform_interface` · `http` · `http_parser` · `intl` · `path_provider` · `share_plus` · `url_launcher` |
+| MIT | `archive` · `file_picker` · `flutter_onnxruntime` · `flutter_riverpod` · `image` · `msgpack_dart` · `unorm_dart` · `yaml` |
+| Apache-2.0 | `cryptography` · `material_color_utilities` · `material_symbols_icons` · `photo_manager` · `photo_manager_image_provider` |
 
 Flutter SDK 及其自带组件遵循 BSD 3-Clause(Copyright 2014 The Flutter Authors)。
 完整的依赖许可清单可由 `flutter build` 生成的 `LICENSE` 汇总文件获得,
@@ -38,7 +38,7 @@ Flutter SDK 及其自带组件遵循 BSD 3-Clause(Copyright 2014 The Flutter Aut
 
 | 文件 | 出处 | 许可 |
 |---|---|---|
-| `danbooru.tsv` | 标签表、热度、类目与中文译名取自 [zhulinyv/Auto-NovelAI-Refactor](https://github.com/zhulinyv/Auto-NovelAI-Refactor) 的 `assets/danbooru_tags_full_zh.csv`,上游已不收录的少量旧 tag 沿用其早先的 `danbooru_e621_merged_with_zh.csv`;标签体系与别名归 [Danbooru](https://danbooru.donmai.us/) | 上游项目为 **GPL-3.0**,与本项目同许可,再分发合规 |
+| `danbooru.tagidx` | 离线词库二进制索引(由 `assets/danbooru.tsv` 构建期编译);标签表、热度、类目与中文译名取自 [zhulinyv/Auto-NovelAI-Refactor](https://github.com/zhulinyv/Auto-NovelAI-Refactor) 的 `assets/danbooru_tags_full_zh.csv`,上游已不收录的少量旧 tag 沿用其早先的 `danbooru_e621_merged_with_zh.csv`;标签体系与别名归 [Danbooru](https://danbooru.donmai.us/) | 上游项目为 **GPL-3.0**,与本项目同许可,再分发合规 |
 | `t5_tokenizer.json` | NovelAI 的 T5 分词器词表,字节级原样拷贝 | 版权归 Anlatan;本项目仅为 token 计数而调用,不作他用 |
 | `models/censor_n.ort` | 自动打码的检测模型,[deepghs/anime_censor_detection](https://huggingface.co/deepghs/anime_censor_detection) 的 `censor_detect_v1.0_n`。本项目只做了格式转换与量化(静态导出 → 动态 int8 → ORT 格式),**权重未经再训练** | **MIT**(权重仓库)。另见下方关于 YOLOv8 的说明 |
 | `prompts/nai5.json` 的 `comic_composition` / `mode_comic` 两段 | AI 助手预设的漫画部分,取自 [Miint-Sunny/nai5-prompting](https://github.com/Miint-Sunny/nai5-prompting) | 上游项目为 **GPL-3.0**,与本项目同许可,再分发合规 |

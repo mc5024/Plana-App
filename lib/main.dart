@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show LicenseEntryWithLineBreaks, LicenseRegistry;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -23,6 +25,7 @@ import 'l10n/l10n.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  _registerBundledLicenses();
   // 离线词库索引与存档并行读:它不压缩存、引擎直接 mmap,几毫秒就好。装好后
   // 注音 / 热度反查从第一帧起就是同步可用的,不再有开机「灌注」这一步。
   final tagDb = LocalTagDb();
@@ -57,6 +60,47 @@ Future<void> main() async {
     },
   );
   stores.postBootMaintenance(); // 选图器缓存清扫 + blob GC(延迟后台跑)
+}
+
+void _registerBundledLicenses() {
+  LicenseRegistry.addLicense(() async* {
+    yield const LicenseEntryWithLineBreaks(
+      ['ONNX Runtime (v1.23.0)'],
+      'MIT License\n\n'
+      'Copyright (c) Microsoft Corporation.\n\n'
+      'Permission is hereby granted, free of charge, to any person obtaining a copy '
+      'of this software and associated documentation files (the "Software"), to deal '
+      'in the Software without restriction, including without limitation the rights '
+      'to use, copy, modify, merge, publish, distribute, sublicense, and/or sell '
+      'copies of the Software, and to permit persons to whom the Software is '
+      'furnished to do so, subject to the following conditions:\n\n'
+      'The above copyright notice and this permission notice shall be included in all '
+      'copies or substantial portions of the Software.\n\n'
+      'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR '
+      'IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, '
+      'FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.',
+    );
+    yield const LicenseEntryWithLineBreaks(
+      ['anime_censor_detection (censor_n.ort)'],
+      'MIT License\n\n'
+      'Source: https://huggingface.co/deepghs/anime_censor_detection (censor_detect_v1.0_n)\n'
+      'Quantized and converted to ORT format for local on-device inference only.',
+    );
+    yield const LicenseEntryWithLineBreaks(
+      ['Auto-NovelAI-Refactor (danbooru.tagidx)'],
+      'GNU General Public License v3.0\n\n'
+      'Source: https://github.com/zhulinyv/Auto-NovelAI-Refactor',
+    );
+    yield const LicenseEntryWithLineBreaks(
+      ['nai5-prompting (comic sections)'],
+      'GNU General Public License v3.0\n\n'
+      'Source: https://github.com/Miint-Sunny/nai5-prompting',
+    );
+    yield const LicenseEntryWithLineBreaks(
+      ['t5_tokenizer.json'],
+      'Copyright Anlatan. Bundled solely for client-side NovelAI token counting.',
+    );
+  });
 }
 
 /// 弹层关掉后不把键盘顶出来(见 [InputFocusGuard])。放在外面:换主题时 MaterialApp
