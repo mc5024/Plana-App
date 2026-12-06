@@ -5657,4 +5657,266 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get moveDown => '下移';
+
+  @override
+  String get googleDrive => 'Google 云端硬盘';
+
+  @override
+  String get account => '账号';
+
+  @override
+  String get connecting => '连接中…';
+
+  @override
+  String get notConnected => '未连接';
+
+  @override
+  String get backupToDrive => '备份到 Google 云端硬盘';
+
+  @override
+  String get restoreFromDrive => '从 Google 云端硬盘恢复';
+
+  @override
+  String get exportToFile => '导出到文件';
+
+  @override
+  String get disconnectGoogleTitle => '断开 Google 账号';
+
+  @override
+  String get disconnectGoogleBody => '云端硬盘里的备份会保留,重新连接同一账号即可恢复。';
+
+  @override
+  String get disconnect => '断开';
+
+  @override
+  String get cancelled => '已取消';
+
+  @override
+  String googleSignInFailed(String error) {
+    return 'Google 登录失败:$error';
+  }
+
+  @override
+  String googleSignInUnavailable(String error) {
+    return 'Google 登录不可用:$error';
+  }
+
+  @override
+  String get googleNotConnected => '没有连接 Google 账号';
+
+  @override
+  String get googleAuthExpired => 'Google 授权已失效,请重新连接';
+
+  @override
+  String get googleConnectTimeout => '连接 Google 超时,请检查网络';
+
+  @override
+  String get googleUnreachable => '连不上 Google,请检查网络';
+
+  @override
+  String get driveQuotaFull => 'Google 云端硬盘空间不足';
+
+  @override
+  String get driveRateLimited => 'Google 云端硬盘请求太频繁,稍后再试';
+
+  @override
+  String driveHttpError(int code) {
+    return 'Google 云端硬盘出错($code)';
+  }
+
+  @override
+  String get driveNoUploadUrl => 'Google 云端硬盘没给上传地址';
+
+  @override
+  String get driveBadUploadUrl => 'Google 云端硬盘上传地址异常';
+
+  @override
+  String get driveBackupCorrupt => '云端硬盘里的备份损坏';
+
+  @override
+  String driveReadFailed(String error) {
+    return '读取云端硬盘失败:$error';
+  }
+
+  @override
+  String get driveNoBackupYet => '云端硬盘里还没有备份';
+
+  @override
+  String driveFreeNotEnough(String free) {
+    return '云端硬盘剩余 $free,放不下';
+  }
+
+  @override
+  String driveFreeNeed(String free, String need) {
+    return '云端硬盘剩余 $free,这次要传 $need';
+  }
+
+  @override
+  String get comparing => '比对中…';
+
+  @override
+  String comparingPct(int pct) {
+    return '比对中 $pct%';
+  }
+
+  @override
+  String get readingProgress => '读取中…';
+
+  @override
+  String get readFailed => '读取失败';
+
+  @override
+  String get noBackupYet => '暂无备份';
+
+  @override
+  String get nothingToBackup => '本地没有可备份的内容';
+
+  @override
+  String get nothingToExport => '本地没有可导出的内容';
+
+  @override
+  String get chooseBackupContent => '选择要备份的内容';
+
+  @override
+  String get chooseRestoreContent => '选择要恢复的内容';
+
+  @override
+  String get chooseExportContent => '选择要导出的内容';
+
+  @override
+  String toUploadPreviews(String size) {
+    return '要上传预览 $size';
+  }
+
+  @override
+  String toUploadSize(String size) {
+    return '要上传 $size';
+  }
+
+  @override
+  String get noChanges => '无改动';
+
+  @override
+  String get exported => '已导出';
+
+  @override
+  String minutesAgoN(int n) {
+    return '$n 分钟前';
+  }
+
+  @override
+  String hoursAgoN(int n) {
+    return '$n 小时前';
+  }
+
+  @override
+  String daysAgoN(int n) {
+    return '$n 天前';
+  }
+
+  @override
+  String get backingUpToDrive => '正在备份到 Google 云端硬盘';
+
+  @override
+  String get restoringFromDrive => '正在从 Google 云端硬盘恢复';
+
+  @override
+  String get driveStageReading => '读取云端硬盘';
+
+  @override
+  String get driveStagePrepPreviews => '整理预览';
+
+  @override
+  String get driveStageCompare => '比对';
+
+  @override
+  String get driveStageUploadPreviews => '上传预览';
+
+  @override
+  String get driveStageUploadVibes => '上传 Vibe';
+
+  @override
+  String get driveStageWriteManifest => '写入清单';
+
+  @override
+  String get driveStageRestorePreviews => '恢复预览';
+
+  @override
+  String get driveStageRestoreVibes => '恢复 Vibe';
+
+  @override
+  String get driveRestoring => '恢复中';
+
+  @override
+  String previewUploadAborted(String error) {
+    return '预览上传失败($error)，已中止覆写云端清单';
+  }
+
+  @override
+  String previewUploadFailed(String error) {
+    return '预览上传失败:$error';
+  }
+
+  @override
+  String jobDoneTitle(String verb) {
+    return '$verb完成';
+  }
+
+  @override
+  String jobPartialTitle(String verb) {
+    return '$verb没有全部完成';
+  }
+
+  @override
+  String jobDoneSummary(String verb, String detail) {
+    return '$verb完成:$detail';
+  }
+
+  @override
+  String previewsUploadedN(int n) {
+    return '预览上传 $n';
+  }
+
+  @override
+  String previewsFailedN(int n) {
+    return '$n 张预览没传上';
+  }
+
+  @override
+  String vibeRestoredPartial(int ok, int failed) {
+    return 'Vibe 恢复 $ok 条、失败 $failed 条';
+  }
+
+  @override
+  String vibeFailedN(int n) {
+    return 'Vibe 失败 $n 条';
+  }
+
+  @override
+  String countAdded(int n) {
+    return '新增 $n';
+  }
+
+  @override
+  String countUpdated(int n) {
+    return '覆盖 $n';
+  }
+
+  @override
+  String countSkipped(int n) {
+    return '跳过 $n';
+  }
+
+  @override
+  String countFailed(int n) {
+    return '失败 $n';
+  }
+
+  @override
+  String get assistantQueueFull => '排队消息或附图已达上限';
+
+  @override
+  String modelCharCapTruncated(int cap, int dropped) {
+    return '当前模型最多支持 $cap 个角色，已截断 $dropped 个';
+  }
 }

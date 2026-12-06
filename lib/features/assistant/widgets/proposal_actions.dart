@@ -58,7 +58,7 @@ class ProposalActions extends ConsumerWidget {
     if (trunc.dropped > 0) {
       hintSnack(
         context,
-        '当前模型最多支持 ${trunc.cap} 个角色，已截断 ${trunc.dropped} 个',
+        context.l10n.modelCharCapTruncated(trunc.cap, trunc.dropped),
         icon: Icons.info_outline,
       );
     } else {

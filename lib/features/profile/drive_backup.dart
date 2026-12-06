@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/net/google_drive.dart';
+import '../../core/util/friendly_error.dart';
+import '../../l10n/l10n.dart';
 import '../inspiration/codex/codex_favorites.dart';
 import '../inspiration/tag_cloud_backup.dart';
 import '../inspiration/tag_library.dart';
@@ -147,7 +149,7 @@ class DriveBackup {
     final j = jsonDecode(utf8.decode(await drive.download(id)));
     if (j is! Map<String, dynamic> ||
         j['identifier'] != kLocalBackupIdentifier) {
-      throw const FormatException('云端硬盘里的备份损坏');
+      throw FormatException(l10nNow.driveBackupCorrupt);
     }
     return j;
   }
@@ -197,7 +199,7 @@ class DriveBackup {
     final vibeList = await ref.read(vibeLibraryProvider.future);
     final drive = _open(interactive: true);
     try {
-      onProgress?.call('读取云端硬盘', 0, 0);
+      onProgress?.call(l10nNow.driveStageReading, 0, 0);
       final files = await drive.list();
       final free = await drive.free();
       final names = {for (final f in files) f.name};
@@ -211,12 +213,17 @@ class DriveBackup {
       final hashes = await PreviewHashes.open();
       await hashes.prime(
         paths,
-        onProgress: (d, t) => onProgress?.call('整理预览', d, t),
+        onProgress: (d, t) =>
+            onProgress?.call(l10nNow.driveStagePrepPreviews, d, t),
       );
       final shaOf = <String, String>{};
       final toSend = <String, ({String path, int size})>{};
       for (var i = 0; i < paths.length; i++) {
-        onProgress?.call('比对', i + 1, paths.length + vibeList.length);
+        onProgress?.call(
+          l10nNow.driveStageCompare,
+          i + 1,
+          paths.length + vibeList.length,
+        );
         try {
           final sha = await hashes.shaOf(paths[i]);
           if (sha == null) continue;
@@ -232,7 +239,7 @@ class DriveBackup {
       final vibes = <({VibeEntry entry, String key})>[];
       for (var i = 0; i < vibeList.length; i++) {
         onProgress?.call(
-          '比对',
+          l10nNow.driveStageCompare,
           paths.length + i + 1,
           paths.length + vibeList.length,
         );
@@ -264,6 +271,7 @@ class DriveBackup {
   }
 
   static bool _isQuotaFull(DriveException e) =>
+      e.quotaFull ||
       e.status == 413 ||
       (e.status == 403 && e.message.contains('空间不足'));
 
@@ -308,7 +316,7 @@ class DriveBackup {
         DriveException? abortError;
         var quotaFull = false;
         void report() => onProgress?.call(
-          '上传预览',
+          l10nNow.driveStageUploadPreviews,
           done,
           total,
           bytesDone + inFlight.values.fold(0, (a, b) => a + b),
@@ -342,7 +350,9 @@ class DriveBackup {
               failedShas.add(sha);
             } catch (e) {
               failedShas.add(sha);
-              abortError ??= DriveException('预览上传失败:$e');
+              abortError ??= DriveException(
+                l10nNow.previewUploadFailed(friendlyError(e)),
+              );
             }
             inFlight.remove(sha);
             bytesDone += pic.size;
@@ -355,7 +365,7 @@ class DriveBackup {
         await Future.wait([for (var i = 0; i < 3; i++) worker()]);
         if (abortError != null) {
           throw DriveException(
-            '预览上传失败(${abortError!.message})，已中止覆写云端清单',
+            l10nNow.previewUploadAborted(abortError!.message),
             status: abortError!.status,
           );
         }
@@ -382,7 +392,8 @@ class DriveBackup {
             'bytes': entry.sizeBytes,
           };
           if (plan.vibesToSend.contains(key)) {
-            onProgress?.call('上传 Vibe', done, total, bytesDone, bytesTotal);
+            final vibeStage = l10nNow.driveStageUploadVibes;
+            onProgress?.call(vibeStage, done, total, bytesDone, bytesTotal);
             try {
               final bytes = utf8.encode(
                 jsonEncode(await lib.rawForUpload(entry)),
@@ -392,7 +403,7 @@ class DriveBackup {
                 bytes,
                 mime: 'application/json',
                 onSent: (n) => onProgress?.call(
-                  '上传 Vibe',
+                  vibeStage,
                   done,
                   total,
                   bytesDone + (n * entry.sizeBytes ~/ bytes.length),
@@ -410,13 +421,13 @@ class DriveBackup {
             }
             done++;
             bytesDone += entry.sizeBytes;
-            onProgress?.call('上传 Vibe', done, total, bytesDone, bytesTotal);
+            onProgress?.call(vibeStage, done, total, bytesDone, bytesTotal);
           }
           if (row.isNotEmpty) vibeRows.add(row);
         }
       }
 
-      onProgress?.call('写入清单', 0, 0, 0, 0);
+      onProgress?.call(l10nNow.driveStageWriteManifest, 0, 0, 0, 0);
       final refs = {
         for (final e in plan.shaOf.entries)
           if (!failedShas.contains(e.value)) e.key: previewRef(e.value),
@@ -584,7 +595,7 @@ class DriveBackup {
             final String id => await drive.download(id),
             _ => null,
           },
-          label: '恢复预览',
+          label: l10nNow.driveStageRestorePreviews,
           onProgress: onProgress,
         )).stat;
       }
@@ -598,7 +609,7 @@ class DriveBackup {
             final String id => await drive.download(id),
             _ => null,
           },
-          label: '恢复 Vibe',
+          label: l10nNow.driveStageRestoreVibes,
           onProgress: onProgress,
         );
         n = r.imported;

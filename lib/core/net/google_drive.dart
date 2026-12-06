@@ -10,6 +10,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:google_sign_in_platform_interface/google_sign_in_platform_interface.dart';
 import 'package:http/http.dart' as http;
 
+import '../../l10n/l10n.dart';
 import '../store/app_stores.dart' show prefsStoreProvider;
 
 /// 只读写本 App 自己在云端硬盘里的隐藏数据(appDataFolder)。
@@ -22,10 +23,11 @@ const _kServerClientId =
 const _kEmailKey = 'google_drive_email';
 
 class DriveException implements Exception {
-  DriveException(this.message, {this.status});
+  DriveException(this.message, {this.status, this.quotaFull = false});
 
   final String message;
   final int? status;
+  final bool quotaFull;
 
   @override
   String toString() => message;
@@ -98,7 +100,7 @@ class GoogleDriveAuth extends Notifier<String?> {
   /// 访问令牌。[interactive] = 需要时弹授权,只能在前台由用户操作触发。
   Future<String> token({bool interactive = false}) async {
     final email = state;
-    if (email == null) throw DriveException('没有连接 Google 账号');
+    if (email == null) throw DriveException(l10nNow.googleNotConnected);
     final ClientAuthorizationTokenData? t;
     try {
       await _ready();
@@ -116,7 +118,7 @@ class GoogleDriveAuth extends Notifier<String?> {
     } on GoogleSignInException catch (e) {
       throw DriveException(_signInError(e));
     }
-    if (t == null) throw DriveException('Google 授权已失效,请重新连接');
+    if (t == null) throw DriveException(l10nNow.googleAuthExpired);
     return t.accessToken;
   }
 
@@ -132,11 +134,11 @@ class GoogleDriveAuth extends Notifier<String?> {
   static String _signInError(GoogleSignInException e) {
     final why = e.description ?? e.code.name;
     return switch (e.code) {
-      GoogleSignInExceptionCode.canceled => '已取消',
+      GoogleSignInExceptionCode.canceled => l10nNow.cancelled,
       GoogleSignInExceptionCode.clientConfigurationError ||
       GoogleSignInExceptionCode.providerConfigurationError =>
-        'Google 登录不可用:$why',
-      _ => 'Google 登录失败:$why',
+        l10nNow.googleSignInUnavailable(why),
+      _ => l10nNow.googleSignInFailed(why),
     };
   }
 }
@@ -182,9 +184,9 @@ class DriveClient {
       try {
         r = await request({'Authorization': 'Bearer $token'}).timeout(timeout);
       } on TimeoutException {
-        throw DriveException('连接 Google 超时,请检查网络');
+        throw DriveException(l10nNow.googleConnectTimeout);
       } catch (_) {
-        throw DriveException('连不上 Google,请检查网络');
+        throw DriveException(l10nNow.googleUnreachable);
       }
       if (r.statusCode == 401 && attempt == 0) {
         await _auth.dropToken(token);
@@ -194,20 +196,34 @@ class DriveClient {
       if ((r.statusCode >= 200 && r.statusCode < 300) || r.statusCode == 308) {
         return r;
       }
-      throw DriveException(_errText(r), status: r.statusCode);
+      final err = _errDetail(r);
+      throw DriveException(
+        err.message,
+        status: r.statusCode,
+        quotaFull: err.quotaFull,
+      );
     }
   }
 
-  static String _errText(http.Response r) {
+  static ({String message, bool quotaFull}) _errDetail(http.Response r) {
     var reason = '';
     try {
       final e = (jsonDecode(r.body) as Map)['error'] as Map;
       reason = '${((e['errors'] as List?)?.firstOrNull as Map?)?['reason']}';
     } catch (_) {}
     return switch (reason) {
-      'storageQuotaExceeded' => 'Google 云端硬盘空间不足',
-      'rateLimitExceeded' || 'userRateLimitExceeded' => 'Google 云端硬盘请求太频繁,稍后再试',
-      _ => 'Google 云端硬盘出错(${r.statusCode})',
+      'storageQuotaExceeded' => (
+        message: l10nNow.driveQuotaFull,
+        quotaFull: true,
+      ),
+      'rateLimitExceeded' || 'userRateLimitExceeded' => (
+        message: l10nNow.driveRateLimited,
+        quotaFull: false,
+      ),
+      _ => (
+        message: l10nNow.driveHttpError(r.statusCode),
+        quotaFull: r.statusCode == 413,
+      ),
     };
   }
 
@@ -359,7 +375,7 @@ class DriveClient {
       ),
     );
     final session = init.headers['location'];
-    if (session == null) throw DriveException('Google 云端硬盘没给上传地址');
+    if (session == null) throw DriveException(l10nNow.driveNoUploadUrl);
     final sessionUri = validateUploadSessionUri(session);
     var offset = 0;
     var retries = 0;
@@ -413,7 +429,7 @@ class DriveClient {
         uri.scheme.toLowerCase() != 'https' ||
         uri.userInfo.isNotEmpty ||
         !validHost) {
-      throw DriveException('Google 云端硬盘上传地址异常');
+      throw DriveException(l10nNow.driveBadUploadUrl);
     }
     return uri;
   }

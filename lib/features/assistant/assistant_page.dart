@@ -139,7 +139,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
     }
     final imgBytes = [for (final i in imgs) i.bytes];
     if (!n.canEnqueue(images: imgBytes)) {
-      hintSnack(context, '排队消息或附图已达上限', icon: Icons.schedule);
+      hintSnack(context, context.l10n.assistantQueueFull, icon: Icons.schedule);
       return;
     }
     final withCanvas = canvas ?? _withCanvas;

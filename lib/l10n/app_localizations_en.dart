@@ -6164,4 +6164,282 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get moveDown => 'Move down';
+
+  @override
+  String get googleDrive => 'Google Drive';
+
+  @override
+  String get account => 'Account';
+
+  @override
+  String get connecting => 'Connecting…';
+
+  @override
+  String get notConnected => 'Not connected';
+
+  @override
+  String get backupToDrive => 'Back up to Google Drive';
+
+  @override
+  String get restoreFromDrive => 'Restore from Google Drive';
+
+  @override
+  String get exportToFile => 'Export to file';
+
+  @override
+  String get disconnectGoogleTitle => 'Disconnect Google Account';
+
+  @override
+  String get disconnectGoogleBody =>
+      'Backups in Google Drive stay intact and can be restored by reconnecting the same account.';
+
+  @override
+  String get disconnect => 'Disconnect';
+
+  @override
+  String get cancelled => 'Cancelled';
+
+  @override
+  String googleSignInFailed(String error) {
+    return 'Google sign-in failed: $error';
+  }
+
+  @override
+  String googleSignInUnavailable(String error) {
+    return 'Google sign-in unavailable: $error';
+  }
+
+  @override
+  String get googleNotConnected => 'No Google account connected';
+
+  @override
+  String get googleAuthExpired =>
+      'Google authorization expired; please reconnect';
+
+  @override
+  String get googleConnectTimeout =>
+      'Timed out connecting to Google; check your network';
+
+  @override
+  String get googleUnreachable => 'Can\'t reach Google; check your network';
+
+  @override
+  String get driveQuotaFull => 'Google Drive storage is full';
+
+  @override
+  String get driveRateLimited =>
+      'Too many Google Drive requests; try again later';
+
+  @override
+  String driveHttpError(int code) {
+    return 'Google Drive error ($code)';
+  }
+
+  @override
+  String get driveNoUploadUrl => 'Google Drive returned no upload URL';
+
+  @override
+  String get driveBadUploadUrl => 'Invalid Google Drive upload URL';
+
+  @override
+  String get driveBackupCorrupt => 'Backup in Google Drive is corrupted';
+
+  @override
+  String driveReadFailed(String error) {
+    return 'Couldn\'t read Google Drive: $error';
+  }
+
+  @override
+  String get driveNoBackupYet => 'No backup in Google Drive yet';
+
+  @override
+  String driveFreeNotEnough(String free) {
+    return 'Only $free free on Google Drive';
+  }
+
+  @override
+  String driveFreeNeed(String free, String need) {
+    return 'Only $free free on Google Drive; need $need';
+  }
+
+  @override
+  String get comparing => 'Comparing…';
+
+  @override
+  String comparingPct(int pct) {
+    return 'Comparing $pct%';
+  }
+
+  @override
+  String get readingProgress => 'Reading…';
+
+  @override
+  String get readFailed => 'Read failed';
+
+  @override
+  String get noBackupYet => 'No backup';
+
+  @override
+  String get nothingToBackup => 'Nothing local to back up';
+
+  @override
+  String get nothingToExport => 'Nothing local to export';
+
+  @override
+  String get chooseBackupContent => 'Choose what to back up';
+
+  @override
+  String get chooseRestoreContent => 'Choose what to restore';
+
+  @override
+  String get chooseExportContent => 'Choose what to export';
+
+  @override
+  String toUploadPreviews(String size) {
+    return 'Upload previews $size';
+  }
+
+  @override
+  String toUploadSize(String size) {
+    return 'Upload $size';
+  }
+
+  @override
+  String get noChanges => 'No changes';
+
+  @override
+  String get exported => 'Exported';
+
+  @override
+  String minutesAgoN(int n) {
+    return '${n}m ago';
+  }
+
+  @override
+  String hoursAgoN(int n) {
+    return '${n}h ago';
+  }
+
+  @override
+  String daysAgoN(int n) {
+    return '${n}d ago';
+  }
+
+  @override
+  String get backingUpToDrive => 'Backing up to Google Drive';
+
+  @override
+  String get restoringFromDrive => 'Restoring from Google Drive';
+
+  @override
+  String get driveStageReading => 'Reading Drive';
+
+  @override
+  String get driveStagePrepPreviews => 'Preparing previews';
+
+  @override
+  String get driveStageCompare => 'Comparing';
+
+  @override
+  String get driveStageUploadPreviews => 'Uploading previews';
+
+  @override
+  String get driveStageUploadVibes => 'Uploading Vibes';
+
+  @override
+  String get driveStageWriteManifest => 'Writing manifest';
+
+  @override
+  String get driveStageRestorePreviews => 'Restoring previews';
+
+  @override
+  String get driveStageRestoreVibes => 'Restoring Vibes';
+
+  @override
+  String get driveRestoring => 'Restoring';
+
+  @override
+  String previewUploadAborted(String error) {
+    return 'Preview upload failed ($error); kept existing cloud backup';
+  }
+
+  @override
+  String previewUploadFailed(String error) {
+    return 'Preview upload failed: $error';
+  }
+
+  @override
+  String jobDoneTitle(String verb) {
+    return '$verb complete';
+  }
+
+  @override
+  String jobPartialTitle(String verb) {
+    return '$verb partially completed';
+  }
+
+  @override
+  String jobDoneSummary(String verb, String detail) {
+    return '$verb complete: $detail';
+  }
+
+  @override
+  String previewsUploadedN(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n previews uploaded',
+      one: '1 preview uploaded',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String previewsFailedN(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n previews failed',
+      one: '1 preview failed',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String vibeRestoredPartial(int ok, int failed) {
+    return 'Vibe restored $ok, failed $failed';
+  }
+
+  @override
+  String vibeFailedN(int n) {
+    return 'Vibe $n failed';
+  }
+
+  @override
+  String countAdded(int n) {
+    return 'added $n';
+  }
+
+  @override
+  String countUpdated(int n) {
+    return 'updated $n';
+  }
+
+  @override
+  String countSkipped(int n) {
+    return 'skipped $n';
+  }
+
+  @override
+  String countFailed(int n) {
+    return 'failed $n';
+  }
+
+  @override
+  String get assistantQueueFull => 'Message or attachment queue is full';
+
+  @override
+  String modelCharCapTruncated(int cap, int dropped) {
+    return 'Current model supports up to $cap characters; trimmed $dropped';
+  }
 }

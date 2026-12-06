@@ -327,7 +327,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     try {
       ok = await ref.read(googleDriveAuthProvider.notifier).connect();
       if (!ok && mounted) {
-        hintSnack(context, '已取消', icon: Icons.info_outline);
+        hintSnack(context, context.l10n.cancelled, icon: Icons.info_outline);
       }
     } on DriveException catch (e) {
       if (mounted) hintSnack(context, e.message, icon: Icons.error_outline);
@@ -335,7 +335,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       if (mounted) {
         hintSnack(
           context,
-          'Google 登录失败:${friendlyError(e)}',
+          context.l10n.googleSignInFailed(friendlyError(e)),
           icon: Icons.error_outline,
         );
       }
@@ -354,9 +354,9 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     }
     final ok = await confirmDialog(
       context,
-      title: '断开 Google 账号',
-      message: '云端硬盘里的备份会保留,重新连接同一账号即可恢复。',
-      confirmLabel: '断开',
+      title: context.l10n.disconnectGoogleTitle,
+      message: context.l10n.disconnectGoogleBody,
+      confirmLabel: context.l10n.disconnect,
     );
     if (!ok || !mounted) return;
     await ref.read(googleDriveAuthProvider.notifier).disconnect();
@@ -373,8 +373,8 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     if (mounted) {
       setState(
         () => _progress = total > 0
-            ? '比对中 ${(done * 100 / total).floor()}%'
-            : '比对中…',
+            ? context.l10n.comparingPct((done * 100 / total).floor())
+            : context.l10n.comparing,
       );
     }
   }
@@ -384,13 +384,17 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     final tagN = ref.read(tagLibraryProvider).value?.entries.length ?? 0;
     final vibeN = ref.read(vibeLibraryProvider).value?.length ?? 0;
     if (tagN == 0 && vibeN == 0) {
-      hintSnack(context, '本地没有可备份的内容', icon: Icons.info_outline);
+      hintSnack(
+        context,
+        context.l10n.nothingToBackup,
+        icon: Icons.info_outline,
+      );
       return;
     }
     if (!await _ensureDrive()) return;
     setState(() {
       _busy = 'drive-backup-check';
-      _progress = '比对中…';
+      _progress = context.l10n.comparing;
     });
     DriveBackupPlan? plan;
     try {
@@ -399,7 +403,9 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       if (mounted) {
         hintSnack(
           context,
-          e is DriveException ? e.message : '读取云端硬盘失败:${friendlyError(e)}',
+          e is DriveException
+              ? e.message
+              : context.l10n.driveReadFailed(friendlyError(e)),
           icon: Icons.cloud_off_outlined,
         );
       }
@@ -413,29 +419,30 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     }
     if (plan == null) return;
     if (!mounted) return plan.drive.close();
+    final l = context.l10n;
     final free = plan.free;
     final pic = plan.previewBytes, vb = plan.vibeBytes;
     bool fits(int n) => free == null || n <= free;
-    final full = free == null ? null : '云端硬盘剩余 ${fmtBytes(free)},放不下';
+    final full = free == null ? null : l.driveFreeNotEnough(fmtBytes(free));
     final picked = await showImportPicker(
       context,
-      title: '选择要备份的内容',
-      confirmLabel: '备份',
+      title: l.chooseBackupContent,
+      confirmLabel: l.backup,
       mergeHint: false,
       options: [
         ImportOption(
           key: 'tag',
-          label: '灵感库',
-          detail: '${plan.tagCount} 条',
-          size: pic > 0 ? '要上传预览 ${fmtBytes(pic)}' : null,
+          label: l.inspirationLibrary,
+          detail: l.itemsN(plan.tagCount),
+          size: pic > 0 ? l.toUploadPreviews(fmtBytes(pic)) : null,
           enabled: plan.tagCount > 0 && fits(pic),
           warning: fits(pic) ? null : full,
         ),
         ImportOption(
           key: 'vibe',
           label: 'Vibe',
-          detail: '${plan.vibes.length} 条',
-          size: vb > 0 ? '要上传 ${fmtBytes(vb)}' : '无改动',
+          detail: l.itemsN(plan.vibes.length),
+          size: vb > 0 ? l.toUploadSize(fmtBytes(vb)) : l.noChanges,
           enabled: plan.vibes.isNotEmpty && fits(vb),
           warning: fits(vb) ? null : full,
         ),
@@ -449,7 +456,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     if (!fits(need)) {
       hintSnack(
         context,
-        '云端硬盘剩余 ${fmtBytes(free!)},这次要传 ${fmtBytes(need)}',
+        l.driveFreeNeed(fmtBytes(free!), fmtBytes(need)),
         icon: Icons.cloud_off_outlined,
       );
       return plan.drive.close();
@@ -470,7 +477,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     if (!await _ensureDrive()) return;
     setState(() {
       _busy = 'drive-restore-check';
-      _progress = '读取中…';
+      _progress = context.l10n.readingProgress;
     });
     DriveSnapshot? snap;
     var failed = false;
@@ -482,7 +489,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
         hintSnack(context, switch (e) {
           DriveException(:final message) ||
           FormatException(:final message) => message,
-          _ => '读取云端硬盘失败:$e',
+          _ => context.l10n.driveReadFailed(friendlyError(e)),
         }, icon: Icons.cloud_off_outlined);
       }
     } finally {
@@ -495,11 +502,16 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     }
     if (snap == null) {
       if (!failed && mounted) {
-        hintSnack(context, '云端硬盘里还没有备份', icon: Icons.info_outline);
+        hintSnack(
+          context,
+          context.l10n.driveNoBackupYet,
+          icon: Icons.info_outline,
+        );
       }
       return;
     }
     if (!mounted) return snap.drive.close();
+    final l = context.l10n;
     final tagN = DriveBackup.entryCount(snap);
     final insp = snap.inspiration;
     final tagOver = insp == null
@@ -521,20 +533,20 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     final vibes = snap.vibes;
     final picked = await showImportPicker(
       context,
-      title: '选择要恢复的内容',
-      confirmLabel: '恢复',
+      title: l.chooseRestoreContent,
+      confirmLabel: l.restore,
       options: [
         ImportOption(
           key: 'tag',
-          label: '灵感库',
-          detail: tagN > 0 ? '$tagN 条' : '暂无备份',
+          label: l.inspirationLibrary,
+          detail: tagN > 0 ? l.itemsN(tagN) : l.noBackupYet,
           enabled: tagN > 0,
           conflict: tagOver,
         ),
         ImportOption(
           key: 'vibe',
           label: 'Vibe',
-          detail: vibes.isNotEmpty ? '${vibes.length} 条' : '暂无备份',
+          detail: vibes.isNotEmpty ? l.itemsN(vibes.length) : l.noBackupYet,
           enabled: vibes.isNotEmpty,
           conflict: vibes.where((v) => localIds.contains(v['id'])).length,
         ),
@@ -777,12 +789,12 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     final vibeN = ref.read(vibeLibraryProvider).value?.length ?? 0;
     final l = context.l10n;
     if (tagN == 0 && vibeN == 0) {
-      hintSnack(context, '本地没有可导出的内容', icon: Icons.info_outline);
+      hintSnack(context, l.nothingToExport, icon: Icons.info_outline);
       return;
     }
     final picked = await showImportPicker(
       context,
-      title: '选择要导出的内容',
+      title: l.chooseExportContent,
       confirmLabel: l.export,
       mergeHint: false,
       options: [
@@ -826,7 +838,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
         mime: 'application/zip',
       );
       if (path != null && mounted) {
-        hintSnack(context, '已导出', icon: Icons.check_circle_outline);
+        hintSnack(context, l.exported, icon: Icons.check_circle_outline);
       }
     } on PlatformException catch (e) {
       if (mounted) {
@@ -863,26 +875,27 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     if (c == null) return '读取失败';
     if (c.updatedAt <= 0) return '暂无备份';
     final t = DateTime.fromMillisecondsSinceEpoch(c.updatedAt * 1000);
-    return '${c.count} 条 · ${_when(t)}';
+    return '${c.count} 条 · ${_when(t, context.l10n)}';
   }
 
   /// 云端硬盘里某一块的条数与时间。
   String _driveStatus(DriveSection? s) {
-    if (_driveLoading) return '读取中…';
-    if (!_driveRead) return '读取失败';
-    return s == null ? '暂无备份' : '${s.count} 条 · ${_when(s.at)}';
+    final l = context.l10n;
+    if (_driveLoading) return l.readingProgress;
+    if (!_driveRead) return l.readFailed;
+    return s == null ? l.noBackupYet : '${l.itemsN(s.count)} · ${_when(s.at, l)}';
   }
 
-  static String _when(DateTime t) {
+  static String _when(DateTime t, AppLocalizations l) {
     final d = DateTime.now().difference(t);
     return d.inMinutes < 1
-        ? '刚刚'
+        ? l.justNow
         : d.inHours < 1
-        ? '${d.inMinutes} 分钟前'
+        ? l.minutesAgoN(d.inMinutes)
         : d.inDays < 1
-        ? '${d.inHours} 小时前'
+        ? l.hoursAgoN(d.inHours)
         : d.inDays < 30
-        ? '${d.inDays} 天前'
+        ? l.daysAgoN(d.inDays)
         : '${t.year}-${t.month.toString().padLeft(2, '0')}-'
               '${t.day.toString().padLeft(2, '0')}';
   }
@@ -950,15 +963,15 @@ class _BackupPageState extends ConsumerState<BackupPage> {
             ),
             const SizedBox(height: 16),
           ],
-          const SettingsLabel('Google 云端硬盘'),
+          SettingsLabel(context.l10n.googleDrive),
           SettingsCard(
             children: [
               SettingsRow(
                 icon: Icons.account_circle_outlined,
-                title: '账号',
+                title: context.l10n.account,
                 value: _busy == 'drive-connect'
-                    ? '连接中…'
-                    : (driveEmail ?? '未连接'),
+                    ? context.l10n.connecting
+                    : (driveEmail ?? context.l10n.notConnected),
                 onTap: idle ? _driveAccount : null,
               ),
               if (driveEmail != null) ...[
@@ -975,13 +988,13 @@ class _BackupPageState extends ConsumerState<BackupPage> {
               ],
               SettingsRow(
                 icon: Icons.cloud_upload_outlined,
-                title: '备份到 Google 云端硬盘',
+                title: context.l10n.backupToDrive,
                 value: _jobValue(job, 'drive-backup'),
                 onTap: idle ? _driveBackup : null,
               ),
               SettingsRow(
                 icon: Icons.cloud_download_outlined,
-                title: '从 Google 云端硬盘恢复',
+                title: context.l10n.restoreFromDrive,
                 value: _jobValue(job, 'drive-restore'),
                 onTap: idle ? _driveRestore : null,
               ),
@@ -1009,7 +1022,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
             children: [
               SettingsRow(
                 icon: Icons.save_alt_outlined,
-                title: '导出到文件',
+                title: context.l10n.exportToFile,
                 value: _busyValue('export'),
                 onTap: idle ? _exportBackup : null,
               ),
