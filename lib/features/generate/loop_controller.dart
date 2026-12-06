@@ -3,12 +3,17 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/live_progress/live_progress.dart';
+import '../../core/net/anlas_provider.dart';
 import '../shell/shell_state.dart';
+import 'cost.dart';
 import 'gen_queue.dart';
 import 'generate_state.dart';
 import 'canvas_state.dart';
 import 'gen_modules.dart';
 import 'generation_controller.dart';
+import 'models.dart' show GenerateState, vibeSupportsModel;
+import 'nai_request.dart' show effectiveInpaintStrength;
+import 'vibe_encoder.dart' show vibeEncodeFeeKey, vibeEncodeFeeProvider;
 import '../gallery/albums/album_state.dart';
 import '../../l10n/l10n.dart';
 
@@ -50,7 +55,35 @@ class LoopNotifier extends Notifier<LoopStatus> {
   bool get _appForeground =>
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
-  Future<void> start() async {
+  Future<int> _snapshotUnitCost(GenerateState snapshot) async {
+    final isOpus = ref.read(anlasProvider).asData?.value?.isOpus ?? false;
+    final v5Charged = ref.read(v5ChargedProvider);
+    final job = snapshot.inpaint;
+    final base = job != null
+        ? estimateInpaintCost(
+            snapshot,
+            isOpus: isOpus,
+            sendW: job.sendSize?.$1 ?? snapshot.params.width,
+            sendH: job.sendSize?.$2 ?? snapshot.params.height,
+            strength: effectiveInpaintStrength(
+              snapshot.params.model,
+              job.strength,
+            ),
+            v5Charged: v5Charged,
+          )
+        : estimateCost(snapshot, isOpus: isOpus, v5Charged: v5Charged);
+    if (base > 0) return base;
+    if (!vibeSupportsModel(snapshot.params.model)) return 0;
+    final feeKey = vibeEncodeFeeKey(snapshot);
+    if (feeKey.isEmpty) return 0;
+    try {
+      return await ref.read(vibeEncodeFeeProvider(feeKey).future);
+    } catch (_) {
+      return (feeKey.split('\n').length - 1) * 2;
+    }
+  }
+
+  Future<void> start({bool paidConfirmed = false}) async {
     // 手动生成中不再让位:并行之后手动那条只是池子里的一员,循环照常投。
     if (state.active || ref.read(genQueueProvider).active) return;
     final total = ref.read(generateProvider).params.loop.count; // 开跑时锁档位
@@ -81,6 +114,14 @@ class LoopNotifier extends Notifier<LoopStatus> {
           prompts.applyTo(ref.read(generateProvider)),
           ref.read(genModulesProvider).value ?? const GenModuleSettings(),
         );
+        if (total == 0 && !paidConfirmed) {
+          if (await _snapshotUnitCost(snapshot) > 0) {
+            ok = false;
+            break;
+          }
+          if (!ok || state.stopping) break;
+        }
+        if (total != 0 && dispatched >= total) break;
         dispatched++;
         // 非 ok 一律停(含用户取消):挂机连续失败无意义,也不该替用户决定重试
         final outcome = await gen.generate(
@@ -97,23 +138,36 @@ class LoopNotifier extends Notifier<LoopStatus> {
       }
     }
 
-    final workers = await gen.concurrency();
-    await Future.wait([for (var i = 0; i < workers; i++) worker()]);
-    state = const LoopStatus();
+    try {
+      final workers = await gen.concurrency();
+      await Future.wait([for (var i = 0; i < workers; i++) worker()]);
+    } catch (_) {
+      ok = false;
+    } finally {
+      state = const LoopStatus();
+    }
 
     // 循环期间单张不撤/不留通知(见 generation_controller._inLoop),
     // 统一在此收尾:岛上先显示完成态;前台不留通知,后台留一条汇总可点回应用。
-    final l = l10nNow;
-    await LiveProgress.instance.finish(
-      title: ok ? l.loopDone : (done > 0 ? l.loopAborted : l.generationFailed),
-      text: _appForeground
-          ? ''
-          : (done > 0 ? l.loopDoneText(done) : l.tapToReturn),
-      short: ok ? l.shortDone : l.shortStopped,
-      keep: !_appForeground,
-    );
+    try {
+      final l = l10nNow;
+      await LiveProgress.instance.finish(
+        title: ok
+            ? l.loopDone
+            : (done > 0 ? l.loopAborted : l.generationFailed),
+        text: _appForeground
+            ? ''
+            : (done > 0 ? l.loopDoneText(done) : l.tapToReturn),
+        short: ok ? l.shortDone : l.shortStopped,
+        keep: !_appForeground,
+      );
+    } catch (_) {}
     // 循环收尾后放行排队任务(失败中止时不放行,先让用户处理错误)
-    if (ok) unawaited(ref.read(genQueueProvider.notifier).maybeStart());
+    if (ok) {
+      unawaited(
+        ref.read(genQueueProvider.notifier).maybeStart().catchError((_) {}),
+      );
+    }
   }
 
   /// 请求停止:当前张跑完后不再续(不打断进行中的生成)。

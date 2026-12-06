@@ -13,19 +13,53 @@ import 'dart:ui' as ui;
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'transparency.dart';
-import 'webp_to_png.dart' show encodePngWithText;
+import 'webp_to_png.dart'
+    show
+        encodePngWithText,
+        imagePixelsWithinLimit,
+        isWebp,
+        pngSizeOfBytes,
+        webpSizeOf;
+
+void _ensureHeaderPixelsWithinLimit(Uint8List bytes) {
+  if (bytes.length >= 8 &&
+      bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4E &&
+      bytes[3] == 0x47 &&
+      bytes[4] == 0x0D &&
+      bytes[5] == 0x0A &&
+      bytes[6] == 0x1A &&
+      bytes[7] == 0x0A) {
+    final sz = pngSizeOfBytes(bytes);
+    if (sz == null || !imagePixelsWithinLimit(sz.$1, sz.$2)) {
+      throw StateError('图片尺寸超限');
+    }
+    return;
+  }
+  if (isWebp(bytes)) {
+    final sz = webpSizeOf(bytes);
+    if (sz == null || !imagePixelsWithinLimit(sz.$1, sz.$2)) {
+      throw StateError('图片尺寸超限');
+    }
+  }
+}
 
 /// 解码为非预乘 RGBA8888，拿到像素后立即释放 native codec 与 ui.Image。
 Future<(Uint8List, int, int)> _decodeStraightRgba(Uint8List bytes) async {
+  _ensureHeaderPixelsWithinLimit(bytes);
   final codec = await ui.instantiateImageCodec(bytes);
   try {
     final frame = await codec.getNextFrame();
     final img = frame.image;
     try {
+      final w = img.width, h = img.height;
+      if (!imagePixelsWithinLimit(w, h)) {
+        throw StateError('图片尺寸超限');
+      }
       final bd = await img.toByteData(
         format: ui.ImageByteFormat.rawStraightRgba,
       );
-      final w = img.width, h = img.height;
       if (bd == null) throw StateError('图片解码失败');
       return (bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes), w, h);
     } finally {

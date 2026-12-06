@@ -29,6 +29,36 @@ const _textOrder = [
   'Comment',
 ];
 
+/// 允许解码的单图总像素上限。
+const kMaxImagePixels = 64000000;
+
+/// 判断宽高乘积是否在允许的像素上限内(避免整数乘法溢出)。
+bool imagePixelsWithinLimit(int w, int h, {int maxPixels = kMaxImagePixels}) =>
+    w > 0 && h > 0 && w <= maxPixels ~/ h;
+
+/// 只读 PNG IHDR 头拿宽高,不解码整图;非合法 PNG 头返回 null。
+(int, int)? pngSizeOfBytes(Uint8List b) {
+  if (b.length < 24 ||
+      b[0] != 0x89 ||
+      b[1] != 0x50 ||
+      b[2] != 0x4E ||
+      b[3] != 0x47 ||
+      b[4] != 0x0D ||
+      b[5] != 0x0A ||
+      b[6] != 0x1A ||
+      b[7] != 0x0A ||
+      b[12] != 0x49 ||
+      b[13] != 0x48 ||
+      b[14] != 0x44 ||
+      b[15] != 0x52) {
+    return null;
+  }
+  final v = ByteData.sublistView(b);
+  final w = v.getUint32(16);
+  final h = v.getUint32(20);
+  return w > 0 && h > 0 ? (w, h) : null;
+}
+
 bool isWebp(Uint8List b) =>
     b.length >= 12 &&
     b[0] == 0x52 &&
@@ -264,6 +294,9 @@ Uint8List encodePngWithText(
   bool hasAlpha,
   Map<String, String> text,
 ) {
+  if (!imagePixelsWithinLimit(w, h)) {
+    throw const FormatException('PNG 尺寸超限');
+  }
   final bpp = hasAlpha ? 4 : 3;
   var px = rgba;
   if (!hasAlpha) {
@@ -307,8 +340,15 @@ Uint8List encodePngWithText(
 /// 整套还原:解码 → 读文字块 → 编 PNG。不是 WebP 原样返回。放后台 isolate 跑(compute)。
 Uint8List webpToPng(Uint8List webp) {
   if (!isWebp(webp)) return webp;
+  final sz = webpSizeOf(webp);
+  if (sz == null || !imagePixelsWithinLimit(sz.$1, sz.$2)) {
+    throw const FormatException('WebP 尺寸超限');
+  }
   final image = img.WebPDecoder().decode(webp);
   if (image == null) throw const FormatException('WebP 解码失败');
+  if (!imagePixelsWithinLimit(image.width, image.height)) {
+    throw const FormatException('WebP 尺寸超限');
+  }
   final rgba = image.getBytes(order: img.ChannelOrder.rgba);
   return encodePngWithText(
     rgba,

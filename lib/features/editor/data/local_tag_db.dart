@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/util/log.dart';
 import 'suggestions.dart';
 import 'tag_index.dart';
 
@@ -26,7 +26,7 @@ class LocalTagDb {
     try {
       return TagIndex(await rootBundle.load(kTagIndexAsset));
     } catch (e) {
-      debugPrint('离线词库索引读取失败:$e');
+      logd('离线词库索引读取失败:$e');
       return null;
     }
   }();

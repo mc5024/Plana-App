@@ -34,9 +34,14 @@ class _BackendClient extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
-    if (request.url.path.startsWith('/api/') &&
+    final isApi = request.url.path.startsWith('/api/');
+    if (isApi &&
         !request.headers.keys.any((k) => k.toLowerCase() == 'x-app-version')) {
       request.headers[kAppVersionHeader] = kAppVersion;
+    }
+    if (isApi ||
+        request.headers.keys.any((k) => k.toLowerCase() == 'authorization')) {
+      request.followRedirects = false;
     }
     return _inner.send(request);
   }

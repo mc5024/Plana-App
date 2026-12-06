@@ -170,7 +170,7 @@ void main() {
   });
 }
 
-/// Keystore 彻底用不了的机器:读写都抛。
+/// Keystore 彻底用不了的机器:读写都抛 KeyStoreException。
 class _Broken extends FlutterSecureStorage {
   @override
   Future<String?> read({
@@ -181,7 +181,7 @@ class _Broken extends FlutterSecureStorage {
     WebOptions? webOptions,
     AppleOptions? mOptions,
     WindowsOptions? wOptions,
-  }) async => throw StateError('keystore');
+  }) async => throw StateError('KeyStoreException');
 
   @override
   Future<void> write({
@@ -193,7 +193,7 @@ class _Broken extends FlutterSecureStorage {
     WebOptions? webOptions,
     AppleOptions? mOptions,
     WindowsOptions? wOptions,
-  }) async => throw StateError('keystore');
+  }) async => throw StateError('KeyStoreException');
 
   @override
   Future<Map<String, String>> readAll({
@@ -203,5 +203,5 @@ class _Broken extends FlutterSecureStorage {
     WebOptions? webOptions,
     AppleOptions? mOptions,
     WindowsOptions? wOptions,
-  }) async => throw StateError('keystore');
+  }) async => throw StateError('KeyStoreException');
 }

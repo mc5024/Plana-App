@@ -13,6 +13,7 @@ import '../app_info.dart' show kAppVersion;
 import '../util/log.dart';
 import 'backend_config.dart';
 import 'backend_http.dart';
+import 'gen_abort.dart';
 import 'nai_client.dart' show NaiUsage, parseNaiUsage;
 
 /// 后端请求失败(网络/非 2xx/格式)。`message` 为可直接展示的人类可读文案。
@@ -2389,7 +2390,9 @@ class BackendClient {
     String mode = 'legacy',
     String? model,
     double? declaredBlurSigma,
+    GenAbort? abort,
   }) async {
+    if (abort?.aborted ?? false) throw BackendException('已取消');
     final sw = Stopwatch()..start();
     final fields = <String, dynamic>{
       'width': width,
@@ -2401,16 +2404,45 @@ class BackendClient {
     };
     final timeout = Duration(seconds: mode == 'nai5' ? 300 : 120);
     final binary = (await caps()).upscaleBinary;
+    if (abort?.aborted ?? false) throw BackendException('已取消');
     final ({bool success, Uint8List? image, String message}) r;
     if (binary) {
-      r = await _upscaleBinary(sessionId, image, fields, timeout);
+      r = await _upscaleBinary(sessionId, image, fields, timeout, abort: abort);
     } else {
-      final j = await _postJson(
-        '/upscale',
-        {'image': base64Encode(image), ...fields},
-        sessionId,
-        timeout,
-      );
+      final stop = Completer<void>();
+      void stopNow() {
+        if (!stop.isCompleted) stop.complete();
+      }
+
+      abort?.whenAbort(stopNow);
+      if (stop.isCompleted) throw BackendException('已取消');
+      final payload = jsonEncode({'image': base64Encode(image), ...fields});
+      final req =
+          http.AbortableRequest(
+              'POST',
+              _u('/upscale'),
+              abortTrigger: stop.future,
+            )
+            ..followRedirects = false
+            ..headers.addAll(_headers(sessionId))
+            ..body = payload;
+      final Map<String, dynamic> j;
+      try {
+        j = await _handle(
+          () async {
+            try {
+              return await http.Response.fromStream(await _http.send(req));
+            } finally {
+              stopNow();
+            }
+          },
+          timeout: _sendTimeout(payload.length, timeout),
+        );
+      } catch (_) {
+        stopNow();
+        if (abort?.aborted ?? false) throw BackendException('已取消');
+        rethrow;
+      }
       final out = j['image'];
       r = (
         success: j['success'] == true,
@@ -2431,35 +2463,52 @@ class BackendClient {
     String sessionId,
     Uint8List image,
     Map<String, dynamic> fields,
-    Duration timeout,
-  ) async {
+    Duration timeout, {
+    GenAbort? abort,
+  }) async {
     if (baseUrl.isEmpty) throw BackendException('未配置后端地址');
-    final req = http.MultipartRequest('POST', _u('/upscale/binary'))
-      ..headers['Authorization'] = 'Bearer $sessionId'
-      ..files.add(
-        http.MultipartFile.fromBytes(
-          'request',
-          utf8.encode(jsonEncode(fields)),
-          filename: 'blob',
-          contentType: http.MediaType('application', 'json'),
-        ),
-      )
-      ..files.add(
-        http.MultipartFile.fromBytes(
-          'image',
-          image,
-          filename: 'blob',
-          contentType: http.MediaType('image', 'png'),
-        ),
-      );
+    final stop = Completer<void>();
+    void stopNow() {
+      if (!stop.isCompleted) stop.complete();
+    }
+
+    abort?.whenAbort(stopNow);
+    if (stop.isCompleted) throw BackendException('已取消');
+    final req =
+        http.AbortableMultipartRequest(
+            'POST',
+            _u('/upscale/binary'),
+            abortTrigger: stop.future,
+          )
+          ..followRedirects = false
+          ..headers['Authorization'] = 'Bearer $sessionId'
+          ..files.add(
+            http.MultipartFile.fromBytes(
+              'request',
+              utf8.encode(jsonEncode(fields)),
+              filename: 'blob',
+              contentType: http.MediaType('application', 'json'),
+            ),
+          )
+          ..files.add(
+            http.MultipartFile.fromBytes(
+              'image',
+              image,
+              filename: 'blob',
+              contentType: http.MediaType('image', 'png'),
+            ),
+          );
     final http.Response resp;
     try {
       resp = await http.Response.fromStream(
         await _http.send(req),
       ).timeout(_sendTimeout(image.length, timeout));
     } on TimeoutException {
+      stopNow();
       throw BackendException('连接后端超时,请检查地址与网络');
     } catch (_) {
+      stopNow();
+      if (abort?.aborted ?? false) throw BackendException('已取消');
       throw BackendException('无法连接后端,请检查地址与网络');
     }
     final type = resp.headers['content-type'] ?? '';
@@ -2894,6 +2943,7 @@ class BackendClient {
       return chunk;
     });
     final req = http.MultipartRequest('POST', _u('/lora/upload'))
+      ..followRedirects = false
       ..headers['Authorization'] = 'Bearer $sessionId'
       ..headers[kAppVersionHeader] = kAppVersion
       ..fields['display_name'] = displayName

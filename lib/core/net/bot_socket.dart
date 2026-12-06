@@ -76,7 +76,7 @@ class BotSocket {
   void warm(String base, String sessionId, {bool resident = false}) {
     if (base.isEmpty || sessionId.isEmpty) return;
     if (resident) _keep = true;
-    unawaited(_ensure(base, sessionId));
+    unawaited(_ensure(base, sessionId).catchError((_) {}));
     if (_subs.isEmpty) _armIdle();
   }
 
@@ -111,7 +111,7 @@ class BotSocket {
     if (isOpen && base == _base && sessionId == _sid) {
       _sendSubscribe(sub);
     } else {
-      unawaited(_ensure(base, sessionId));
+      unawaited(_ensure(base, sessionId).catchError((_) {}));
     }
     return sub;
   }
@@ -160,7 +160,7 @@ class BotSocket {
       return;
     }
     if (base != _base || sid != _sid) {
-      unawaited(ws.close());
+      unawaited(ws.close().catchError((_) {}));
       return;
     }
     _ws = ws;
@@ -272,7 +272,7 @@ class BotSocket {
   /// 换一条新连接,订阅照旧。
   void _restart() {
     _drop();
-    if (_wanted) unawaited(_ensure(_base, _sid));
+    if (_wanted) unawaited(_ensure(_base, _sid).catchError((_) {}));
   }
 
   void _scheduleReconnect() {
@@ -280,7 +280,7 @@ class BotSocket {
     final delay = Duration(seconds: _reconnectDelay);
     _reconnectDelay = _reconnectDelay >= 8 ? 10 : _reconnectDelay * 2;
     _reconnect = Timer(delay, () {
-      if (_wanted) unawaited(_ensure(_base, _sid));
+      if (_wanted) unawaited(_ensure(_base, _sid).catchError((_) {}));
     });
   }
 
@@ -303,8 +303,9 @@ class BotSocket {
     for (final s in _subs.values) {
       s._acked = false;
     }
-    unawaited(_sub?.cancel());
+    final sub = _sub;
     _sub = null;
+    if (sub != null) unawaited(sub.cancel().catchError((_) {}));
     _ws = null;
   }
 
@@ -313,6 +314,6 @@ class BotSocket {
     _teardown();
     _reconnect?.cancel();
     _idle?.cancel();
-    if (ws != null) unawaited(ws.close());
+    if (ws != null) unawaited(ws.close().catchError((_) {}));
   }
 }

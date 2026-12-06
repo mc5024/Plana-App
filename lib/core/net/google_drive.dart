@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' show min;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:google_sign_in_platform_interface/google_sign_in_platform_interface.dart';
@@ -38,12 +39,24 @@ final googleDriveAuthProvider = NotifierProvider<GoogleDriveAuth, String?>(
 class GoogleDriveAuth extends Notifier<String?> {
   static Future<void>? _init;
 
+  @visibleForTesting
+  static void resetInitForTest() => _init = null;
+
   @override
   String? build() => ref.read(prefsStoreProvider).get(_kEmailKey);
 
-  Future<void> _ready() => _init ??= GoogleSignIn.instance.initialize(
-    serverClientId: _kServerClientId,
-  );
+  Future<void> _ready() {
+    final existing = _init;
+    if (existing != null) return existing;
+    late final Future<void> f;
+    f = GoogleSignIn.instance
+        .initialize(serverClientId: _kServerClientId)
+        .catchError((Object e, StackTrace st) {
+          if (identical(_init, f)) _init = null;
+          Error.throwWithStackTrace(e, st);
+        });
+    return _init = f;
+  }
 
   /// 选账号并授权;用户取消返回 false。
   Future<bool> connect() async {
@@ -71,6 +84,11 @@ class GoogleDriveAuth extends Notifier<String?> {
   Future<void> disconnect() async {
     try {
       await _ready();
+      if (state != null) {
+        try {
+          await token(interactive: false);
+        } catch (_) {}
+      }
       await GoogleSignIn.instance.disconnect();
     } catch (_) {} // 撤销失败(如没网)也照样在本机断开
     await ref.read(prefsStoreProvider).delete(key: _kEmailKey);
@@ -134,12 +152,13 @@ typedef DriveFile = ({
 /// 云端硬盘隐藏数据区的文件接口。令牌失效自动换一次。
 class DriveClient {
   /// [interactive] = 第一次取令牌时允许弹授权(用户刚点过按钮)。
-  DriveClient(this._auth, {this._interactive = false});
+  DriveClient(this._auth, {this._interactive = false, http.Client? httpClient})
+    : _http = _NoRedirectDriveClient(httpClient ?? http.Client());
 
   final GoogleDriveAuth _auth;
   bool _interactive;
   String? _token;
-  final http.Client _http = http.Client();
+  final http.Client _http;
 
   static const _api = 'https://www.googleapis.com/drive/v3';
   static const _upload = 'https://www.googleapis.com/upload/drive/v3/files';
@@ -341,6 +360,7 @@ class DriveClient {
     );
     final session = init.headers['location'];
     if (session == null) throw DriveException('Google 云端硬盘没给上传地址');
+    final sessionUri = validateUploadSessionUri(session);
     var offset = 0;
     var retries = 0;
     while (true) {
@@ -350,7 +370,7 @@ class DriveClient {
       try {
         r = await _send(
           (h) => _http.put(
-            Uri.parse(session),
+            sessionUri,
             headers: {
               ...h,
               'Content-Range': 'bytes $offset-${offset + n - 1}/$size',
@@ -364,7 +384,7 @@ class DriveClient {
         if (e.status != null || ++retries > 3) rethrow;
         final s = await _send(
           (h) => _http.put(
-            Uri.parse(session),
+            sessionUri,
             headers: {...h, 'Content-Range': 'bytes */$size'},
           ),
         );
@@ -376,6 +396,26 @@ class DriveClient {
       offset = _rangeEnd(r.headers['range']);
       onSent?.call(offset);
     }
+  }
+
+  /// 校验分段上传会话地址:只允许 HTTPS 且主机属于 googleapis.com。
+  @visibleForTesting
+  static Uri validateUploadSessionUri(String raw) {
+    final uri = Uri.tryParse(raw);
+    final host = uri?.host.toLowerCase() ?? '';
+    final validHost =
+        host == 'googleapis.com' ||
+        (host.length > '.googleapis.com'.length &&
+            host.endsWith('.googleapis.com') &&
+            !host.startsWith('.'));
+    if (uri == null ||
+        !uri.hasScheme ||
+        uri.scheme.toLowerCase() != 'https' ||
+        uri.userInfo.isNotEmpty ||
+        !validHost) {
+      throw DriveException('Google 云端硬盘上传地址异常');
+    }
+    return uri;
   }
 
   static String _done(
@@ -407,4 +447,19 @@ class DriveClient {
       if (e.status != 404) rethrow;
     }
   }
+}
+
+class _NoRedirectDriveClient extends http.BaseClient {
+  _NoRedirectDriveClient(this._inner);
+
+  final http.Client _inner;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    request.followRedirects = false;
+    return _inner.send(request);
+  }
+
+  @override
+  void close() => _inner.close();
 }

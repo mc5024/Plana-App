@@ -671,6 +671,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
             imageHash: hash,
             model: model,
             infoExtracted: res.ie,
+            useGate: true,
           );
           spent = true;
         }

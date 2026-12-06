@@ -1,14 +1,19 @@
 import 'dart:convert';
-import 'dart:io' show gzip;
+import 'dart:io' show ZLibDecoder, gzip;
 import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../../core/util/prompt_convert.dart' show stripInlineTags;
-import '../../core/util/webp_to_png.dart' show isWebp, readWebpText;
+import '../../core/util/webp_to_png.dart'
+    show
+        imagePixelsWithinLimit,
+        isWebp,
+        pngSizeOfBytes,
+        readWebpText,
+        webpSizeOf;
 
 /// 图片元数据解析。移植自 web 桌面端 `utils/imageMetadata.ts`:
 /// 支持 PNG tEXt/iTXt 块(NovelAI Comment / SD parameters / ComfyUI prompt)、
@@ -854,10 +859,24 @@ MapEntry<String, Map>? _findMainSampler(Map graph) {
   return MapEntry(pick, graph[pick] as Map);
 }
 
+const _kMaxCondVisits = 256;
+
 /// 顺着 conditioning 链找到文本。中间可能夹着 Combine/Concat/SetArea 等节点。
-String? _resolveConditioningText(Map graph, Object? ref, [int depth = 0]) {
+String? _resolveConditioningText(
+  Map graph,
+  Object? ref, {
+  int depth = 0,
+  Set<String>? visited,
+  List<int>? budget,
+}) {
   if (!_isNodeRef(ref) || depth > 12) return null;
-  final node = graph[_refId(ref)];
+  final seen = visited ?? <String>{};
+  final left = budget ?? <int>[_kMaxCondVisits];
+  if (left[0] <= 0) return null;
+  final id = _refId(ref);
+  if (!seen.add(id)) return null;
+  left[0]--;
+  final node = graph[id];
   if (node is! Map) return null;
   final inputs = node['inputs'];
   if (inputs is! Map) return null;
@@ -875,9 +894,16 @@ String? _resolveConditioningText(Map graph, Object? ref, [int depth = 0]) {
   // 中间节点:只沿 conditioning 类输入继续找,避免窜到 model/clip 分支上
   final condRe = RegExp('cond', caseSensitive: false);
   for (final entry in inputs.entries) {
+    if (left[0] <= 0) break;
     if (!_isNodeRef(entry.value)) continue;
     if (!condRe.hasMatch(entry.key.toString())) continue;
-    final text = _resolveConditioningText(graph, entry.value, depth + 1);
+    final text = _resolveConditioningText(
+      graph,
+      entry.value,
+      depth: depth + 1,
+      visited: seen,
+      budget: left,
+    );
     if (text != null) return text;
   }
   return null;
@@ -1046,6 +1072,7 @@ ImageMetadata? _parseExif(Uint8List bytes) {
         }
         if (bytes[offset] == 0xFF) {
           final segLen = (bytes[offset + 2] << 8) | bytes[offset + 3];
+          if (segLen < 2) break;
           offset += 2 + segLen;
         } else {
           break;
@@ -1232,24 +1259,89 @@ bool _canHaveStealthAlpha(Uint8List bytes) {
   return false;
 }
 
+const _kLsbHeaderBits = 152; // 15B magic + 4B uint32 bit-length
+const _kMaxLsbCompressedBytes = 8 * 1024 * 1024;
+const _kMaxLsbDecompressedBytes = 16 * 1024 * 1024;
+
+class _DecompressLimitExceeded implements Exception {
+  const _DecompressLimitExceeded();
+}
+
+class _BoundedBytesSink implements Sink<List<int>> {
+  _BoundedBytesSink(this.maxBytes);
+
+  final int maxBytes;
+  final _out = BytesBuilder(copy: false);
+  int _total = 0;
+
+  Uint8List takeBytes() => _out.takeBytes();
+
+  @override
+  void add(List<int> data) {
+    _total += data.length;
+    if (_total > maxBytes) throw const _DecompressLimitExceeded();
+    _out.add(data);
+  }
+
+  @override
+  void close() {}
+}
+
+/// 分块流式解压并限制输出字节上限,超限时抛 [_DecompressLimitExceeded]。
+Uint8List _decompressWithLimit(
+  Uint8List compressed, {
+  required ZLibDecoder decoder,
+  int maxBytes = _kMaxLsbDecompressedBytes,
+}) {
+  final sink = _BoundedBytesSink(maxBytes);
+  final input = decoder.startChunkedConversion(sink);
+  const step = 4096;
+  for (var off = 0; off < compressed.length; off += step) {
+    final end = off + step < compressed.length ? off + step : compressed.length;
+    input.add(Uint8List.sublistView(compressed, off, end));
+  }
+  input.close();
+  return sink.takeBytes();
+}
+
+@visibleForTesting
+Map<String, dynamic>? decodeLsbFromRgba(Uint8List rgba, int w, int h) =>
+    _decodeLsbFromRgba(rgba, w, h);
+
 Map<String, dynamic>? _decodeLsbFromRgba(Uint8List rgba, int w, int h) {
   try {
+    if (!imagePixelsWithinLimit(w, h)) return null;
+    final totalPixels = w * h;
+    if (totalPixels <= _kLsbHeaderBits || rgba.length < totalPixels * 4) {
+      return null;
+    }
     final reader = _LsbExtractor(rgba, w, h);
     const magic = 'stealth_pngcomp';
     final magicBytes = reader.getBytes(magic.length);
     if (utf8.decode(magicBytes, allowMalformed: true) != magic) return null;
 
     final lenBits = reader.getUint32();
-    final lenBytes = (lenBits / 8).ceil();
-    if (lenBytes <= 0 || lenBytes > 50 * 1024 * 1024) return null;
+    if (lenBits <= 0) return null;
+    final lenBytes = (lenBits + 7) ~/ 8;
+    final maxCapacity = (totalPixels - _kLsbHeaderBits) ~/ 8;
+    if (lenBytes <= 0 ||
+        lenBytes > maxCapacity ||
+        lenBytes > _kMaxLsbCompressedBytes) {
+      return null;
+    }
     final compressed = reader.getBytes(lenBytes);
 
-    List<int>? raw;
+    Uint8List? raw;
     try {
-      raw = gzip.decode(compressed);
+      raw = _decompressWithLimit(compressed, decoder: gzip.decoder);
+    } on _DecompressLimitExceeded {
+      return null;
     } catch (_) {
       try {
-        raw = const ZLibDecoder().decodeBytes(compressed, raw: true);
+        raw = _decompressWithLimit(
+          compressed,
+          decoder: ZLibDecoder(raw: true),
+        );
       } catch (_) {
         return null;
       }
@@ -1264,6 +1356,11 @@ Map<String, dynamic>? _decodeLsbFromRgba(Uint8List rgba, int w, int h) {
 
 Future<Map<String, dynamic>?> _extractLsb(Uint8List bytes) async {
   if (!_canHaveStealthAlpha(bytes)) return null;
+  final headerSize = pngSizeOfBytes(bytes) ?? webpSizeOf(bytes);
+  if (headerSize == null ||
+      !imagePixelsWithinLimit(headerSize.$1, headerSize.$2)) {
+    return null;
+  }
   ui.Codec? codec;
   ui.Image? img;
   try {
@@ -1271,6 +1368,7 @@ Future<Map<String, dynamic>?> _extractLsb(Uint8List bytes) async {
     final frame = await codec.getNextFrame();
     img = frame.image;
     final w = img.width, h = img.height;
+    if (!imagePixelsWithinLimit(w, h)) return null;
     final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
     if (bd == null) return null;
     final rgba = bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes);

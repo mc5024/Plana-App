@@ -38,7 +38,9 @@ Future<OrtSession> _ensureSession() {
         (s) async {
           _loading = null;
           if (gen != _sessionGen) {
-            await s.close();
+            try {
+              await s.close();
+            } catch (_) {}
             throw StateError('censor session disposed');
           }
           _session = s;
@@ -64,7 +66,11 @@ Future<void> disposeCensorSession() async {
   _sessionGen++;
   final s = _session;
   _session = null;
-  if (s != null) await s.close();
+  if (s != null) {
+    try {
+      await s.close();
+    } catch (_) {}
+  }
 }
 
 /// 检测需要打码的区域。[rgba] 是 `ui.Image.toByteData(rawRgba)` 的裸字节。
