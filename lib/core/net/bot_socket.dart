@@ -83,13 +83,19 @@ class BotSocket {
   /// 不再常驻(退出 bot 模式 / 会话没了)。在跑的订阅不受影响,跑完即关。
   void stop() {
     _keep = false;
-    if (_subs.isEmpty) _drop();
+    if (_subs.isEmpty) {
+      _base = '';
+      _sid = '';
+      _connecting = null;
+      _drop();
+    }
   }
 
   void setForeground(bool foreground) {
     _foreground = foreground;
     if (foreground) {
       _idle?.cancel();
+      if (isOpen) _beat();
     } else if (_subs.isEmpty) {
       _armIdle();
     }
@@ -159,7 +165,7 @@ class BotSocket {
       _scheduleReconnect();
       return;
     }
-    if (base != _base || sid != _sid) {
+    if (!_wanted || base != _base || sid != _sid) {
       unawaited(ws.close().catchError((_) {}));
       return;
     }

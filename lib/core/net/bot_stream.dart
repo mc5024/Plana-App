@@ -301,12 +301,16 @@ Future<List<Uint8List>> streamBotTask({
   // 一个低频的存活探测。2.5s 一轮打满一次生成要二十多个请求,全是白问。
   // WS 一断立刻回到 2.5s,兜底能力不变。
   var lastPollAt = 0;
+  var polling = false;
+  var emptyCompletedPolls = 0;
+  const maxEmptyCompletedPolls = 3;
   final poll = Timer.periodic(const Duration(milliseconds: 2500), (_) async {
-    if (completer.isCompleted) return;
+    if (completer.isCompleted || polling) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     final gap = wsSub.live ? 30000 : 2500;
     if (now - lastPollAt < gap) return;
     lastPollAt = now;
+    polling = true;
     try {
       final t = await client.getTask(sessionId: sessionId, taskId: taskId);
       pollFails = 0; // 联系上了就清零
@@ -320,9 +324,14 @@ Future<List<Uint8List>> streamBotTask({
       warn(t.warning);
       if (t.completed) {
         if (t.urls.isNotEmpty) {
+          emptyCompletedPolls = 0;
           await done(t.urls);
         } else {
-          logi('[bot] $taskId poll completed 但 result 无图');
+          emptyCompletedPolls++;
+          logi('[bot] $taskId poll completed 但 result 无图 ($emptyCompletedPolls)');
+          if (emptyCompletedPolls >= maxEmptyCompletedPolls) {
+            fail(BackendException('生成完成但未返回图片结果'));
+          }
         }
       } else if (t.failed) {
         fail(BackendException(t.error ?? '生成失败'));
@@ -348,6 +357,8 @@ Future<List<Uint8List>> streamBotTask({
       if (++pollFails >= maxPollFails) {
         fail(BackendException('与后端失去连接,请检查网络'));
       }
+    } finally {
+      polling = false;
     }
   });
 

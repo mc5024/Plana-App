@@ -168,17 +168,28 @@ final gallerySearchProvider =
 class GallerySearchNotifier extends Notifier<GallerySearchState> {
   GalleryStore get _store => ref.read(appStoresProvider).gallery;
 
+  int _epoch = 0;
+  final Set<String> _putDuringBackfill = <String>{};
+  final Set<String> _removedDuringBackfill = <String>{};
+
   @override
   GallerySearchState build() {
-    Future.microtask(_init); // build 里不做 IO
+    final epoch = _epoch;
+    Future.microtask(() => _init(epoch)); // build 里不做 IO
     return const GallerySearchState();
   }
 
-  Future<void> _init() async {
+  Future<void> _init(int epoch) async {
+    if (!ref.mounted || epoch != _epoch) return;
     final loaded = await _store.readSearchIndex();
-    // 已 put 的新图优先(_init 前生成的),盘上旧值不回退它
-    state = state.copyWith(byId: {...loaded, ...state.byId});
-    await _backfill();
+    if (!ref.mounted || epoch != _epoch) return;
+    // 已 put 的新图优先(_init 前生成的),已删条目不复活
+    final filtered = {
+      for (final e in loaded.entries)
+        if (!_removedDuringBackfill.contains(e.key)) e.key: e.value,
+    };
+    state = state.copyWith(byId: {...filtered, ...state.byId});
+    await _backfill(epoch);
   }
 
   /// 每批回填的快照数。
@@ -186,16 +197,18 @@ class GallerySearchNotifier extends Notifier<GallerySearchState> {
 
   /// 老图回填:盘上有快照但索引缺的,分批在后台 isolate 里读快照、抽取;每批
   /// 做完就落盘,中途被杀下次接着补。顺带清掉快照已不在的陈条(崩溃残留)。
-  Future<void> _backfill() async {
+  Future<void> _backfill(int epoch) async {
     final ids = await _store.listInputIds();
+    if (!ref.mounted || epoch != _epoch) return;
     final live = ids.toSet();
     final missing = [
       for (final id in ids)
-        if (!state.byId.containsKey(id)) id,
+        if (!state.byId.containsKey(id) && !_removedDuringBackfill.contains(id))
+          id,
     ];
     final stale = [
       for (final id in state.byId.keys)
-        if (!live.contains(id)) id,
+        if (!live.contains(id) && !_putDuringBackfill.contains(id)) id,
     ];
     if (missing.isEmpty && stale.isEmpty) return;
 
@@ -203,36 +216,61 @@ class GallerySearchNotifier extends Notifier<GallerySearchState> {
       state = state.copyWith(building: true, done: 0, total: missing.length);
     }
     for (var i = 0; i < missing.length; i += _batch) {
-      final add = await _metasInIsolate([
+      final batchIds = [
         for (final id in missing.skip(i).take(_batch))
-          (id: id, path: _store.inputPathOf(id)),
+          if (!_removedDuringBackfill.contains(id)) id,
+      ];
+      if (batchIds.isEmpty) continue;
+      final add = await _metasInIsolate([
+        for (final id in batchIds) (id: id, path: _store.inputPathOf(id)),
       ]);
-      state = state.copyWith(
-        byId: {...state.byId, ...add},
-        done: math.min(i + _batch, missing.length),
-      );
-      _store.appendSearch(add);
+      if (!ref.mounted || epoch != _epoch) return;
+      final kept = {
+        for (final e in add.entries)
+          if (!_removedDuringBackfill.contains(e.key)) e.key: e.value,
+      };
+      if (kept.isNotEmpty) {
+        state = state.copyWith(
+          byId: {...state.byId, ...kept},
+          done: math.min(i + _batch, missing.length),
+        );
+        _store.appendSearch(kept);
+      } else {
+        state = state.copyWith(done: math.min(i + _batch, missing.length));
+      }
     }
-    final next = {...state.byId}..removeWhere((id, _) => !live.contains(id));
+    if (!ref.mounted || epoch != _epoch) return;
+    final staleSet = {
+      for (final id in stale)
+        if (!_putDuringBackfill.contains(id)) id,
+    };
+    final next = {...state.byId}..removeWhere((id, _) => staleSet.contains(id));
     state = GallerySearchState(byId: next);
-    _store.appendSearchRemovals(stale);
+    if (staleSet.isNotEmpty) {
+      _store.appendSearchRemovals(staleSet.toList());
+    }
   }
 
   /// 新结果入索引(addResult 同帧调,input 在内存,零 IO)。
   void put(String id, GenerateState input) {
     final m = metaOfInput(input);
+    _removedDuringBackfill.remove(id);
+    _putDuringBackfill.add(id);
     state = state.copyWith(byId: {...state.byId, id: m});
     _store.appendSearch({id: m});
   }
 
   /// 删除/裁剪联动。
   void removeAll(Iterable<String> ids) {
+    final gone = ids.toSet();
+    if (gone.isEmpty) return;
+    _removedDuringBackfill.addAll(gone);
+    _putDuringBackfill.removeAll(gone);
     final drop = [
-      for (final id in ids.toSet())
+      for (final id in gone)
         if (state.byId.containsKey(id)) id,
     ];
     if (drop.isEmpty) return;
-    final gone = drop.toSet();
     state = state.copyWith(
       byId: {...state.byId}..removeWhere((id, _) => gone.contains(id)),
     );
@@ -240,8 +278,10 @@ class GallerySearchNotifier extends Notifier<GallerySearchState> {
   }
 
   void clear() {
-    if (state.byId.isEmpty) return;
-    state = state.copyWith(byId: const {});
+    _epoch++;
+    _putDuringBackfill.clear();
+    _removedDuringBackfill.clear();
+    state = const GallerySearchState();
     _store.clearSearch();
   }
 }

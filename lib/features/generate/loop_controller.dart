@@ -91,7 +91,7 @@ class LoopNotifier extends Notifier<LoopStatus> {
     // 来源画布被删了就接着用它最后那组词和参数跑完,不半路改用别的画布的
     var prompts = CanvasPrompts.of(ref.read(generateProvider));
     final galleryTarget = ref.read(gallerySaveTargetProvider);
-    state = LoopStatus(active: true, total: total);
+    state = LoopStatus(active: true, batch: 1, total: total);
     // 只在开跑时切一次图库;之后每张不再强拉(generate 里按 _inLoop 跳过)
     ref.read(shellIndexProvider.notifier).select(kTabGallery);
 
@@ -105,13 +105,14 @@ class LoopNotifier extends Notifier<LoopStatus> {
     // 才发现第一张就挂了),而且会把 20 条的池子上限一次撑满。
     Future<void> worker() async {
       while (ok && !state.stopping && (total == 0 || dispatched < total)) {
-        // 每张重读来源画布那组内容(切去别的画布改的不串进来);张数等全局
-        // 设置取当前的。
-        prompts =
+        // 每张重读来源画布那组内容(切去别的画布改的不串进来);每轮锁定局部副本,
+        // 避免并发 worker 在 await 期间互相覆写 origin 内容。
+        final roundPrompts =
             ref.read(canvasWorkspaceProvider).find(canvasId)?.prompts ??
             prompts;
+        prompts = roundPrompts;
         final snapshot = stripHiddenModules(
-          prompts.applyTo(ref.read(generateProvider)),
+          roundPrompts.applyTo(ref.read(generateProvider)),
           ref.read(genModulesProvider).value ?? const GenModuleSettings(),
         );
         if (total == 0 && !paidConfirmed) {
@@ -127,7 +128,7 @@ class LoopNotifier extends Notifier<LoopStatus> {
         final outcome = await gen.generate(
           using: snapshot,
           galleryTarget: galleryTarget,
-          origin: (canvasId: canvasId, content: prompts),
+          origin: (canvasId: canvasId, content: roundPrompts),
         );
         if (outcome != GenOutcome.ok) {
           ok = false;
@@ -148,20 +149,23 @@ class LoopNotifier extends Notifier<LoopStatus> {
     }
 
     // 循环期间单张不撤/不留通知(见 generation_controller._inLoop),
-    // 统一在此收尾:岛上先显示完成态;前台不留通知,后台留一条汇总可点回应用。
-    try {
-      final l = l10nNow;
-      await LiveProgress.instance.finish(
-        title: ok
-            ? l.loopDone
-            : (done > 0 ? l.loopAborted : l.generationFailed),
-        text: _appForeground
-            ? ''
-            : (done > 0 ? l.loopDoneText(done) : l.tapToReturn),
-        short: ok ? l.shortDone : l.shortStopped,
-        keep: !_appForeground,
-      );
-    } catch (_) {}
+    // 仅在无其余并行生成且通知由出图持有时统一收尾。
+    if (LiveProgress.instance.active &&
+        ref.read(generationProvider).jobs.isEmpty) {
+      try {
+        final l = l10nNow;
+        await LiveProgress.instance.finish(
+          title: ok
+              ? l.loopDone
+              : (done > 0 ? l.loopAborted : l.generationFailed),
+          text: _appForeground
+              ? ''
+              : (done > 0 ? l.loopDoneText(done) : l.tapToReturn),
+          short: ok ? l.shortDone : l.shortStopped,
+          keep: !_appForeground,
+        );
+      } catch (_) {}
+    }
     // 循环收尾后放行排队任务(失败中止时不放行,先让用户处理错误)
     if (ok) {
       unawaited(
@@ -173,5 +177,16 @@ class LoopNotifier extends Notifier<LoopStatus> {
   /// 请求停止:当前张跑完后不再续(不打断进行中的生成)。
   void stop() {
     if (state.active) state = state.copyWith(stopping: true);
+  }
+
+  /// 强停循环:停止后续续张并取消池中全部在途任务。
+  void forceCancel() {
+    stop();
+    ref.read(genQueueProvider.notifier).stopAfterCurrent();
+    final gen = ref.read(generationProvider.notifier);
+    final ids = [for (final j in ref.read(generationProvider).jobs) j.id];
+    for (final id in ids) {
+      gen.cancelJob(id);
+    }
   }
 }

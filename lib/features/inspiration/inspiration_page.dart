@@ -175,12 +175,13 @@ class _InspirationPageState extends ConsumerState<InspirationPage>
 
   Future<void> _afterConfirm(List<TagEntry> used, String message) async {
     // 写进的是此刻的当前画布,提示条里的「套用」也按它回写
+    final cat = _cat;
     final canvasId = ref.read(canvasWorkspaceProvider).activeId;
-    await ref.read(tagLibraryProvider.notifier).markUsed(_cat, [
+    await ref.read(tagLibraryProvider.notifier).markUsed(cat, [
       for (final e in used) e.id,
     ]);
     // 公共画师串使用计数上报(fire-and-forget)
-    if (_cat == TagCategory.artist) {
+    if (cat == TagCategory.artist) {
       final session = ref.read(botSessionProvider).value;
       if (session != null) {
         final client = ref.read(backendClientProvider);
@@ -191,12 +192,14 @@ class _InspirationPageState extends ConsumerState<InspirationPage>
         }
       }
     }
-    setState(() => _sel.clear());
     if (!mounted) return;
+    if (_cat == cat) {
+      setState(() => _sel.clear());
+    }
     hintSnack(context, message, icon: Icons.check_circle_outline);
     ref.read(shellIndexProvider.notifier).select(kTabCreate);
-    // 画风带推荐参数、且对得上当前模型的,弹窗问套不套
-    if (_cat == TagCategory.artist) {
+    // 画风带推荐参数、且对得上目标画布模型的,弹窗问套不套
+    if (cat == TagCategory.artist) {
       await offerStyleRecipe(context, ref, used, canvasId: canvasId);
     }
   }

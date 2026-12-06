@@ -814,8 +814,8 @@ void main() {
     });
   });
 
-  group('2. 多画布回写、分区导入、撤销保留 raw 与角色截断', () {
-    test('画布 A 提问、等待期间切去画布 B：回复到达照常回写原画布 A，不覆写画布 B', () async {
+  group('2. 多画布导入、分区导入、撤销保留 raw 与角色截断', () {
+    test('画布 A 提问、等待期间切去画布 B：回复到达按当前画布 B 导入，原画布 A 不变', () async {
       final sc = StreamController<AgentEvent>();
       addTearDown(sc.close);
 
@@ -838,47 +838,49 @@ void main() {
         negative: 'neg_A',
       );
 
-      unawaited(ctl.send('帮画布 A 改词'));
+      unawaited(ctl.send('帮画布改词'));
       await _pumpMicrotasks();
 
       // 等待期间切去新建的画布 B
       final canvasB = ws.create();
-      gen.setPrompts(positive: 'orig_B', negative: 'neg_B');
+      gen.setPrompts(
+        positive: 'orig_B',
+        positiveRaw: 'orig_B, ~hidden_B~',
+        negative: 'neg_B',
+      );
       expect(c.read(canvasWorkspaceProvider).activeId, canvasB);
 
-      // 回复到达 -> 应写回画布 A，画布 B 纹丝不动
+      // 回复到达 -> 应写入当前活跃画布 B，原画布 A 纹丝不动
       sc.add(
         const AgentDone(
           AgentResult(
             replyText: '改好了',
-            positive: 'ai_for_A',
-            negative: 'ai_neg_A',
+            positive: 'ai_for_B',
+            negative: 'ai_neg_B',
           ),
         ),
       );
       await sc.close();
       await _pumpMicrotasks();
 
-      // 当前画布 B 未被覆写
-      expect(c.read(generateProvider).prompt, 'orig_B');
-      expect(c.read(generateProvider).negativePrompt, 'neg_B');
+      // 当前画布 B 已写入 AI 提议
+      expect(c.read(generateProvider).prompt, 'ai_for_B');
+      expect(c.read(generateProvider).negativePrompt, 'ai_neg_B');
 
-      // 原画布 A 已写入 AI 提议
+      // 原画布 A 保持不变
       final draftA = c.read(canvasWorkspaceProvider).find(canvasA)!;
-      expect(draftA.prompts.prompt, 'ai_for_A');
-      expect(draftA.prompts.negativePrompt, 'ai_neg_A');
+      expect(draftA.prompts.prompt, 'orig_A');
+      expect(draftA.prompts.negativePrompt, 'neg_A');
 
-      // 撤销可把画布 A 完整恢复（含 ~hidden_A~），画布 B 仍不动
+      // 撤销可把画布 B 完整恢复（含 ~hidden_B~）
       final aiMsg = c.read(assistantProvider).msgs.last;
-      expect(aiMsg.change?.canvasId, canvasA);
+      expect(aiMsg.change?.canvasId, canvasB);
       expect(ctl.undo(aiMsg.id), isTrue);
-      final restoredA = c.read(canvasWorkspaceProvider).find(canvasA)!;
-      expect(restoredA.prompts.prompt, 'orig_A');
-      expect(restoredA.prompts.promptRaw, 'orig_A, ~hidden_A~');
       expect(c.read(generateProvider).prompt, 'orig_B');
+      expect(c.read(generateProvider).promptRaw, 'orig_B, ~hidden_B~');
     });
 
-    test('原画布已被删除时，自动回写安全跳过且不覆写当前画布', () async {
+    test('等待期间切到不支持助手的模型画布时，自动导入安全跳过且不覆写该画布', () async {
       final sc = StreamController<AgentEvent>();
       addTearDown(sc.close);
 
@@ -893,19 +895,14 @@ void main() {
       final ws = c.read(canvasWorkspaceProvider.notifier);
       final ctl = c.read(assistantProvider.notifier);
 
-      final canvasDefault = c.read(canvasWorkspaceProvider).activeId;
-      gen.setPrompts(positive: 'keep_default');
-
-      // 新建画布 C 并在 C 上提问
-      final canvasC = ws.create();
-      gen.setPrompts(positive: 'temp_C');
-      unawaited(ctl.send('画布 C 的问题'));
+      gen.setPrompts(positive: 'keep_nai');
+      unawaited(ctl.send('画布提问'));
       await _pumpMicrotasks();
 
-      // 切回默认画布并删除画布 C
-      ws.select(canvasDefault);
-      ws.remove(canvasC);
-      expect(c.read(canvasWorkspaceProvider).find(canvasC), isNull);
+      // 等待期间切到新建画布并改成 Anima（不支持助手）
+      ws.create();
+      gen.setModel('Anima');
+      gen.setPrompts(positive: 'keep_anima');
 
       sc.add(
         const AgentDone(
@@ -915,7 +912,7 @@ void main() {
       await sc.close();
       await _pumpMicrotasks();
 
-      expect(c.read(generateProvider).prompt, 'keep_default');
+      expect(c.read(generateProvider).prompt, 'keep_anima');
       expect(c.read(assistantProvider).msgs.last.change, isNull);
     });
 

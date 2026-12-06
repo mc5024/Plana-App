@@ -146,6 +146,15 @@ class LoraInstallQueue extends Notifier<List<LoraInstallJob>> {
     if (next.length != state.length) state = next;
   }
 
+  /// 仅摘掉指定已消费的已完成条目，避免误清其它并发安装完但尚未消费的任务。
+  void removeFinished(int versionId) {
+    final next = [
+      for (final j in state)
+        if (j.versionId != versionId || j.pending) j,
+    ];
+    if (next.length != state.length) state = next;
+  }
+
   Future<void> _pump() async {
     if (_running) return;
     _running = true;

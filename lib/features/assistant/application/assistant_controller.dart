@@ -24,7 +24,6 @@ import '../../../core/util/image_ops.dart' show decodeImageSize, ensurePng;
 import '../../../l10n/l10n.dart';
 import '../../gallery/albums/album_state.dart' show gallerySaveTargetProvider;
 import '../../gallery/gallery_state.dart' show galleryProvider;
-import '../../generate/canvas_state.dart';
 import '../../generate/generate_state.dart';
 import '../../generate/models.dart' show GenerateState, imageSizeOf;
 import '../../inspiration/public_tags.dart'
@@ -613,9 +612,11 @@ class AssistantController extends Notifier<AssistantState> {
 
     // 画布是空的就当没勾 —— 记在消息上的也是这个结果
     final g = ref.read(generateProvider);
+    if (!assistantSupportsModel(g.params.model)) {
+      _pushError(l10nNow.assistantNoModal, dropQueuedId: queuedId);
+      return;
+    }
     final canvas = withCanvas && canvasHasContent(g);
-    // 回复回来时人可能已经切去别的画布,自动导入 / 出图按发问时这张画布落点
-    final sourceCanvasId = ref.read(canvasWorkspaceProvider).activeId;
     final picked = state.mode;
     final settings = assistantSettingsOf(ref);
     final noDraw = settings.noDraw;
@@ -812,7 +813,7 @@ class AssistantController extends Notifier<AssistantState> {
               case AgentDone(:final result):
                 if (identical(_runAbort, abort)) _runAbort = null;
                 _sub = null;
-                _finish(result, tools, canvas, picked, noDraw, sourceCanvasId);
+                _finish(result, tools, canvas, picked, noDraw);
             }
           },
           onError: (Object e) {
@@ -914,7 +915,6 @@ class AssistantController extends Notifier<AssistantState> {
     bool canvas,
     AssistantMode mode,
     bool noDraw,
-    String sourceCanvasId,
   ) {
     LiveProgress.instance.endAssistant(success: true, keep: !_appForeground);
     // 产出先当成一份「提议」挂在这条消息上,用户在结果卡上点「导入」才落地。
@@ -960,7 +960,7 @@ class AssistantController extends Notifier<AssistantState> {
       ),
     );
     // 纯文本那种只给复制:不自动导入、不自动出图
-    if (draw != null && !noDraw) _autoAfterDraw(id, sourceCanvasId);
+    if (draw != null && !noDraw) _autoAfterDraw(id);
     unawaited(_drain());
   }
 
@@ -1226,16 +1226,17 @@ class AssistantController extends Notifier<AssistantState> {
     return imageModelChoices(plana, endpoints);
   }
 
-  /// 「自动写入创作页」/「出词后自动生成」两个开关的落点:按发问时的原画布回写,
-  /// 原画布已删时跳过。
-  void _autoAfterDraw(String msgId, String sourceCanvasId) {
-    if (ref.read(canvasWorkspaceProvider).find(sourceCanvasId) == null) return;
+  /// 「自动写入创作页」/「出词后自动生成」两个开关的落点:按当前活跃画布导入,
+  /// 当前画布模型不支持助手时跳过。
+  void _autoAfterDraw(String msgId) {
+    final model = ref.read(generateProvider).params.model;
+    if (!assistantSupportsModel(model)) return;
     final settings = assistantSettingsOf(ref);
     if (settings.autoImport) {
-      applyProposal(msgId, targetCanvasId: sourceCanvasId);
+      applyProposal(msgId);
     }
     if (settings.autoGenerate) {
-      unawaited(generateFrom(msgId, targetCanvasId: sourceCanvasId));
+      unawaited(generateFrom(msgId));
     }
   }
 

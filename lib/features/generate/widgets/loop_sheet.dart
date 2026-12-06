@@ -277,7 +277,7 @@ class _Running extends ConsumerWidget {
         // (断网最常见)这是唯一能中断请求的入口,置灰等于关掉退路。
         FilledButton.tonal(
           onPressed: loop.stopping
-              ? () => ref.read(generationProvider.notifier).cancel()
+              ? () => ref.read(loopStatusProvider.notifier).forceCancel()
               : () => ref.read(loopStatusProvider.notifier).stop(),
           style: FilledButton.styleFrom(
             minimumSize: const Size.fromHeight(48),

@@ -99,13 +99,16 @@ class _LoraCardState extends ConsumerState<LoraCard> {
       if (mounted) {
         hintSnack(context, 'LoRA「${job.name}」下载失败:${job.message ?? '未知原因'}');
       }
-      queue.clearFinished();
+      queue.removeFinished(job.versionId);
       _handling.remove(job.versionId);
       return;
     }
     try {
       final sid = (await session)?.sessionId;
-      if (sid == null || sid.isEmpty) return;
+      if (sid == null || sid.isEmpty) {
+        notifier.markLoraFailed(placeholder, '会话失效，请在管理器里手动挂载');
+        return;
+      }
       // 按任务自己的底模去查:队列跨页面存活,装好时用户可能已经切走模型,
       // 拿当前底模查会查不到这条(它落在另一个库里)。
       final lib = await backend.listLoras(sid, base: job.base);
@@ -134,11 +137,15 @@ class _LoraCardState extends ConsumerState<LoraCard> {
                 : 'LoRA「${item.displayName}」已下载,可在管理器里挂载',
           );
         }
+      } else {
+        notifier.markLoraFailed(placeholder, '已下载但未在库中找到，请在管理器里挂载');
+        if (mounted) hintSnack(context, 'LoRA「${job.name}」已下载,请手动挂载');
       }
     } catch (_) {
+      notifier.markLoraFailed(placeholder, '已下载但读取库失败，请在管理器里挂载');
       if (mounted) hintSnack(context, 'LoRA「${job.name}」已下载,请手动挂载');
     } finally {
-      queue.clearFinished();
+      queue.removeFinished(job.versionId);
       _handling.remove(job.versionId);
     }
   }
