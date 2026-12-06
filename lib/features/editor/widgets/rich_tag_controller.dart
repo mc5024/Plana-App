@@ -29,10 +29,18 @@ const TextStyle kEditorBaseStyle = TextStyle(
 /// 注音字号(与 _FuriganaPainter 的 _transSize 一致,宽度测量用)。
 const TextStyle kTransMeasureStyle = TextStyle(fontSize: 9.5, height: 1);
 
-final _widthCache = <String, double>{};
+final _widthCache = <Object, double>{};
 
 double _textWidth(String s, TextStyle style, TextScaler scaler) {
-  final key = '${style.fontSize}|${scaler.scale(100)}|$s';
+  final fontSize = style.fontSize ?? 14.0;
+  final key = (
+    fontSize,
+    scaler.scale(fontSize),
+    style.fontWeight,
+    style.fontFamily,
+    style.letterSpacing,
+    s,
+  );
   final hit = _widthCache[key];
   if (hit != null) return hit;
   final tp = TextPainter(
@@ -142,7 +150,7 @@ class RichTagController extends TextEditingController {
 
   String? _spacingText;
   int _spacingRev = -1;
-  TextStyle? _spacingBase;
+  Object? _spacingStyleKey;
   TextScaler? _spacingScaler;
   Map<int, double> _cachedSpacing = const {};
 
@@ -174,6 +182,14 @@ class RichTagController extends TextEditingController {
     return refs;
   }
 
+  static Object _layoutStyleKey(TextStyle s) => (
+    s.fontSize,
+    s.fontWeight,
+    s.fontFamily,
+    s.letterSpacing,
+    s.height,
+  );
+
   /// 按当前文本、字号与缩放因子复用译文宽度补偿表。
   Map<int, double> spacingFor(
     String t,
@@ -183,9 +199,10 @@ class RichTagController extends TextEditingController {
   }) {
     if (!enabled) return const <int, double>{};
     final rev = transCacheRev;
+    final styleKey = _layoutStyleKey(base);
     if (_spacingText == t &&
         _spacingRev == rev &&
-        _spacingBase == base &&
+        _spacingStyleKey == styleKey &&
         _spacingScaler == scaler) {
       return _cachedSpacing;
     }
@@ -193,7 +210,7 @@ class RichTagController extends TextEditingController {
     final spacing = tagExtraSpacingFromToks(t, toks, scaler, base: base);
     _spacingText = t;
     _spacingRev = rev;
-    _spacingBase = base;
+    _spacingStyleKey = styleKey;
     _spacingScaler = scaler;
     _cachedSpacing = spacing;
     return spacing;

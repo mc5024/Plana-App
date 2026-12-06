@@ -173,7 +173,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
       final one = await pickImageFile(context);
       picked = one == null ? const [] : [one];
     } else {
-      picked = await pickImageFiles(context);
+      picked = await pickImageFiles(context, max: room);
     }
     if (picked.isEmpty || !mounted) return;
     final currentRoom = kMaxAttach - ref.read(draftImagesProvider).length;

@@ -19,6 +19,7 @@ import '../../core/ui/fast_scroll_handle.dart';
 import '../../core/ui/scroll_memory.dart';
 import '../../core/ui/selection_bar.dart';
 import '../../core/util/document_save.dart';
+import '../../core/util/friendly_error.dart';
 import '../../core/util/image_pick.dart';
 import '../generate/generate_state.dart';
 import '../generate/models.dart' show CharRefItem, VibeItem;
@@ -183,7 +184,10 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
     return {...e.supportedModels, ...cached}.toList()..sort();
   }
 
+  final Set<String> _addingVibes = <String>{};
+
   Future<void> _toggle(VibeEntry e) async {
+    if (_addingVibes.contains(e.id)) return;
     final activeId = _activeItemId(e);
     if (activeId != null) {
       ref.read(generateProvider.notifier).removeVibe(activeId);
@@ -203,35 +207,45 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
 
   /// 库条目 → 生成面板(本地/公共收藏后共用)。
   Future<void> _addEntryToGenerate(VibeEntry e) async {
-    final data = await _lib.loadForGenerate(e);
-    if (!mounted) return;
-    if (data == null) {
-      hintSnack(context, context.l10n.cantReadVibe, icon: Icons.error_outline);
-      return;
-    }
-    Haptics.selection();
-    final hadCharRefs = ref.read(generateProvider).enabledCharRefs > 0;
-    ref
-        .read(generateProvider.notifier)
-        .addVibe(
-          image: data.image,
-          name: e.name,
-          imageHash: data.imageHash,
-          strength: e.defaultStrength ?? 0.6,
-          infoExtracted: data.image != null
-              ? (e.defaultInfoExtracted ?? 1.0)
-              : data.fixedInfoExtracted,
-          encodedByModel: data.encodedByModel,
-          sourceId: e.id,
+    if (!_addingVibes.add(e.id)) return;
+    try {
+      final data = await _lib.loadForGenerate(e);
+      if (!mounted) return;
+      if (_activeItemId(e) != null) return;
+      if (data == null) {
+        hintSnack(
+          context,
+          context.l10n.cantReadVibe,
+          icon: Icons.error_outline,
         );
-    if (hadCharRefs) {
-      hintSnack(
-        context,
-        context.l10n.refMutexCharRefPaused,
-        icon: Icons.swap_horiz,
-      );
+        return;
+      }
+      Haptics.selection();
+      final hadCharRefs = ref.read(generateProvider).enabledCharRefs > 0;
+      ref
+          .read(generateProvider.notifier)
+          .addVibe(
+            image: data.image,
+            name: e.name,
+            imageHash: data.imageHash,
+            strength: e.defaultStrength ?? 0.6,
+            infoExtracted: data.image != null
+                ? (e.defaultInfoExtracted ?? 1.0)
+                : data.fixedInfoExtracted,
+            encodedByModel: data.encodedByModel,
+            sourceId: e.id,
+          );
+      if (hadCharRefs) {
+        hintSnack(
+          context,
+          context.l10n.refMutexCharRefPaused,
+          icon: Icons.swap_horiz,
+        );
+      }
+      setState(() {});
+    } finally {
+      _addingVibes.remove(e.id);
     }
-    setState(() {});
   }
 
   // ---- 公共库:点选只标记(待下载),确认选择时才下载并加入生成 ----
@@ -329,7 +343,7 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
   // ---- 导入(右上角) ----
 
   Future<void> _importImages() async {
-    final picked = await pickImagesOrFiles(context);
+    final picked = await pickImagesOrFiles(context, max: 30);
     if (picked.isEmpty || !mounted) return;
     // 图库里改走「从文件选」的,一律按文件分流(vibe 文件也放行)
     if (picked.files.isNotEmpty) return _ingest(picked.files);
@@ -715,7 +729,11 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
       }
     } catch (err) {
       if (mounted) {
-        hintSnack(context, '编码或发布失败:$err', icon: Icons.error_outline);
+        hintSnack(
+          context,
+          '编码或发布失败:${friendlyError(err)}',
+          icon: Icons.error_outline,
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -750,7 +768,13 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
         }
       }
     } catch (e) {
-      if (mounted) hintSnack(context, '收藏失败:$e', icon: Icons.error_outline);
+      if (mounted) {
+        hintSnack(
+          context,
+          '收藏失败:${friendlyError(e)}',
+          icon: Icons.error_outline,
+        );
+      }
     } finally {
       if (mounted) setState(() => _collecting.remove(m.filename));
     }
@@ -904,7 +928,13 @@ class _VibeLibraryPageState extends ConsumerState<VibeLibraryPage>
         );
       }
     } catch (e) {
-      if (mounted) hintSnack(context, '打包失败:$e', icon: Icons.error_outline);
+      if (mounted) {
+        hintSnack(
+          context,
+          '打包失败:${friendlyError(e)}',
+          icon: Icons.error_outline,
+        );
+      }
     } finally {
       try {
         await sink?.close();

@@ -151,9 +151,12 @@ class _ThumbJob {
 /// 应用内图库选择器:photo_manager 直读系统媒体库,全部相册/全部图片可达。
 /// 系统照片选择器只放行固定几个分类且不看 app 权限,只能自建绕开。
 class GalleryPickerPage extends ConsumerStatefulWidget {
-  const GalleryPickerPage({super.key, required this.multiple});
+  const GalleryPickerPage({super.key, required this.multiple, this.max});
 
   final bool multiple;
+
+  /// 多选上限(null 表示不限)。
+  final int? max;
 
   @override
   ConsumerState<GalleryPickerPage> createState() => _GalleryPickerPageState();
@@ -170,6 +173,9 @@ class _GalleryPickerPageState extends ConsumerState<GalleryPickerPage>
 
   /// 连续空页的兜底上限,防止大量失效 MediaStore 记录导致无限续页。
   static const _maxEmptyPages = 3;
+
+  /// 单次静默刷新最多拉取的资产数,避免深翻后一次 stat 数千张触发卡顿。
+  static const _maxReloadCount = 300;
 
   /// 媒体库查询条件,本页所有查询共用一份。
   ///
@@ -208,6 +214,7 @@ class _GalleryPickerPageState extends ConsumerState<GalleryPickerPage>
   int _loadEpoch = 0;
   int _reloadCount = 0;
   bool _wentBackground = false;
+  bool _initInFlight = false;
 
   /// 确认读图中(单选/多选共用)。
   bool _confirming = false;
@@ -290,12 +297,17 @@ class _GalleryPickerPageState extends ConsumerState<GalleryPickerPage>
       if (cur == null) {
         _albumsFuture = null;
         _briefs.clear();
-        if (_assets.isNotEmpty || _album != null || !_exhausted) {
+        if (_assets.isNotEmpty ||
+            _album != null ||
+            !_exhausted ||
+            _sel.isNotEmpty) {
           _loadEpoch++;
           setState(() {
             _album = null;
             _assets.clear();
             _assetIds.clear();
+            _sel.clear();
+            _selIds.clear();
             _page = 0;
             _totalCount = 0;
             _emptyPages = 0;
@@ -324,10 +336,11 @@ class _GalleryPickerPageState extends ConsumerState<GalleryPickerPage>
       _albumsFuture = null;
       _briefs.clear();
       final reloadEpoch = ++_loadEpoch;
+      _loadingMore = false;
       final desired = force
           ? _pageSize * 2
           : (_page < 2 ? _pageSize * 2 : _page * _pageSize);
-      final targetCount = desired.clamp(0, total);
+      final targetCount = desired.clamp(0, total).clamp(0, _maxReloadCount);
       final fresh = targetCount == 0
           ? const <AssetEntity>[]
           : await cur.getAssetListRange(start: 0, end: targetCount);
@@ -337,6 +350,20 @@ class _GalleryPickerPageState extends ConsumerState<GalleryPickerPage>
         for (final a in fresh)
           if (seen.add(a.id)) a,
       ];
+      // 同步清理已删除或被收回部分相册权限的失效勾选
+      List<AssetEntity>? keptSel;
+      if (_sel.isNotEmpty) {
+        keptSel = <AssetEntity>[];
+        for (final a in _sel) {
+          if (seen.contains(a.id)) {
+            keptSel.add(a);
+          } else {
+            final ok = await a.exists.catchError((_) => false);
+            if (!mounted || reloadEpoch != _loadEpoch) return;
+            if (ok) keptSel.add(a);
+          }
+        }
+      }
       setState(() {
         _album = cur;
         _totalCount = total;
@@ -347,21 +374,38 @@ class _GalleryPickerPageState extends ConsumerState<GalleryPickerPage>
         _assetIds
           ..clear()
           ..addAll(seen);
+        if (keptSel != null) {
+          _sel
+            ..clear()
+            ..addAll(keptSel);
+          _selIds
+            ..clear()
+            ..addAll(keptSel.map((e) => e.id));
+        }
         _page = targetCount == 0
             ? 0
             : (targetCount + _pageSize - 1) ~/ _pageSize;
-        _exhausted = targetCount >= total;
+        _exhausted =
+            targetCount >= total || (deduped.isEmpty && targetCount > 0);
         _loadingMore = false;
       });
     } catch (e) {
       logd('[picker] 刷新列表失败: $e');
+      if (mounted && _assets.isEmpty) {
+        setState(() {
+          _exhausted = true;
+          _loadingMore = false;
+        });
+      } else {
+        _loadingMore = false;
+      }
     } finally {
       _reloadCount--;
     }
   }
 
   /// 仅在真正切到后台后返回时检查媒体库变化;下拉通知栏等 `inactive -> resumed`
-  /// 不触发刷新。未获权限时每次回来都重查权限。
+  /// 不触发刷新。未获权限时同样只在从后台/系统设置返回后重查权限。
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
@@ -369,32 +413,37 @@ class _GalleryPickerPageState extends ConsumerState<GalleryPickerPage>
       _wentBackground = true;
       return;
     }
-    if (state != AppLifecycleState.resumed) return;
+    if (state != AppLifecycleState.resumed || !_wentBackground) return;
+    _wentBackground = false;
     if (_perm?.hasAccess != true) {
-      _wentBackground = false;
       _init();
-    } else if (_wentBackground) {
-      _wentBackground = false;
+    } else {
       _reload(force: false);
     }
   }
 
   Future<void> _init() async {
-    final ps = await PhotoManager.requestPermissionExtend(
-      requestOption: const PermissionRequestOption(
-        androidPermission: AndroidPermission(
-          type: RequestType.image,
-          mediaLocation: false,
+    if (_initInFlight) return;
+    _initInFlight = true;
+    try {
+      final ps = await PhotoManager.requestPermissionExtend(
+        requestOption: const PermissionRequestOption(
+          androidPermission: AndroidPermission(
+            type: RequestType.image,
+            mediaLocation: false,
+          ),
         ),
-      ),
-    );
-    if (!mounted) return;
-    setState(() => _perm = ps);
-    if (ps.hasAccess) {
-      _ensureChangeNotify();
-      await _openInitialAlbum(
-        keepId: ref.read(prefsStoreProvider).get(_kAlbumKey),
       );
+      if (!mounted) return;
+      setState(() => _perm = ps);
+      if (ps.hasAccess) {
+        _ensureChangeNotify();
+        await _openInitialAlbum(
+          keepId: ref.read(prefsStoreProvider).get(_kAlbumKey),
+        );
+      }
+    } finally {
+      _initInFlight = false;
     }
   }
 
@@ -478,6 +527,13 @@ class _GalleryPickerPageState extends ConsumerState<GalleryPickerPage>
     }
     await _loadMore(epoch: epoch);
     await _loadMore(epoch: epoch);
+    // 首两页遇失效记录全空时继续探查至有图或触达空页上限,避免永久停在骨架屏
+    while (mounted &&
+        epoch == _loadEpoch &&
+        _assets.isEmpty &&
+        !_exhausted) {
+      await _loadMore(epoch: epoch);
+    }
   }
 
   Future<void> _loadMore({int? epoch}) async {
@@ -515,6 +571,9 @@ class _GalleryPickerPageState extends ConsumerState<GalleryPickerPage>
       });
     } catch (e) {
       logd('[picker] 分页读取失败: $e');
+      if (mounted && targetEpoch == _loadEpoch && _assets.isEmpty) {
+        setState(() => _exhausted = true);
+      }
     } finally {
       if (targetEpoch == _loadEpoch) _loadingMore = false;
     }
@@ -522,6 +581,13 @@ class _GalleryPickerPageState extends ConsumerState<GalleryPickerPage>
 
   void _toggle(AssetEntity a) {
     if (_confirming) return;
+    if (!_selIds.contains(a.id)) {
+      final cap = widget.max;
+      if (cap != null && _sel.length >= cap) {
+        hintSnack(context, context.l10n.imagesMax(cap), icon: Icons.info_outline);
+        return;
+      }
+    }
     setState(() {
       if (_selIds.remove(a.id)) {
         _sel.removeWhere((e) => e.id == a.id);
@@ -732,12 +798,23 @@ class _GalleryPickerPageState extends ConsumerState<GalleryPickerPage>
                 Expanded(
                   child: _assets.isEmpty
                       ? (_exhausted
-                            ? Center(
-                                child: Text(
-                                  context.l10n.noImages,
-                                  style: context.texts.bodyMedium!.copyWith(
-                                    color: scheme.outline,
-                                  ),
+                            ? RefreshIndicator(
+                                onRefresh: () => _reload(force: true),
+                                child: ListView(
+                                  physics:
+                                      const AlwaysScrollableScrollPhysics(),
+                                  children: [
+                                    SizedBox(
+                                      height: 360,
+                                      child: Center(
+                                        child: Text(
+                                          context.l10n.noImages,
+                                          style: context.texts.bodyMedium!
+                                              .copyWith(color: scheme.outline),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               )
                             : const _SkeletonGrid())

@@ -8,6 +8,7 @@ import '../../core/auth/bot_session_store.dart';
 import '../../core/net/backend_client.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/friendly_error.dart';
 import '../generate/generate_state.dart';
 import '../generate/models.dart';
 import '../generate/widgets/common.dart' show InfoNote, hintSnack;
@@ -233,7 +234,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
         _loadingOnline = false;
         _onlineError = '$e';
       });
-      hintSnack(context, '$e', icon: Icons.cloud_off);
+      hintSnack(context, friendlyError(e), icon: Icons.cloud_off);
     }
   }
 
@@ -331,7 +332,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
       }
       hintSnack(context, '已移出我的库', icon: Icons.check);
     } catch (e) {
-      if (mounted) hintSnack(context, '$e');
+      if (mounted) hintSnack(context, friendlyError(e));
     } finally {
       if (mounted) setState(() => _busyName = null);
     }
@@ -355,7 +356,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
           .patch(item.name, favorited: true, favoriteCount: r.favoriteCount);
       hintSnack(context, '已加入我的库', icon: Icons.check);
     } catch (e) {
-      if (mounted) hintSnack(context, '$e');
+      if (mounted) hintSnack(context, friendlyError(e));
     } finally {
       if (mounted) setState(() => _busyName = null);
     }
@@ -486,7 +487,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
       if (!mounted) return;
       _watchPush(item.name);
     } catch (e) {
-      if (mounted) hintSnack(context, '$e');
+      if (mounted) hintSnack(context, friendlyError(e));
     } finally {
       if (mounted) setState(() => _busyName = null);
     }
@@ -527,7 +528,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
       );
       await _loadInstalled();
     } catch (e) {
-      if (mounted) hintSnack(context, '$e');
+      if (mounted) hintSnack(context, friendlyError(e));
     } finally {
       if (mounted) setState(() => _downloadingVid = null);
     }
@@ -634,17 +635,15 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
   String _mineQuery = '';
   List<LoraCardInfo> _mineCached = const [];
 
-  List<LoraCardInfo> _filteredMine(List<LoraCardInfo> mine) {
+  List<LoraCardInfo> _filteredMine(List<LoraCardInfo> all) {
     final q = _search.trim().toLowerCase();
-    if (identical(_mineSource, mine) && _mineQuery == q) return _mineCached;
-    _mineSource = mine;
+    if (identical(_mineSource, all) && _mineQuery == q) return _mineCached;
+    _mineSource = all;
     _mineQuery = q;
-    _mineCached = q.isEmpty
-        ? mine
-        : [
-            for (final x in mine)
-              if (_matchSearchQuery(x, q)) x,
-          ];
+    _mineCached = [
+      for (final x in all)
+        if (x.favorited && (q.isEmpty || _matchSearchQuery(x, q))) x,
+    ];
     return _mineCached;
   }
 
@@ -666,8 +665,9 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
     _commCached =
         [
             for (final x in all)
-              if ((_commCat == 'all' || x.type == _commCat) &&
-                  _matchSearchQuery(x, q))
+              if (!x.isPrivate &&
+                  (_commCat == 'all' || x.type == _commCat) &&
+                  (q.isEmpty || _matchSearchQuery(x, q)))
                 x,
           ]
           // 人气(收藏人数)降序 → 使用次数降序(对齐 web)
@@ -683,7 +683,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
   static String? _errText(Object? e) {
     if (e == null) return null;
     if (e is StateError && e.message == 'need-bot') return '暂未开放';
-    return '$e';
+    return friendlyError(e);
   }
 
   @override
@@ -696,15 +696,6 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
     });
     final async = ref.watch(installedLorasProvider(_base));
     final all = async.value ?? const <LoraCardInfo>[];
-    final mine = [
-      for (final x in all)
-        if (x.favorited) x,
-    ];
-    // 私有条目(自己上传、只有自己拉得到)不进公共库,只留在「我的」
-    final community = [
-      for (final x in all)
-        if (!x.isPrivate) x,
-    ];
     // 有旧值就照常渲染,刷新只在标题栏转圈;首拉才整页 loading。
     // 刷新失败同理不掀桌 —— 手上这份还能用来挂载。
     final firstLoad = async.isLoading && !async.hasValue;
@@ -782,9 +773,9 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
             child: TabBarView(
               controller: _tab,
               children: [
-                _mineTab(mine, firstLoad: firstLoad, error: error),
+                _mineTab(all, firstLoad: firstLoad, error: error),
                 _stacksTab(async.hasValue ? all : null),
-                _communityTab(community, firstLoad: firstLoad, error: error),
+                _communityTab(all, firstLoad: firstLoad, error: error),
                 _onlineTab(),
               ],
             ),
@@ -893,13 +884,14 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
 
   // ---- 我的 ----
   Widget _mineTab(
-    List<LoraCardInfo> mine, {
+    List<LoraCardInfo> all, {
     required bool firstLoad,
     required String? error,
   }) {
     if (error != null) return _errorBody(error);
     if (firstLoad) return const Center(child: CircularProgressIndicator());
-    final items = _filteredMine(mine);
+    final items = _filteredMine(all);
+    final hasAnyMine = all.any((x) => x.favorited);
     return Column(
       children: [
         Padding(
@@ -910,8 +902,8 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
           child: items.isEmpty
               ? _emptyBody(
                   icon: Icons.smartphone,
-                  text: mine.isEmpty ? '我的库还是空的' : '没有匹配的 LoRA',
-                  action: mine.isEmpty
+                  text: !hasAnyMine ? '我的库还是空的' : '没有匹配的 LoRA',
+                  action: !hasAnyMine
                       ? TextButton(
                           onPressed: () => _tab.animateTo(_kTabOnline),
                           child: const Text('去在线下载 →'),
@@ -1094,6 +1086,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
     if (error != null) return _errorBody(error);
     if (firstLoad) return const Center(child: CircularProgressIndicator());
     final items = _filteredCommunity(all);
+    final hasAnyCommunity = all.any((x) => !x.isPrivate);
     return Column(
       children: [
         _catChips(_commCat, (k) => setState(() => _commCat = k)),
@@ -1101,7 +1094,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
           child: items.isEmpty
               ? _emptyBody(
                   icon: Icons.dns_outlined,
-                  text: all.isEmpty ? '机房里还没有 LoRA' : '没有匹配的 LoRA',
+                  text: !hasAnyCommunity ? '机房里还没有 LoRA' : '没有匹配的 LoRA',
                 )
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(_kEdge, 4, _kEdge, 16),

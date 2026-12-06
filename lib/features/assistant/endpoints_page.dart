@@ -21,6 +21,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/friendly_error.dart';
 import '../../core/util/haptics.dart';
 import '../generate/widgets/common.dart'
     show
@@ -106,7 +107,7 @@ class _EndpointsPageState extends ConsumerState<EndpointsPage> {
       await ref.read(customEndpointsProvider.notifier).remove(e.id);
     } catch (err) {
       if (mounted) {
-        hintSnack(context, '$err', icon: Icons.error_outline);
+        hintSnack(context, friendlyError(err), icon: Icons.error_outline);
       }
       return;
     }
@@ -125,7 +126,7 @@ class _EndpointsPageState extends ConsumerState<EndpointsPage> {
       await ref.read(customEndpointsProvider.notifier).reorder(from, to);
     } catch (err) {
       if (mounted) {
-        hintSnack(context, '$err', icon: Icons.error_outline);
+        hintSnack(context, friendlyError(err), icon: Icons.error_outline);
       }
     }
   }

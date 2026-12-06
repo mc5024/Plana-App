@@ -14,6 +14,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/ui/import_picker.dart';
 import '../../core/util/document_save.dart';
 import '../../core/util/file_read.dart';
+import '../../core/util/friendly_error.dart';
 import '../generate/widgets/common.dart' show confirmDialog, hintSnack;
 import '../inspiration/tag_cloud_backup.dart';
 import '../inspiration/tag_library.dart';
@@ -30,14 +31,6 @@ import '../../l10n/l10n.dart';
 
 /// 云端条数与更新时间(unix 秒)。
 typedef _Cloud = ({int count, int updatedAt});
-typedef _TagBackup = ({
-  Map<String, dynamic> categories,
-  Map<String, dynamic>? custom,
-  Map<String, dynamic>? pools,
-  List<dynamic>? codexFavorites,
-  int updatedAt,
-  Map<String, int> counts,
-});
 
 Future<T?> _orNull<T>(Future<T> f) async {
   try {
@@ -63,8 +56,6 @@ class _BackupPageState extends ConsumerState<BackupPage> {
   /// 云端状态;null 且不在读取中 = 读取失败。
   _Cloud? _tagCloud;
   _Cloud? _vibeCloud;
-  _TagBackup? _tagBackupCache;
-  String? _tagBackupSid;
   bool _tagLoading = true;
   bool _vibeLoading = true;
 
@@ -105,13 +96,11 @@ class _BackupPageState extends ConsumerState<BackupPage> {
   Future<void> _loadTagCloud() async {
     final session = ref.read(botSessionProvider).value;
     _Cloud? c;
-    _TagBackup? fetched;
     if (session != null) {
       try {
         final r = await ref
             .read(backendClientProvider)
             .getTagBackup(session.sessionId);
-        fetched = r;
         c = (
           count: r.counts.values.fold(0, (a, b) => a + b),
           updatedAt: r.updatedAt,
@@ -121,8 +110,6 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     if (mounted) {
       setState(() {
         _tagCloud = c;
-        _tagBackupCache = fetched;
-        _tagBackupSid = fetched != null ? session?.sessionId : null;
         _tagLoading = false;
       });
     }
@@ -236,17 +223,10 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       _progress = '比对中…';
     });
     final client = ref.read(backendClientProvider);
-    final cachedTag = _tagBackupSid == sid ? _tagBackupCache : null;
     final (tag, vibe) = await (
-      cachedTag != null
-          ? Future<_TagBackup?>.value(cachedTag)
-          : _orNull(client.getTagBackup(sid)),
+      _orNull(client.getTagBackup(sid)),
       _orNull(ref.read(vibeCloudSyncProvider).previewRestore()),
     ).wait;
-    if (tag != null) {
-      _tagBackupCache = tag;
-      _tagBackupSid = sid;
-    }
     if (!mounted) return;
     setState(() {
       _busy = null;
@@ -353,7 +333,11 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       if (mounted) hintSnack(context, e.message, icon: Icons.error_outline);
     } catch (e) {
       if (mounted) {
-        hintSnack(context, 'Google 登录失败:$e', icon: Icons.error_outline);
+        hintSnack(
+          context,
+          'Google 登录失败:${friendlyError(e)}',
+          icon: Icons.error_outline,
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = null);
@@ -415,7 +399,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       if (mounted) {
         hintSnack(
           context,
-          e is DriveException ? e.message : '读取云端硬盘失败:$e',
+          e is DriveException ? e.message : '读取云端硬盘失败:${friendlyError(e)}',
           icon: Icons.cloud_off_outlined,
         );
       }
@@ -627,7 +611,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       if (mounted) {
         hintSnack(
           context,
-          context.l10n.importFailed('$e'),
+          context.l10n.importFailed(friendlyError(e)),
           icon: Icons.error_outline,
         );
       }
@@ -854,7 +838,11 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       }
     } catch (e) {
       if (mounted) {
-        hintSnack(context, l.exportFailed('$e'), icon: Icons.error_outline);
+        hintSnack(
+          context,
+          l.exportFailed(friendlyError(e)),
+          icon: Icons.error_outline,
+        );
       }
     } finally {
       try {

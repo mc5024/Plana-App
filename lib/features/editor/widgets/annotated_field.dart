@@ -265,7 +265,7 @@ class _AnnotatedFieldState extends State<AnnotatedField> {
     if (old.controller != widget.controller) {
       old.controller.removeListener(_onController);
       _lastSel = widget.controller.selection;
-      _syncDocTracking(notify: true);
+      _syncDocTracking(notify: false);
       widget.controller.addListener(_onController);
     }
   }
@@ -684,21 +684,33 @@ class _FuriganaPool {
 
   static const _maxEntries = 400;
 
-  TextPainter obtain(String text, TextStyle style, TextScaler scaler) {
-    if (_color != style.color || _scaler != scaler) {
+  /// 单帧开始绘制前调用:样式变更或缓存已满时整表清理,避免绘制途中释放仍在用的画笔。
+  void prepare(Color? color, TextScaler scaler) {
+    if (_color != color || _scaler != scaler || _cache.length >= _maxEntries) {
       clear();
-      _color = style.color;
+      _color = color;
       _scaler = scaler;
     }
+  }
+
+  TextPainter obtain(
+    String text,
+    TextStyle style,
+    TextScaler scaler,
+    List<TextPainter> ephemeral,
+  ) {
     final hit = _cache[text];
     if (hit != null) return hit;
-    if (_cache.length >= _maxEntries) clear();
     final tp = TextPainter(
       text: TextSpan(text: text, style: style),
       textDirection: TextDirection.ltr,
       textScaler: scaler,
     )..layout();
-    return _cache[text] = tp;
+    if (_cache.length < _maxEntries) {
+      return _cache[text] = tp;
+    }
+    ephemeral.add(tp);
+    return tp;
   }
 
   void clear() {
@@ -901,56 +913,64 @@ class _FuriganaPainter extends CustomPainter {
     final maxWidth = snap.maxWidth;
     final scaler = snap.scaler;
     final transStyle = TextStyle(fontSize: _transSize, height: 1, color: color);
+    pool.prepare(color, scaler);
+    final ephemeral = <TextPainter>[];
 
-    // 收集(行号, 词左端, 译文, 排好版的画笔),按行从左到右画
-    final items = <(int, double, String, TextPainter)>[];
-    for (final tok in snap.toks) {
-      final tr = tok.trans;
-      if (tr == null || tr.isEmpty || tok.nameEnd <= tok.nameStart) continue;
+    try {
+      // 收集(行号, 词左端, 译文, 排好版的画笔),按行从左到右画
+      final items = <(int, double, String, TextPainter)>[];
+      for (final tok in snap.toks) {
+        final tr = tok.trans;
+        if (tr == null || tr.isEmpty || tok.nameEnd <= tok.nameStart) continue;
 
-      final boxes = layout.getBoxesForSelection(
-        TextSelection(baseOffset: tok.nameStart, extentOffset: tok.nameEnd),
-      );
-      if (boxes.isEmpty) continue;
+        final boxes = layout.getBoxesForSelection(
+          TextSelection(baseOffset: tok.nameStart, extentOffset: tok.nameEnd),
+        );
+        if (boxes.isEmpty) continue;
 
-      final tp = pool.obtain(tr, transStyle, scaler);
+        final tp = pool.obtain(tr, transStyle, scaler, ephemeral);
 
-      // 跨行折断的词:首段放得下画首段,放不下退到带宽度预算的末段。
-      final b = (boxes.length == 1 || tp.width <= maxWidth - boxes.first.left)
-          ? boxes.first
-          : boxes.last;
-      final mid = (b.top + b.bottom) / 2;
-      final li = _lineOf(mid, lines, lineTops);
-      items.add((li, b.left, tr, tp));
-    }
-    items.sort((a, b) => a.$1 != b.$1 ? a.$1 - b.$1 : a.$2.compareTo(b.$2));
-
-    // 常规:左端钉词首,原样完整绘制。行尾/文本尾的长译文先回夹再省略。
-    var lastLine = -1;
-    var lastRight = double.negativeInfinity;
-    for (final (li, left, tr, tp0) in items) {
-      if (li != lastLine) {
-        lastLine = li;
-        lastRight = double.negativeInfinity;
+        // 跨行折断的词:首段放得下画首段,放不下退到带宽度预算的末段。
+        final b = (boxes.length == 1 || tp.width <= maxWidth - boxes.first.left)
+            ? boxes.first
+            : boxes.last;
+        final mid = (b.top + b.bottom) / 2;
+        final li = _lineOf(mid, lines, lineTops);
+        items.add((li, b.left, tr, tp));
       }
-      var x = left;
-      if (x + tp0.width > maxWidth) x = maxWidth - tp0.width; // 行尾回夹
-      final floor = lastRight.isFinite ? lastRight + 6 : 0.0;
-      if (x < floor) x = floor; // 防重叠/防出左界
-      if (x + tp0.width > maxWidth) {
-        final clipped = TextPainter(
-          text: TextSpan(text: tr, style: transStyle),
-          textDirection: TextDirection.ltr,
-          textScaler: scaler,
-          maxLines: 1,
-          ellipsis: '…',
-        )..layout(maxWidth: (maxWidth - x).clamp(0.0, maxWidth));
-        clipped.paint(canvas, Offset(x, lines[li].baseline + _gap));
-        lastRight = x + clipped.width;
-        clipped.dispose();
-      } else {
-        tp0.paint(canvas, Offset(x, lines[li].baseline + _gap));
-        lastRight = x + tp0.width;
+      items.sort((a, b) => a.$1 != b.$1 ? a.$1 - b.$1 : a.$2.compareTo(b.$2));
+
+      // 常规:左端钉词首,原样完整绘制。行尾/文本尾的长译文先回夹再省略。
+      var lastLine = -1;
+      var lastRight = double.negativeInfinity;
+      for (final (li, left, tr, tp0) in items) {
+        if (li != lastLine) {
+          lastLine = li;
+          lastRight = double.negativeInfinity;
+        }
+        var x = left;
+        if (x + tp0.width > maxWidth) x = maxWidth - tp0.width; // 行尾回夹
+        final floor = lastRight.isFinite ? lastRight + 6 : 0.0;
+        if (x < floor) x = floor; // 防重叠/防出左界
+        if (x + tp0.width > maxWidth) {
+          final clipped = TextPainter(
+            text: TextSpan(text: tr, style: transStyle),
+            textDirection: TextDirection.ltr,
+            textScaler: scaler,
+            maxLines: 1,
+            ellipsis: '…',
+          )..layout(maxWidth: (maxWidth - x).clamp(0.0, maxWidth));
+          clipped.paint(canvas, Offset(x, lines[li].baseline + _gap));
+          lastRight = x + clipped.width;
+          clipped.dispose();
+        } else {
+          tp0.paint(canvas, Offset(x, lines[li].baseline + _gap));
+          lastRight = x + tp0.width;
+        }
+      }
+    } finally {
+      for (final tp in ephemeral) {
+        tp.dispose();
       }
     }
   }

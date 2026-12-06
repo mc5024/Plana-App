@@ -2453,7 +2453,8 @@ String outputOf(String text) {
 
     final unclosedEnds = <int>[
       for (final n in _numGroupsOf(out))
-        if (!n.closed) n.end,
+        if (!n.closed && !ranges.any((r) => n.start >= r.$1 && n.start < r.$2))
+          n.end,
     ];
     bool truncated(int lo, int hi) {
       for (final end in unclosedEnds) {

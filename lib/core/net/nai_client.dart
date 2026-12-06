@@ -13,6 +13,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:msgpack_dart/msgpack_dart.dart' as msgpack;
 
+import '../util/friendly_error.dart';
 import '../util/log.dart';
 import '../util/webp_to_png.dart' show isWebp;
 import 'backend_config.dart' show kDefaultBackendBase;
@@ -893,7 +894,7 @@ class NaiClient {
           .then(http.Response.fromStream)
           .timeout(const Duration(seconds: 120));
     } catch (e) {
-      throw NaiException(l10nNow.networkError('$e'));
+      throw NaiException(l10nNow.networkError(friendlyError(e)));
     } finally {
       client.close();
     }
@@ -1022,7 +1023,7 @@ class NaiClient {
           .get(uri, headers: {'Authorization': 'Bearer $token'})
           .timeout(const Duration(seconds: 20));
     } catch (e) {
-      throw NaiException(l10nNow.networkError('$e'));
+      throw NaiException(l10nNow.networkError(friendlyError(e)));
     }
     if (resp.statusCode != 200) {
       throw NaiException(_errorText(resp), status: resp.statusCode);
@@ -1074,7 +1075,7 @@ class NaiClient {
           )
           .timeout(const Duration(seconds: 120));
     } catch (e) {
-      throw NaiException(l10nNow.vibeEncodeFailed('$e'));
+      throw NaiException(l10nNow.vibeEncodeFailed(friendlyError(e)));
     }
     if (resp.statusCode != 200) {
       throw NaiException(_errorText(resp), status: resp.statusCode);

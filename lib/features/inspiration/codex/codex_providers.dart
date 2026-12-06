@@ -59,6 +59,7 @@ final _codexTagZhLinks = <String, void Function()>{};
 
 /// 仅保活最近访问的 2 部法典缓存，防止连续翻看多部法典时常驻内存无限增长。
 void _pinCodexLru(Map<String, void Function()> links, Ref ref, String id) {
+  if (!ref.mounted) return;
   links.remove(id)?.call();
   final link = ref.keepAlive();
   void close() => link.close();
@@ -67,6 +68,14 @@ void _pinCodexLru(Map<String, void Function()> links, Ref ref, String id) {
     final oldest = links.keys.first;
     links.remove(oldest)?.call();
   }
+  void touch() {
+    if (identical(links[id], close)) {
+      links.remove(id);
+      links[id] = close;
+    }
+  }
+  ref.onResume(touch);
+  ref.onAddListener(touch);
   ref.onDispose(() {
     if (identical(links[id], close)) links.remove(id);
   });
@@ -78,19 +87,19 @@ final codexDataProvider = FutureProvider.autoDispose.family<CodexData, String>((
   ref,
   id,
 ) async {
+  final service = ref.read(codexServiceProvider);
   await ref.watch(
     codexIndexProvider.selectAsync(
       (index) => index.where((m) => m.id == id).firstOrNull?.version,
     ),
   );
+  if (!ref.mounted) throw StateError('disposed');
   final index = await ref.read(codexIndexProvider.future);
   final meta = index.firstWhere(
     (m) => m.id == id,
     orElse: () => throw CodexException(l10nNow.codexNotFound(id)),
   );
-  final data = await ref
-      .read(codexServiceProvider)
-      .fetchCodex(meta, stamp: codexIndexStamp(index));
+  final data = await service.fetchCodex(meta, stamp: codexIndexStamp(index));
   _pinCodexLru(_codexDataLinks, ref, id);
   return data;
 }, retry: (_, _) => null);
@@ -108,15 +117,17 @@ Future<String?> _tagZhStamp(Ref ref) async {
 
 /// 原站的全站公共对照表(`tag_zh/core.json`)。拉不到 → null。
 final codexTagZhCoreProvider = FutureProvider<TagZhShard?>((ref) async {
+  final service = ref.read(codexServiceProvider);
   final stamp = await _tagZhStamp(ref);
   if (stamp == null) return null;
-  return ref.read(codexServiceProvider).fetchTagZh('core', stamp);
+  return service.fetchTagZh('core', stamp);
 });
 
 /// 一部法典查译名用的表(core + 该书分片);null = 对照表不可用。
 /// 收藏夹打开单条也走这里:只拉两张译名表,不必把整部法典拉起来。
 final codexTagZhProvider = FutureProvider.autoDispose
     .family<CodexTagZh?, String>((ref, id) async {
+      final service = ref.read(codexServiceProvider);
       final core = await ref.watch(codexTagZhCoreProvider.future);
       if (core == null) return null;
       if (!core.shards.contains(id)) {
@@ -126,7 +137,7 @@ final codexTagZhProvider = FutureProvider.autoDispose
       final stamp = await _tagZhStamp(ref);
       final shard = stamp == null
           ? null
-          : await ref.read(codexServiceProvider).fetchTagZh(id, stamp);
+          : await service.fetchTagZh(id, stamp);
       _pinCodexLru(_codexTagZhLinks, ref, id);
       return CodexTagZh(core, shard);
     });

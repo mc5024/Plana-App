@@ -71,7 +71,7 @@ class _MetadataToolViewState extends ConsumerState<MetadataToolView> {
   }
 
   Future<void> _pick() async {
-    final files = await pickImageFiles(context);
+    final files = await pickImageFiles(context, max: 30);
     if (files.isEmpty || !mounted) return;
     setState(() {
       _loading = true;

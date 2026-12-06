@@ -854,6 +854,7 @@ class _ImportImagePanelState extends ConsumerState<ImportImagePanel> {
     if (_positiveOn || _useNegative) return true;
     if (_charChecked.isNotEmpty) return true;
     if (_vibeChecked.isNotEmpty) return true;
+    if (_inLora && _loraChecked.isNotEmpty) return true;
     if (_settingsUnsupportedReason == null &&
         _settingItems.any((e) => e.on && e.unsupportedReason == null)) {
       return true;
@@ -861,29 +862,44 @@ class _ImportImagePanelState extends ConsumerState<ImportImagePanel> {
     return false;
   }
 
+  bool _acting = false;
+
   // ---- 导入执行 ----
   void _import() {
+    if (_acting) return;
     final m = _meta;
     if (m == null) return;
+    _acting = true;
     // 先把这一套记下来(见 [ImportPrefsNotifier.save]:只在真正导入时写)。
     // 参数项只存**被取消**的,缺席即勾上 —— 免得把三类模型各自的字段写满一表。
+    final canPickChar = _inNai && m.characters.isNotEmpty;
+    final canPickVibe =
+        _inNai &&
+        _moduleBlocked(GenModule.vibe) == null &&
+        List.generate(
+          m.vibes.length,
+          (i) => _vibeImportable(m, i),
+        ).any((v) => v);
+    final canPickLora =
+        _inLora &&
+        !_resolvingLoras &&
+        _loraHits.any((h) => h?.isLocal == true || h?.isCivitai == true);
     unawaited(
       ref
           .read(importPrefsProvider.notifier)
           .save(
             _prefs.copyWith(
               presetImport: _presetImport,
-              // 区级「这类要不要导」。**只在这张图确实有可选项时才更新** ——
-              // 图里根本没角色时 _charChecked 也是空的,那不是用户的选择。
-              charImport: m.characters.isEmpty
-                  ? _prefs.charImport
-                  : _charChecked.isNotEmpty,
-              vibeImport: m.vibes.isEmpty
-                  ? _prefs.vibeImport
-                  : _vibeChecked.isNotEmpty,
-              loraImport: m.loras.isEmpty
-                  ? _prefs.loraImport
-                  : _loraChecked.isNotEmpty,
+              // 区级「这类要不要导」。只在当前模型与认领状态下确实有可选项时才更新。
+              charImport: canPickChar
+                  ? _charChecked.isNotEmpty
+                  : _prefs.charImport,
+              vibeImport: canPickVibe
+                  ? _vibeChecked.isNotEmpty
+                  : _prefs.vibeImport,
+              loraImport: canPickLora
+                  ? _loraChecked.isNotEmpty
+                  : _prefs.loraImport,
               promptAppend: _promptAppend,
               charAppend: _charAppend,
               vibeAppend: _vibeAppend,
@@ -1146,67 +1162,103 @@ class _ImportImagePanelState extends ConsumerState<ImportImagePanel> {
 
   // ---- 用作 ----
   Future<void> _useAsImg2img() async {
-    final bytes = widget.bytes;
-    final (rw, rh) = await decodeImageSize(bytes);
-    if (!mounted) return;
-    final res = img2imgResolution(rw, rh);
-    final before = _before();
-    ref
-        .read(generateProvider.notifier)
-        .setImg2ImgImage(image: bytes, width: res.w, height: res.h);
-    final p = before.state.params;
-    final changed = p.width != res.w || p.height != res.h;
-    _finish(
-      changed
-          ? context.l10n.setAsBaseImageRes(res.w, res.h)
-          : context.l10n.setAsBaseImage,
-      Icons.image_outlined,
-      before,
-    );
+    if (_acting) return;
+    setState(() => _acting = true);
+    var popped = false;
+    try {
+      final bytes = widget.bytes;
+      final (int rw, int rh) size;
+      try {
+        size = await decodeImageSize(bytes);
+      } catch (_) {
+        if (mounted) {
+          hintSnack(
+            context,
+            context.l10n.readImageFailed,
+            icon: Icons.error_outline,
+          );
+        }
+        return;
+      }
+      if (!mounted) return;
+      final res = img2imgResolution(size.$1, size.$2);
+      final before = _before();
+      ref
+          .read(generateProvider.notifier)
+          .setImg2ImgImage(image: bytes, width: res.w, height: res.h);
+      final p = before.state.params;
+      final changed = p.width != res.w || p.height != res.h;
+      popped = true;
+      _finish(
+        changed
+            ? context.l10n.setAsBaseImageRes(res.w, res.h)
+            : context.l10n.setAsBaseImage,
+        Icons.image_outlined,
+        before,
+      );
+    } finally {
+      if (!popped && mounted) setState(() => _acting = false);
+    }
   }
 
   Future<void> _useAsVibe() async {
-    final bytes = widget.bytes;
-    final hash = await compute(_sha256Hex, bytes);
-    if (!mounted) return;
+    if (_acting) return;
+    setState(() => _acting = true);
+    var popped = false;
     try {
-      await ref
-          .read(vibeLibraryProvider.notifier)
-          .importImageBytes(bytes, widget.displayName, knownHash: hash);
-    } catch (_) {}
-    if (!mounted) return;
-    final before = _before();
-    final hadCharRefs = before.state.enabledCharRefs > 0;
-    ref
-        .read(generateProvider.notifier)
-        .addVibe(image: bytes, name: widget.displayName, imageHash: hash);
-    _finish(
-      hadCharRefs ? context.l10n.addedVibeMutex : context.l10n.addedVibe,
-      hadCharRefs ? Icons.swap_horiz : Icons.palette_outlined,
-      before,
-    );
+      final bytes = widget.bytes;
+      final hash = await compute(_sha256Hex, bytes);
+      if (!mounted) return;
+      try {
+        await ref
+            .read(vibeLibraryProvider.notifier)
+            .importImageBytes(bytes, widget.displayName, knownHash: hash);
+      } catch (_) {}
+      if (!mounted) return;
+      final before = _before();
+      final hadCharRefs = before.state.enabledCharRefs > 0;
+      ref
+          .read(generateProvider.notifier)
+          .addVibe(image: bytes, name: widget.displayName, imageHash: hash);
+      popped = true;
+      _finish(
+        hadCharRefs ? context.l10n.addedVibeMutex : context.l10n.addedVibe,
+        hadCharRefs ? Icons.swap_horiz : Icons.palette_outlined,
+        before,
+      );
+    } finally {
+      if (!popped && mounted) setState(() => _acting = false);
+    }
   }
 
   Future<void> _useAsCharRef() async {
-    final bytes = widget.bytes;
-    final hash = await compute(_sha256Hex, bytes);
-    if (!mounted) return;
+    if (_acting) return;
+    setState(() => _acting = true);
+    var popped = false;
     try {
-      await ref
-          .read(charLibraryProvider.notifier)
-          .importImageBytes(bytes, widget.displayName, knownHash: hash);
-    } catch (_) {}
-    if (!mounted) return;
-    final before = _before();
-    final hadVibes = before.state.enabledVibes > 0;
-    ref
-        .read(generateProvider.notifier)
-        .addCharRef(image: bytes, name: widget.displayName, imageHash: hash);
-    _finish(
-      hadVibes ? context.l10n.addedCharRefMutex : context.l10n.addedCharRef,
-      hadVibes ? Icons.swap_horiz : Icons.face_retouching_natural,
-      before,
-    );
+      final bytes = widget.bytes;
+      final hash = await compute(_sha256Hex, bytes);
+      if (!mounted) return;
+      try {
+        await ref
+            .read(charLibraryProvider.notifier)
+            .importImageBytes(bytes, widget.displayName, knownHash: hash);
+      } catch (_) {}
+      if (!mounted) return;
+      final before = _before();
+      final hadVibes = before.state.enabledVibes > 0;
+      ref
+          .read(generateProvider.notifier)
+          .addCharRef(image: bytes, name: widget.displayName, imageHash: hash);
+      popped = true;
+      _finish(
+        hadVibes ? context.l10n.addedCharRefMutex : context.l10n.addedCharRef,
+        hadVibes ? Icons.swap_horiz : Icons.face_retouching_natural,
+        before,
+      );
+    } finally {
+      if (!popped && mounted) setState(() => _acting = false);
+    }
   }
 
   /// AI 反推:弹窗选模型 → 反推 → 成功后关弹窗,面板切到「反推结果」单条正向页。
@@ -2824,9 +2876,11 @@ class _ImportImagePanelState extends ConsumerState<ImportImagePanel> {
                     height: 54,
                     width: double.infinity,
                     child: FilledButton.icon(
-                      onPressed: reverse
-                          ? (_useReverse ? _importReverse : null)
-                          : (_hasAnySelection ? _import : null),
+                      onPressed: _acting
+                          ? null
+                          : (reverse
+                                ? (_useReverse ? _importReverse : null)
+                                : (_hasAnySelection ? _import : null)),
                       icon: const Icon(Icons.download, size: 22),
                       label: Text(
                         context.l10n.importSelected,
@@ -2913,9 +2967,11 @@ class _ImportImagePanelState extends ConsumerState<ImportImagePanel> {
           child: InkWell(
             // 禁用态不做成死按钮 —— 格子太小塞不下原因,点一下用提示条讲清楚,
             // 比一个按下去毫无反应的灰按钮好懂。
-            onTap: off
-                ? () => hintSnack(context, blocked, icon: Icons.block)
-                : onTap,
+            onTap: _acting
+                ? null
+                : (off
+                      ? () => hintSnack(context, blocked, icon: Icons.block)
+                      : onTap),
             child: SizedBox(
               height: 58,
               child: Column(

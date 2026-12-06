@@ -249,7 +249,8 @@ class _CompletionPanelState extends ConsumerState<CompletionPanel> {
 
     // 条目较多时锁定到 maxHeight 并关闭 shrinkWrap，让 ListView.builder 按视口懒构建。
     final locked = _lockedHeight != null;
-    final virtual = locked || entries.length > 12;
+    final virtualThreshold = (widget.maxHeight / 44).ceil().clamp(12, 40);
+    final virtual = locked || entries.length > virtualThreshold;
     return Material(
       color: context.raisedFill(scheme.surfaceContainerLow),
       borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),

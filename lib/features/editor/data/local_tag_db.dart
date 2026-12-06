@@ -55,14 +55,20 @@ class LocalTagDb {
   Future<_TagSearchWorker> _ensureWorker(TagIndex idx) {
     final existing = _worker;
     if (existing != null) return existing;
-    late final Future<_TagSearchWorker> created;
+    Future<_TagSearchWorker>? created;
     created = _TagSearchWorker.start(
       idx.rawBytes,
       onClosed: () {
-        if (identical(_worker, created)) _worker = null;
+        if (created != null && identical(_worker, created)) _worker = null;
       },
     );
     _worker = created;
+    unawaited(
+      created.catchError((Object _) {
+        if (identical(_worker, created)) _worker = null;
+        return Future<_TagSearchWorker>.error(const _WorkerClosed());
+      }).then((_) {}, onError: (_) {}),
+    );
     return created;
   }
 
@@ -159,8 +165,8 @@ class _TagSearchWorker {
         worker._pending.remove(id)?.complete(hits);
       }
     });
-    final ttd = TransferableTypedData.fromList([rawBytes]);
     try {
+      final ttd = TransferableTypedData.fromList([rawBytes]);
       worker._isolate = await Isolate.spawn(
         _tagWorkerEntry,
         (recv.sendPort, ttd),

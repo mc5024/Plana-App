@@ -520,13 +520,14 @@ Future<Uint8List> crBucketResizePng(Uint8List src) async {
       ui.Paint()..filterQuality = ui.FilterQuality.high,
     );
     final picture = recorder.endRecording();
-    final out = await picture.toImage(bw, bh);
+    ui.Image? out;
     try {
+      out = await picture.toImage(bw, bh);
       final data = await out.toByteData(format: ui.ImageByteFormat.png);
       if (data == null) throw StateError('PNG 编码失败');
       return data.buffer.asUint8List();
     } finally {
-      out.dispose();
+      out?.dispose();
       picture.dispose();
     }
   } finally {
@@ -636,13 +637,20 @@ Future<Uint8List> shrinkForVibeEncode(
     if (raw == null) return src;
     final rgba = raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes);
     if (!rgbaHasAlpha(rgba)) {
+      final w = finalImg.width;
+      final h = finalImg.height;
       final transfer = TransferableTypedData.fromList([rgba]);
-      return compute(_encodeRgbaJpg, (
-        transfer,
-        finalImg.width,
-        finalImg.height,
-        92,
-      ));
+      out?.dispose();
+      out = null;
+      decoded.dispose();
+      decoded = null;
+      codec.dispose();
+      codec = null;
+      descriptor.dispose();
+      descriptor = null;
+      buffer.dispose();
+      buffer = null;
+      return await compute(_encodeRgbaJpg, (transfer, w, h, 92));
     }
     final png = await finalImg.toByteData(format: ui.ImageByteFormat.png);
     if (png == null) return src;

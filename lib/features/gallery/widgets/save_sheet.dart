@@ -8,6 +8,7 @@ import 'package:gal/gal.dart';
 import '../../../core/store/storage_stats.dart' show fmtBytes;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/param_input.dart';
+import '../../../core/util/friendly_error.dart';
 import '../../../core/util/webp_to_png.dart' show isWebp;
 import '../../generate/widgets/common.dart' show hintSnack;
 import '../gallery_state.dart';
@@ -249,7 +250,7 @@ class _SaveSheetState extends ConsumerState<_SaveSheet> {
       if (mounted) {
         hintSnack(
           context,
-          context.l10n.saveFailedSpace('$e'),
+          context.l10n.saveFailedSpace(friendlyError(e)),
           icon: Icons.error_outline,
         );
       }

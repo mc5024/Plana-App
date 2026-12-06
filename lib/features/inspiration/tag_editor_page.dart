@@ -12,6 +12,7 @@ import '../../core/net/remote_image.dart';
 import '../../core/store/ui_prefs.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/friendly_error.dart';
 import '../../core/util/nai_tokenizer.dart';
 import '../../core/util/image_pick.dart';
 import '../gallery/gallery_state.dart';
@@ -254,7 +255,9 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
     } on BackendException catch (e) {
       if (mounted) hintSnack(context, e.message, icon: Icons.error_outline);
     } catch (e) {
-      if (mounted) hintSnack(context, '$e', icon: Icons.error_outline);
+      if (mounted) {
+        hintSnack(context, friendlyError(e), icon: Icons.error_outline);
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -950,7 +953,7 @@ class _TagEditorPageState extends ConsumerState<TagEditorPage> {
         if (mounted) {
           hintSnack(
             context,
-            e is BackendException ? e.message : '$e',
+            e is BackendException ? e.message : friendlyError(e),
             icon: Icons.error_outline,
           );
         }
