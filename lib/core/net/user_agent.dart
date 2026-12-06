@@ -17,9 +17,9 @@ library;
 
 import '../app_info.dart';
 
-/// 例:`PlanaApp/1.2.5 (+https://github.com/StingGrey/Plana-App-ios)`。
+/// 例:`Plana-App-iOS/1.2.5 (+https://github.com/StingGrey/Plana-App-ios)`。
 const kPlanaUserAgent =
-    'PlanaApp/$kAppVersion (+https://github.com/$kIosReleaseRepo)';
+    'Plana-App-iOS/$kAppVersion (+https://github.com/$kIosReleaseRepo)';
 
 /// donmai.us 本站与子域(danbooru.、safebooru.、cdn.…)。
 bool isDonmaiHost(String host) {
