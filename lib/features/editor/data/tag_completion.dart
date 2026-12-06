@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../../../core/net/backend_config.dart';
 import '../../../core/net/backend_http.dart';
+import '../../../core/net/user_agent.dart';
 import '../../../core/store/app_stores.dart';
 import '../../inspiration/tag_library.dart';
 import '../../inspiration/tag_models.dart';
@@ -18,11 +19,6 @@ import 'semantic_cache_store.dart';
 import 'tag_index.dart' show TagHit;
 import 'suggestions.dart';
 import '../../../l10n/l10n.dart';
-
-/// 请求 Danbooru / Safebooru 图床时附带的客户端 UA(避免默认脚本 UA 被拦截)。
-const Map<String, String> kBooruImageHeaders = {
-  'User-Agent': 'PlanaApp/1.2 (Flutter)',
-};
 
 /// Danbooru wiki 预览:标题 + 中/英摘要 + 别名 + 示例图链接。
 class WikiPreview {
@@ -808,7 +804,7 @@ class TagCompletion {
         'tags': tagsParam,
       });
       final resp = await _client
-          .get(uri, headers: kBooruImageHeaders)
+          .get(uri, headers: {'User-Agent': userAgentFor(uri)})
           .timeout(const Duration(seconds: 10));
       if (resp.statusCode != 200) return const [];
       final raw = utf8.decode(resp.bodyBytes).trim();

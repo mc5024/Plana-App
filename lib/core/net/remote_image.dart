@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import '../store/atomic_file.dart';
+import 'user_agent.dart';
 
 /// 远端图片的磁盘缓存(`<support>/img_cache/<sha1(url)>`)。
 ///
@@ -515,9 +516,8 @@ class RemoteImageProvider extends ImageProvider<RemoteImageProvider> {
   /// pages and the disk-cache revalidator behave identically.
   static Map<String, String> _headersForUrl(String url) {
     final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
-    final headers = <String, String>{
-      'User-Agent': 'Plana-App/1.1 (mobile online gallery)',
-    };
+    // donmai 的图床也按站方要求带账号 ID(见 user_agent.dart)
+    final headers = <String, String>{'User-Agent': userAgentFor(url)};
     if (host == 'gelbooru.com' || host.endsWith('.gelbooru.com')) {
       headers['Referer'] = 'https://gelbooru.com/';
     } else if (host == 'aitag.win' || host.endsWith('.aitag.win')) {

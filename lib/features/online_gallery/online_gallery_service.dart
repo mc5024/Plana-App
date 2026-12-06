@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
+import '../../core/net/user_agent.dart';
 import '../../core/store/app_stores.dart';
 import '../editor/data/local_tag_db.dart';
 import '../editor/data/tag_index.dart' show TagHit;
@@ -43,7 +44,6 @@ class OnlineGalleryService {
   /// 离线词库的英文补全(`LocalTagDb.search`),搜索框联想的兜底;null = 没有兜底。
   final LocalTagSearch? _localTags;
   static const _timeout = Duration(seconds: 25);
-  static const _ua = 'Plana-App/1.1 (mobile online gallery)';
   String? _aiTagAssetBase;
   Future<String>? _aiTagAssetBaseLoad;
 
@@ -1000,7 +1000,8 @@ class OnlineGalleryService {
     String url, {
     OnlineGalleryCredentials creds = const OnlineGalleryCredentials(),
   }) => {
-    'User-Agent': _ua,
+    // donmai.us 带账号 ID(站方要求),别的站只报 App 名和版本
+    'User-Agent': userAgentFor(url),
     'Accept': url.contains('gelbooru.com')
         ? 'text/html,application/xhtml+xml,application/json'
         : 'application/json',
@@ -1018,9 +1019,7 @@ class OnlineGalleryService {
     final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
     if (creds.hasDanbooru &&
         (host == 'danbooru.donmai.us' || host == 'safebooru.donmai.us')) {
-      final pair =
-          '${creds.danbooruLogin.trim()}:${creds.danbooruApiKey.trim()}';
-      return {'Authorization': 'Basic ${base64Encode(utf8.encode(pair))}'};
+      return {'Authorization': creds.danbooruBasicAuth};
     }
     if (creds.hasJina && host == 'r.jina.ai') {
       return {'Authorization': 'Bearer ${creds.jinaApiKey.trim()}'};

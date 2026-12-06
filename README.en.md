@@ -71,7 +71,8 @@
 - **Online gallery** A tab to the right of "Other" on the Inspiration page. Switch between Danbooru, Safebooru, Gelbooru,
   AI TAG and Codex sources, with search, rankings, date / rating filters, a blacklist, favorites, details, and sending
   prompts or reference images back to the generate page. Optional per-source API keys (Danbooru login + key, Gelbooru
-  user ID + key, a Jina Reader key for AI TAG's fallback proxy) are kept in the device's secure storage
+  user ID + key, a Jina Reader key for AI TAG's fallback proxy) are kept in the device's secure storage;
+  as Danbooru asks of API clients, its requests carry your account ID in the User-Agent (read from your key, or entered on its own)
 
 - **Reusable resources** Fixed tags support positive / negative, prefix / suffix, weights and on/off toggles; the new
   Precise Reference library saves reference type, strength, fidelity and favorites
