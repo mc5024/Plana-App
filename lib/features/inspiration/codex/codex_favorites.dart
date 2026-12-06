@@ -89,9 +89,21 @@ class CodexFavoritesNotifier extends AsyncNotifier<List<CodexFavorite>> {
     }
   }
 
-  /// 先改状态(界面立刻响应),再尽力落盘(失败不打断浏览)。
-  Future<void> _save(List<CodexFavorite> next) async {
-    state = AsyncData(next);
+  Future<void> _writing = Future.value();
+  List<CodexFavorite>? _pending;
+
+  /// 先更新内存状态，再串行落盘；排队期间多次变更只落最新一份。
+  Future<void> _save(List<CodexFavorite> next) {
+    final snapshot = List<CodexFavorite>.unmodifiable(next);
+    state = AsyncData(snapshot);
+    _pending = snapshot;
+    return _writing = _writing.then((_) => _flush());
+  }
+
+  Future<void> _flush() async {
+    final next = _pending;
+    if (next == null) return;
+    _pending = null;
     try {
       await writeStringAtomic(
         await _file(),
@@ -112,6 +124,7 @@ class CodexFavoritesNotifier extends AsyncNotifier<List<CodexFavorite>> {
   /// 收 / 取消收藏。返回操作后是否处于已收藏;上限已满则原样返回 false,
   /// 由调用方提示(见 [kMax])。
   Future<bool> toggle(String codexId, CodexEntry e, {required int now}) async {
+    await future;
     final k = codexFavKey(codexId, e.id);
     final cur = _list;
     if (cur.any((f) => f.key == k)) {
@@ -133,13 +146,17 @@ class CodexFavoritesNotifier extends AsyncNotifier<List<CodexFavorite>> {
   bool get isFull => _list.length >= kMax;
 
   Future<void> remove(String key) async {
+    await future;
     await _save([
       for (final f in _list)
         if (f.key != key) f,
     ]);
   }
 
-  Future<void> clearAll() => _save(const []);
+  Future<void> clearAll() async {
+    await future;
+    await _save(const []);
+  }
 
   /// 云备份的 `codex_favorites`。
   List<Map<String, dynamic>> encodeBackup() => [
@@ -148,6 +165,7 @@ class CodexFavoritesNotifier extends AsyncNotifier<List<CodexFavorite>> {
 
   /// 恢复:按收藏键合并,同一条留收藏时间新的那份;超出 [kMax] 时留最新的。返回新增条数。
   Future<int> mergeBackup(List<dynamic> raw) async {
+    await future;
     final byKey = {for (final f in _list) f.key: f};
     var added = 0;
     for (final it in raw) {

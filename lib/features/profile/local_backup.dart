@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -18,6 +19,11 @@ import '../vibe_library/vibe_library.dart';
 const kLocalBackupIdentifier = 'plana-app-backup';
 const kLocalBackupVersion = 1;
 
+const kMaxManifestBytes = 2 * 1024 * 1024;
+const kMaxInspirationBytes = 64 * 1024 * 1024;
+const kMaxPreviewBytes = 64 * 1024 * 1024;
+const kMaxVibeBytes = 64 * 1024 * 1024;
+
 /// 本地备份包(zip,一律不压缩:预览是 PNG / JPG,vibe 里也大多是 base64 的图):
 /// ```
 /// manifest.json         {identifier, version, createdAt, inspiration?: 条数, vibes?: 条数}
@@ -29,11 +35,56 @@ const kLocalBackupVersion = 1;
 /// 从包里取,没有的(打包时就只在云端)按云端预览去取。
 final localBackupProvider = Provider<LocalBackup>(LocalBackup.new);
 
-/// 读取单个 zip 条目字节且不缓存在 ArchiveFile._content 中,避免遍历大包 OOM。
-Uint8List _extractEntryUncached(ArchiveFile f) {
-  final out = OutputMemoryStream(size: f.size > 0 ? f.size : null);
+/// 带字节上限的内存输出流，流式解压超出阈值时立即中止。
+class _BoundedOutputMemoryStream extends OutputMemoryStream {
+  _BoundedOutputMemoryStream(this.maxBytes, {super.size});
+
+  final int maxBytes;
+
+  void _check(int add) {
+    if (length + add > maxBytes) {
+      throw const FormatException('备份条目超出允许大小上限');
+    }
+  }
+
+  @override
+  void writeByte(int value) {
+    _check(1);
+    super.writeByte(value);
+  }
+
+  @override
+  void writeBytes(List<int> bytes, {int? length}) {
+    _check(length ?? bytes.length);
+    super.writeBytes(bytes, length: length);
+  }
+
+  @override
+  void writeStream(InputStream stream) {
+    _check(stream.length);
+    super.writeStream(stream);
+  }
+}
+
+/// 读取单个 zip 条目字节且不缓存在 ArchiveFile._content 中，同时限制最大解压字节数。
+Uint8List _extractEntryUncached(ArchiveFile f, {required int maxBytes}) {
+  if (f.size > maxBytes) {
+    throw const FormatException('备份条目超出允许大小上限');
+  }
+  final initSize = f.size > 0
+      ? (f.size < 256 * 1024 ? f.size : 256 * 1024)
+      : null;
+  final out = _BoundedOutputMemoryStream(maxBytes, size: initSize);
   f.writeContent(out, freeMemory: true);
   return out.getBytes();
+}
+
+Uint8List _verifyPreviewSha(String sha, Uint8List bytes) {
+  final actual = sha256.convert(bytes).toString();
+  if (actual != sha.toLowerCase()) {
+    throw const FormatException('备份中的预览图校验失败');
+  }
+  return bytes;
 }
 
 /// 打开的备份包:目录和清单读进内存,条目内容按需流式读取且不驻留缓存。
@@ -75,7 +126,9 @@ class LocalBackupFile {
     final m = zip.findFile('manifest.json');
     final j = m == null
         ? null
-        : jsonDecode(utf8.decode(_extractEntryUncached(m)));
+        : jsonDecode(
+            utf8.decode(_extractEntryUncached(m, maxBytes: kMaxManifestBytes)),
+          );
     if (j is! Map<String, dynamic> ||
         j['identifier'] != kLocalBackupIdentifier) {
       throw const FormatException('不是 Plana 的备份文件');
@@ -129,7 +182,9 @@ class LocalBackupFile {
   Map<String, dynamic>? inspiration() {
     final f = _zip?.findFile('inspiration.json');
     if (f == null) return null;
-    final j = jsonDecode(utf8.decode(_extractEntryUncached(f)));
+    final j = jsonDecode(
+      utf8.decode(_extractEntryUncached(f, maxBytes: kMaxInspirationBytes)),
+    );
     return j is Map<String, dynamic> ? j : null;
   }
 
@@ -141,7 +196,11 @@ class LocalBackupFile {
 
   Uint8List? preview(String sha) {
     final f = _zip?.findFile('previews/$sha');
-    return f == null ? null : _extractEntryUncached(f);
+    if (f == null) return null;
+    return _verifyPreviewSha(
+      sha,
+      _extractEntryUncached(f, maxBytes: kMaxPreviewBytes),
+    );
   }
 
   Future<Uint8List?> readPreview(String sha) async {
@@ -160,7 +219,7 @@ class LocalBackupFile {
     if (w != null) return w.readVibeAt(index);
     final files = vibeFiles();
     if (index < 0 || index >= files.length) return null;
-    return _extractEntryUncached(files[index]);
+    return _extractEntryUncached(files[index], maxBytes: kMaxVibeBytes);
   }
 
   Future<void> close() async {
@@ -207,7 +266,14 @@ class _ZipReaderWorker {
         if (!ready.isCompleted) {
           ready.completeError(const FormatException('备份文件损坏或不完整'));
         }
-        worker?._failAll();
+        worker?._failAll(closed: worker._closed);
+        return;
+      }
+      if (msg case (final int id, 'err', final String message)) {
+        final c = worker?._pending.remove(id);
+        if (c != null && !c.isCompleted) {
+          c.completeError(FormatException(message));
+        }
         return;
       }
       if (msg is (int, Object?)) {
@@ -262,9 +328,14 @@ class _ZipReaderWorker {
     return res is Uint8List ? res : null;
   }
 
-  void _failAll() {
+  void _failAll({required bool closed}) {
     for (final c in _pending.values) {
-      if (!c.isCompleted) c.complete(null);
+      if (c.isCompleted) continue;
+      if (closed) {
+        c.complete(null);
+      } else {
+        c.completeError(const FormatException('备份读取意外中断'));
+      }
     }
     _pending.clear();
   }
@@ -274,7 +345,7 @@ class _ZipReaderWorker {
     _closed = true;
     _send.send(null);
     _recv.close();
-    _failAll();
+    _failAll(closed: true);
     _isolate.kill(priority: Isolate.immediate);
   }
 }
@@ -316,15 +387,23 @@ void _zipReaderMain((SendPort, String) init) {
             if (f == null) {
               mainPort.send((id, null));
             } else {
-              final j = jsonDecode(utf8.decode(_extractEntryUncached(f)));
+              final j = jsonDecode(
+                utf8.decode(
+                  _extractEntryUncached(f, maxBytes: kMaxInspirationBytes),
+                ),
+              );
               mainPort.send((id, j is Map<String, dynamic> ? j : null));
             }
           case 'preview':
-            final f = zip.findFile('previews/${arg as String}');
+            final sha = arg as String;
+            final f = zip.findFile('previews/$sha');
             if (f == null) {
               mainPort.send((id, null));
             } else {
-              final bytes = _extractEntryUncached(f);
+              final bytes = _verifyPreviewSha(
+                sha,
+                _extractEntryUncached(f, maxBytes: kMaxPreviewBytes),
+              );
               mainPort.send((id, TransferableTypedData.fromList([bytes])));
             }
           case 'vibe':
@@ -332,12 +411,17 @@ void _zipReaderMain((SendPort, String) init) {
             if (idx < 0 || idx >= vibes.length) {
               mainPort.send((id, null));
             } else {
-              final bytes = _extractEntryUncached(vibes[idx]);
+              final bytes = _extractEntryUncached(
+                vibes[idx],
+                maxBytes: kMaxVibeBytes,
+              );
               mainPort.send((id, TransferableTypedData.fromList([bytes])));
             }
         }
-      } catch (_) {
-        mainPort.send((id, null));
+      } on FormatException catch (e) {
+        mainPort.send((id, 'err', e.message));
+      } catch (e) {
+        mainPort.send((id, 'err', '$e'));
       }
     }
   });
@@ -521,8 +605,8 @@ class LocalBackup {
     return (stat: stat, favoritesAdded: added);
   }
 
-  /// Vibe 并入本机(同 id 覆盖)。→ 条数
-  Future<int> importVibes(
+  /// Vibe 并入本机(同 id 覆盖)。→ (导入条数, 失败条数)
+  Future<({int imported, int failed})> importVibes(
     LocalBackupFile file, {
     void Function(String label, int done, int total)? onProgress,
   }) {
@@ -535,26 +619,38 @@ class LocalBackup {
   }
 
   /// Vibe 并入本机(同 id 覆盖),[read] 取第 i 条的 .naiv4vibe 内容(null = 没有)。
-  /// 分批落库,别把整包 vibe 同时摊在内存里。→ 条数
-  Future<int> importVibeBlobs(
+  /// 分批落库，累计读取与解析失败数，暂缓容量上限裁剪。
+  Future<({int imported, int failed})> importVibeBlobs(
     int count,
     Future<Uint8List?> Function(int i) read, {
     required String label,
     void Function(String label, int done, int total)? onProgress,
   }) async {
     final lib = ref.read(vibeLibraryProvider.notifier);
-    var n = 0;
+    var imported = 0;
+    var failed = 0;
     for (var i = 0; i < count; i += 20) {
       final files = <Uint8List>[];
       for (var k = i; k < count && k < i + 20; k++) {
-        final bytes = await read(k);
+        Uint8List? bytes;
+        try {
+          bytes = await read(k);
+        } catch (_) {
+          bytes = null;
+        }
         onProgress?.call(label, k + 1, count);
-        if (bytes != null) files.add(bytes);
+        if (bytes != null) {
+          files.add(bytes);
+        } else {
+          failed++;
+        }
       }
-      // 解析与落盘都在后台;坏的那条跳过
-      n += (await lib.importVibeFiles(files)).length;
+      if (files.isEmpty) continue;
+      final got = (await lib.importVibeFiles(files, applyCap: false)).length;
+      imported += got;
+      failed += files.length - got;
     }
-    return n;
+    return (imported: imported, failed: failed);
   }
 }
 

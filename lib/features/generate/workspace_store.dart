@@ -39,6 +39,9 @@ class WorkspaceStore {
   /// GenerateNotifier 的 id 发号器续点(防重启后 id 撞车)。
   int idSeq = 100;
 
+  /// 启动读盘时是否因文件损坏失败。
+  bool loadFailed = false;
+
   static final _idNumRe = RegExp(r'^id(\d+)$');
   static final _canvasNumRe = RegExp(r'^canvas(\d+)$');
 
@@ -57,10 +60,13 @@ class WorkspaceStore {
   }
 
   Future<void> load() async {
+    loadFailed = false;
     try {
       if (!await _file.exists()) return;
       final j = jsonDecode(await _file.readAsString());
-      if (j is! Map<String, dynamic>) return;
+      if (j is! Map<String, dynamic>) {
+        throw const FormatException('工作台存档格式无效');
+      }
       idSeq = (j['idSeq'] as num?)?.toInt() ?? 100;
       final legacyPreset = await _legacyPresetId();
       // 有没有哪份没记预设、按 1.1.1 那一档补上的:补了就得存回去
@@ -150,7 +156,9 @@ class WorkspaceStore {
       full ??= v2Active ?? v2First;
 
       if (canvases.isEmpty) {
-        if (full == null) return;
+        if (full == null) {
+          throw const FormatException('工作台存档缺少有效状态');
+        }
         initial = full;
         initialCanvases = CanvasWorkspace.single(CanvasPrompts.of(full));
       } else {
@@ -211,8 +219,16 @@ class WorkspaceStore {
       }
     } catch (e) {
       logd('[workspace] 载入失败(按首启处理): $e');
+      loadFailed = true;
       initial = null;
       initialCanvases = null;
+      try {
+        if (await _file.exists()) {
+          await _file.copy(
+            '${_file.path}.bad-${DateTime.now().millisecondsSinceEpoch}',
+          );
+        }
+      } catch (_) {}
     }
   }
 
@@ -423,6 +439,7 @@ class WorkspaceStore {
 
   /// 盘上存档引用的 blob 哈希(启动 GC 的引用清单)。
   Future<Set<String>> liveRefs() async {
+    await _chain;
     try {
       if (!await _file.exists()) return {};
       final j = jsonDecode(await _file.readAsString());

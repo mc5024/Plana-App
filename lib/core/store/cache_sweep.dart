@@ -37,6 +37,7 @@ Future<void> sweepPickerCache({
           name.endsWith('.onnx') ||
           name.startsWith('image_picker') ||
           name.startsWith('scaled_') ||
+          name.startsWith('meta_tool_') ||
           name == 'file_picker' ||
           name == kShareCacheDir ||
           name == kGallerySaveCacheDir;

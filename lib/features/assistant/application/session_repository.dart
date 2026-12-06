@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import '../../../core/store/atomic_file.dart';
 import '../../../core/store/blob_store.dart';
 import '../../../core/util/log.dart';
 import '../agent_trace.dart';
@@ -29,6 +30,9 @@ class SessionRepository {
 
   /// 启动读出的历史会话(新的在前)。
   List<ArchivedSession> initialSessions = const [];
+
+  /// 启动读盘时是否因会话存档损坏失败。
+  bool loadFailed = false;
 
   /// 历史最多留这么多段。
   static const maxSessions = 30;
@@ -81,11 +85,14 @@ class SessionRepository {
   }
 
   Future<void> _loadSessions() async {
+    loadFailed = false;
     try {
       if (!await _file.exists()) return;
       final path = _file.path;
       final raw = await _decodeFileInIsolate(path);
-      if (raw is! Map<String, dynamic>) return;
+      if (raw is! Map<String, dynamic>) {
+        throw const FormatException('助手存档格式无效');
+      }
       final j = migrate(raw);
       initialCurrent = [
         for (final e in (j['current'] as List? ?? const []))
@@ -97,8 +104,16 @@ class SessionRepository {
       ];
     } catch (e) {
       logd('[assistant] 载入失败(按首启处理): $e');
+      loadFailed = true;
       initialCurrent = const [];
       initialSessions = const [];
+      try {
+        if (await _file.exists()) {
+          await _file.copy(
+            '${_file.path}.bad-${DateTime.now().millisecondsSinceEpoch}',
+          );
+        }
+      } catch (_) {}
     }
   }
 
@@ -153,8 +168,12 @@ class SessionRepository {
 
   List<AssistantMsg>? _pendingCurrent;
   List<ArchivedSession>? _pendingSessions;
+  ({List<AssistantMsg> current, List<ArchivedSession> sessions})? _queued;
+  bool _flushing = false;
   Timer? _timer;
   Future<void> _chain = Future.value();
+
+  Future<void> get idle => _chain;
 
   /// 状态一变就排队;真正写盘在防抖窗口后。
   void schedule(List<AssistantMsg> current, List<ArchivedSession> sessions) {
@@ -164,6 +183,7 @@ class SessionRepository {
     _timer = Timer(const Duration(milliseconds: 800), flush);
   }
 
+  /// 立即把挂起快照落盘；连续触发合并过期快照，只落最新一份。
   void flush() {
     final cur = _pendingCurrent;
     final ses = _pendingSessions;
@@ -171,18 +191,31 @@ class SessionRepository {
     _pendingCurrent = null;
     _pendingSessions = null;
     _timer?.cancel();
+    _timer = null;
+    _queued = (current: cur, sessions: ses);
+    if (_flushing) return;
+    _flushing = true;
     final path = _file.path;
-    final payload = {
-      'v': schemaVersion,
-      'refs': _refsOf(cur, ses).toList(),
-      'current': [for (final m in cur) m.toJson()],
-      'sessions': [for (final s in ses) s.toJson()],
-    };
     _chain = _chain.then((_) async {
       try {
-        await _writeJsonAtomicInIsolate(path, payload);
-      } catch (e) {
-        logd('[assistant] 保存失败: $e');
+        while (true) {
+          final snap = _queued;
+          _queued = null;
+          if (snap == null) return;
+          final payload = {
+            'v': schemaVersion,
+            'refs': _refsOf(snap.current, snap.sessions).toList(),
+            'current': [for (final m in snap.current) m.toJson()],
+            'sessions': [for (final s in snap.sessions) s.toJson()],
+          };
+          try {
+            await _writeJsonAtomicInIsolate(path, payload);
+          } catch (e) {
+            logd('[assistant] 保存失败: $e');
+          }
+        }
+      } finally {
+        _flushing = false;
       }
     });
   }
@@ -198,6 +231,7 @@ class SessionRepository {
 
   /// 盘上存档引用的 blob 哈希(启动 GC 的引用清单)。
   Future<Set<String>> liveRefs() async {
+    await _chain;
     try {
       if (!await _file.exists()) return {};
       final path = _file.path;
@@ -213,13 +247,9 @@ Future<Object?> _decodeFileInIsolate(String path) =>
 Future<void> _writeJsonAtomicInIsolate(
   String path,
   Map<String, dynamic> payload,
-) => Isolate.run(() {
-  final target = File(path);
-  target.parent.createSync(recursive: true);
-  final tmp = File('$path.tmp')
-    ..writeAsStringSync(jsonEncode(payload), flush: true);
-  tmp.renameSync(path);
-});
+) => Isolate.run(
+  () => writeStringAtomicSync(File(path), jsonEncode(payload)),
+);
 
 Future<Set<String>> _refsInIsolate(String path) => Isolate.run(() {
   final j = jsonDecode(File(path).readAsStringSync());

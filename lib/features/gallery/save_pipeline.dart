@@ -59,6 +59,9 @@ Future<Uint8List?> _encodeJpgAndroid(Uint8List bytes, int quality) async {
       'outputPath': outFile.path,
       'quality': quality,
     });
+    if (!await outFile.exists() || await outFile.length() <= 0) {
+      return null;
+    }
     return await outFile.readAsBytes();
   } on MissingPluginException {
     return null;

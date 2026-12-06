@@ -37,7 +37,7 @@ class VibeCloudSync {
     void Function(int current, int total)? onProgress,
   }) async {
     final sid = _sessionId;
-    final list = [..._entries];
+    final list = List<VibeEntry>.of(await ref.read(vibeLibraryProvider.future));
     var pushed = 0, skipped = 0, failed = 0;
 
     for (var i = 0; i < list.length; i++) {
@@ -52,26 +52,29 @@ class VibeCloudSync {
 
       // ② 只有元数据变(图没变)→ PUT 改元数据,省掉整张图的重传
       if (e.canPushMetaOnly) {
-        final r = await _client.updateUserVibeMeta(
-          sessionId: sid,
-          filename: e.cloudFilename!,
-          name: e.name,
-          tags: e.tags,
-          defaultStrength: e.defaultStrength,
-          defaultInfoExtracted: e.defaultInfoExtracted,
-        );
-        if (r.success) {
-          await _lib.markCloudState(
-            e.id,
-            cloudImageHash: r.imageHash,
-            cloudMetaHash: r.metaHash,
-            pushedImageHash: e.imageHash,
-            pushedMetaFp: e.metaFp,
+        try {
+          final r = await _client.updateUserVibeMeta(
+            sessionId: sid,
+            filename: e.cloudFilename!,
+            name: e.name,
+            tags: e.tags,
+            defaultStrength: e.defaultStrength,
+            defaultInfoExtracted: e.defaultInfoExtracted,
           );
-          pushed++;
-          continue;
+          if (r.success) {
+            await _lib.markCloudState(
+              e.id,
+              cloudImageHash: r.imageHash,
+              cloudMetaHash: r.metaHash,
+              pushedImageHash: e.imageHash,
+              pushedMetaFp: e.metaFp,
+            );
+            pushed++;
+            continue;
+          }
+        } catch (_) {
+          // 元数据更新异常则回退到整包上传
         }
-        // PUT 失败多半是云端那个文件没了(别处删过)→ 落到整包上传重建
       }
 
       // ③ 整包上传。不带 filename 时后端按 id 去重覆盖,
@@ -117,6 +120,7 @@ class VibeCloudSync {
   /// 恢复预检:告诉用户这一下会新增哪些、覆盖哪些(覆盖不可撤销,必须先问)。
   Future<({List<String> willAdd, List<String> willOverwrite})>
   previewRestore() async {
+    await ref.read(vibeLibraryProvider.future);
     final cloud = await _client.listUserVibes(_sessionId);
     final localById = {for (final e in _entries) e.id: e};
     final willAdd = <String>[];
@@ -134,16 +138,17 @@ class VibeCloudSync {
     return (willAdd: willAdd, willOverwrite: willOverwrite);
   }
 
-  /// 云端并入本地。→ (新增, 覆盖, 跳过)
+  /// 云端并入本地。→ (新增, 覆盖, 跳过, 失败)
   ///
   /// 本地独有的条目一律保留——这是「恢复」不是「镜像」,不做删除。
-  Future<({int added, int updated, int skipped})> restoreAll({
+  Future<({int added, int updated, int skipped, int failed})> restoreAll({
     void Function(int current, int total)? onProgress,
   }) async {
     final sid = _sessionId;
+    await ref.read(vibeLibraryProvider.future);
     final cloud = await _client.listUserVibes(sid);
     final localById = {for (final e in _entries) e.id: e};
-    var added = 0, updated = 0, skipped = 0;
+    var added = 0, updated = 0, skipped = 0, failed = 0;
 
     for (var i = 0; i < cloud.length; i++) {
       onProgress?.call(i + 1, cloud.length);
@@ -159,7 +164,15 @@ class VibeCloudSync {
 
       try {
         final file = await _client.getUserVibeFile(sid, c.filename);
-        final entries = await _lib.importVibeJson(file, fallbackName: c.name);
+        final entries = await _lib.importVibeJson(
+          file,
+          fallbackName: c.name,
+          applyCap: false,
+        );
+        if (entries.isEmpty) {
+          failed++;
+          continue;
+        }
         // 落库后把云端状态钉上,下次比对才跳得掉
         for (final e in entries) {
           await _lib.markCloudState(
@@ -177,7 +190,7 @@ class VibeCloudSync {
           updated++;
         }
       } catch (_) {
-        // 单条拉取失败不中断整批:剩下的还能恢复,失败的下次再来
+        failed++;
         continue;
       }
     }
@@ -190,7 +203,7 @@ class VibeCloudSync {
       }
     } catch (_) {}
 
-    return (added: added, updated: updated, skipped: skipped);
+    return (added: added, updated: updated, skipped: skipped, failed: failed);
   }
 }
 

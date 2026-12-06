@@ -717,8 +717,11 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       preloadedInsp = null;
       if (picked.contains('vibe')) {
         try {
-          final n = await backup.importVibes(file, onProgress: _tick);
-          rows.add(('Vibe', l.itemsN(n)));
+          final r = await backup.importVibes(file, onProgress: _tick);
+          rows.add(('Vibe', l.itemsN(r.imported)));
+          if (r.failed > 0) {
+            errors.add('Vibe 有 ${r.failed} 条损坏或读取失败');
+          }
         } catch (e) {
           errors.add('Vibe 导入失败:$e');
         }

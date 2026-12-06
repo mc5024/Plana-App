@@ -136,7 +136,12 @@ Future<int> saveProcessedImageToPhone(
   final name = phoneGalleryImageName(image);
   final savedAt = _nextSavedAt();
   if (kIsWeb) {
-    final dated = withPhoneCaptureDate(bytes, savedAt, format);
+    Uint8List dated;
+    try {
+      dated = withPhoneCaptureDate(bytes, savedAt, format);
+    } catch (_) {
+      dated = bytes;
+    }
     await Gal.putImageBytes(dated, name: name, album: album);
     return dated.length;
   }
@@ -145,12 +150,18 @@ Future<int> saveProcessedImageToPhone(
   final dir = await createGalleryTempDir();
   try {
     final file = File('${dir.path}/$filename');
-    final size = await writeWithPhoneCaptureDateToFile(
-      bytes,
-      savedAt,
-      format,
-      file,
-    );
+    int size;
+    try {
+      size = await writeWithPhoneCaptureDateToFile(
+        bytes,
+        savedAt,
+        format,
+        file,
+      );
+    } catch (_) {
+      await file.writeAsBytes(bytes, flush: true);
+      size = bytes.length;
+    }
     if (defaultTargetPlatform == TargetPlatform.android) {
       final sdk = await _androidSdkInt();
       if (sdk >= 29) {

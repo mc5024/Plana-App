@@ -66,8 +66,9 @@ class CloudJob extends Notifier<CloudJobState> {
     required bool vibes,
   }) => _run('backup', '正在备份到云端', '备份', (done, failed) async {
     if (vibes) {
+      final vibeList = await ref.read(vibeLibraryProvider.future);
       _weights['推送 Vibe'] = [
-        for (final e in ref.read(vibeLibraryProvider).value ?? <VibeEntry>[])
+        for (final e in vibeList)
           if (e.needsPush) e.sizeBytes,
       ].fold(0, (a, b) => a + b);
     }
@@ -168,12 +169,12 @@ class CloudJob extends Notifier<CloudJobState> {
           0,
           r.added,
           r.skipped,
-          0,
+          r.failed,
           '',
           updated: r.updated,
         );
         await _log(sessionId, 'restore', r.added + r.updated, text);
-        done.add('Vibe $text');
+        (r.failed > 0 ? failed : done).add('Vibe $text');
       } catch (e) {
         failed.add('Vibe 失败:${_errText(e)}');
       }
@@ -244,7 +245,17 @@ class CloudJob extends Notifier<CloudJobState> {
       final updated = stat.values.fold(0, (a, s) => a + s.updated);
       done.add('灵感库 新增 $added、覆盖 $updated');
     }
-    if (vibes) done.add('Vibe ${r.vibes} 条');
+    if (vibes) {
+      if (r.vibesFailed > 0) {
+        failed.add(
+          r.vibes > 0
+              ? 'Vibe 恢复 ${r.vibes} 条、失败 ${r.vibesFailed} 条'
+              : 'Vibe 失败 ${r.vibesFailed} 条',
+        );
+      } else {
+        done.add('Vibe ${r.vibes} 条');
+      }
+    }
   });
 
   Future<void> _run(

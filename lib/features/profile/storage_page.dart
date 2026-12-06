@@ -140,15 +140,8 @@ class _StoragePageState extends ConsumerState<StoragePage> {
   /// 孤儿参考图回收:活引用之外的 blob 才删,给个新鲜窗口防并发写。
   Future<void> _gcBlobs() async {
     final stores = ref.read(appStoresProvider);
-    stores.flushNow();
-    await stores.gallery.idle;
-    await stores.workspace.idle;
-    final live = <String>{
-      ...await stores.workspace.liveRefs(),
-      ...await stores.gallery.liveRefs(),
-      ...await stores.assistant.liveRefs(),
-      ...await stores.history.liveRefs(),
-    };
+    if (stores.hasCorruptCoreIndex) return;
+    final live = await stores.liveBlobRefs();
     await stores.blobs.gc(live, minAge: const Duration(minutes: 5));
   }
 

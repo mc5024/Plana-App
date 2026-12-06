@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import '../../core/store/atomic_file.dart';
 import '../../l10n/l10n.dart';
 
 /// 直连 Key 模式的本机记账。服务端只记 bot 用量,直连生成不经过后端,
@@ -506,8 +507,7 @@ class KeyLedgerStore {
     });
     _chain = _chain.then((_) async {
       try {
-        await _file.parent.create(recursive: true);
-        await _file.writeAsString(payload, flush: true);
+        await writeStringAtomic(_file, payload);
       } catch (_) {}
     });
   }
