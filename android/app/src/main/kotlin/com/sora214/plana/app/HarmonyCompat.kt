@@ -30,8 +30,12 @@ object HarmonyCompat {
             .invoke(null, key, "") as? String ?: ""
     } catch (e: Exception) {
         try {
-            ProcessBuilder("getprop", key).start()
-                .inputStream.bufferedReader().use { it.readLine()?.trim().orEmpty() }
+            val proc = ProcessBuilder("getprop", key).start()
+            try {
+                proc.inputStream.bufferedReader().use { it.readLine()?.trim().orEmpty() }
+            } finally {
+                proc.destroy()
+            }
         } catch (e: Exception) {
             ""
         }

@@ -32,6 +32,7 @@ import androidx.core.app.NotificationCompat
 class LiveProgressService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
+    private var stopping = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -42,17 +43,37 @@ class LiveProgressService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_START) {
+            stopping = false
+            instance = this
             handler.removeCallbacksAndMessages(null) // 上一轮的完成态收尾作废
             nm().cancel(DONE_ID) // 又开始生成了,上一张的「完成」已经过期
             val title = intent.getStringExtra(EXTRA_TITLE) ?: "Plana"
             val text = intent.getStringExtra(EXTRA_TEXT) ?: ""
             val total = intent.getIntExtra(EXTRA_TOTAL, 0)
             val short = intent.getStringExtra(EXTRA_SHORT) ?: ""
+            val seq = intent.getLongExtra(EXTRA_SEQ, 0L)
             // total>0:准备态即用确定进度条(0/total),从一开始就能上岛
-            startInForeground(build(title, text, 0, total, indeterminate = total <= 0, shortText = short, ongoing = true))
-            // startForegroundService 是异步的:服务起来之前 Flutter 侧推的进度/收尾
-            // 全被 companion 暂存在这里。不补发就会丢掉开头那几百毫秒的更新,
-            // 更糟的是丢掉 finish/stop —— 那条常驻通知会永远挂着。
+            val started = startInForeground(
+                build(title, text, 0, total, indeterminate = total <= 0, shortText = short, ongoing = true),
+            )
+            if (!started) {
+                stopping = true
+                if (instance === this) instance = null
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            // startForegroundService 是异步的:启动途中被新 start/stop 覆盖时丢弃过期启动
+            if (seq > 0L && seq != activeSeq) {
+                val p = pending
+                pending = null
+                if (p != null) {
+                    p.invoke(this)
+                } else {
+                    applyStop()
+                }
+                return START_NOT_STICKY
+            }
+            // 服务起来之前 Flutter 侧推的进度/收尾暂存在 pending,这里补发
             val p = pending
             pending = null
             p?.invoke(this)
@@ -60,10 +81,25 @@ class LiveProgressService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        applyStop()
+    }
+
     override fun onDestroy() {
+        stopping = true
         handler.removeCallbacksAndMessages(null)
         if (instance === this) instance = null
         super.onDestroy()
+    }
+
+    fun applyStart(title: String, text: String, total: Int, shortText: String) {
+        stopping = false
+        handler.removeCallbacksAndMessages(null)
+        nm().cancel(DONE_ID)
+        nm().notify(
+            NOTIF_ID,
+            build(title, text, 0, total, indeterminate = total <= 0, shortText = shortText, ongoing = true),
+        )
     }
 
     // —— 实例侧:被 companion 直接调用 ——
@@ -122,7 +158,11 @@ class LiveProgressService : Service() {
      */
     private fun settle(title: String, text: String, keep: Boolean, next: String, nextShort: String) {
         val handoff = next.isNotEmpty()
-        if (!handoff) stopForegroundCompat(removeNotification = true)
+        if (!handoff) {
+            stopping = true
+            if (instance === this) instance = null
+            stopForegroundCompat(removeNotification = true)
+        }
         if (keep) {
             ensureChannels(this)
             val b = NotificationCompat.Builder(this, DONE_CHANNEL_ID)
@@ -148,6 +188,8 @@ class LiveProgressService : Service() {
 
     /** 静默停止:直接撤掉通知与服务(用户取消 / 无需完成反馈时用)。 */
     fun applyStop() {
+        stopping = true
+        if (instance === this) instance = null
         handler.removeCallbacksAndMessages(null)
         stopForegroundCompat(removeNotification = true)
         stopSelf()
@@ -211,10 +253,14 @@ class LiveProgressService : Service() {
 
     private fun openIntent(): PendingIntent {
         cachedOpenIntent?.let { return it }
+        val launch = packageManager.getLaunchIntentForPackage(packageName)
+            ?: Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
         val pi = PendingIntent.getActivity(
             this,
             0,
-            packageManager.getLaunchIntentForPackage(packageName),
+            launch,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         cachedOpenIntent = pi
@@ -228,12 +274,15 @@ class LiveProgressService : Service() {
         return mgr
     }
 
-    private fun startInForeground(notif: Notification) {
+    private fun startInForeground(notif: Notification): Boolean = try {
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(NOTIF_ID, notif)
         }
+        true
+    } catch (_: Exception) {
+        false
     }
 
     private fun stopForegroundCompat(removeNotification: Boolean) {
@@ -270,6 +319,7 @@ class LiveProgressService : Service() {
         private const val EXTRA_TEXT = "text"
         private const val EXTRA_TOTAL = "total"
         private const val EXTRA_SHORT = "short"
+        private const val EXTRA_SEQ = "seq"
 
         /**
          * 建好两条通道。**应用启动时就调一次**,而不是等第一次生成 ——
@@ -322,13 +372,16 @@ class LiveProgressService : Service() {
         @Volatile
         private var instance: LiveProgressService? = null
 
+        @Volatile
+        private var activeSeq: Long = 0L
+
         /** 服务还没起来时收到的最后一条指令,onStartCommand 里补发。 */
         @Volatile
         private var pending: ((LiveProgressService) -> Unit)? = null
 
         private fun post(action: (LiveProgressService) -> Unit) {
             val s = instance
-            if (s == null) {
+            if (s == null || s.stopping) {
                 pending = action
             } else {
                 pending = null
@@ -337,15 +390,26 @@ class LiveProgressService : Service() {
         }
 
         fun start(ctx: Context, title: String?, text: String?, total: Int, short: String?) {
+            val seq = ++activeSeq
             pending = null // 新一轮,上一轮没送达的指令作废
+            val s = instance
+            if (s != null && !s.stopping) {
+                s.applyStart(title ?: "Plana", text ?: "", total, short ?: "")
+                return
+            }
             val i = Intent(ctx, LiveProgressService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_TEXT, text)
                 putExtra(EXTRA_TOTAL, total)
                 putExtra(EXTRA_SHORT, short)
+                putExtra(EXTRA_SEQ, seq)
             }
-            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+            try {
+                if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+            } catch (_: Exception) {
+                // 后台拉起或系统配额受限时静默降级，不阻塞生成主流程
+            }
         }
 
         fun update(
@@ -366,7 +430,10 @@ class LiveProgressService : Service() {
             nextShort: String,
         ) = post { it.applyFinish(title, text, shortText, keep, next, nextShort) }
 
-        fun stop() = post { it.applyStop() }
+        fun stop() {
+            activeSeq++
+            post { it.applyStop() }
+        }
 
         /** 该设备/权限下能否真正上岛(API 36 promoted)。供 Dart 探测降级。 */
         fun canPromote(ctx: Context): Boolean {

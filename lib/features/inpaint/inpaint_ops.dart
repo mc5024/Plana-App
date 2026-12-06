@@ -45,8 +45,11 @@ class MaskGrid {
 
   int _recount() {
     var n = 0;
-    for (final c in cells) {
-      if (c != 0) n++;
+    for (var i = 0; i < cells.length; i++) {
+      if (cells[i] != 0) {
+        cells[i] = 1;
+        n++;
+      }
     }
     return _nonEmptyCount = n;
   }
@@ -54,10 +57,11 @@ class MaskGrid {
   /// 设置单格状态并维护非空格计数;状态实际变化时返回 true。
   bool setCell(int index, int value) {
     final next = value == 0 ? 0 : 1;
-    final prev = cells[index];
-    if (prev == next) return false;
+    final prevOccupied = cells[index] != 0;
+    final nextOccupied = next != 0;
     cells[index] = next;
-    _nonEmptyCount += next == 0 ? -1 : 1;
+    if (prevOccupied == nextOccupied) return false;
+    _nonEmptyCount += nextOccupied ? 1 : -1;
     return true;
   }
 
@@ -113,10 +117,11 @@ class MaskGrid {
       final row = gy * gw;
       for (var gx = math.max(0, sx); gx < gx1; gx++) {
         final i = row + gx;
-        final prev = cells[i];
-        if (prev != v) {
-          cells[i] = v;
-          _nonEmptyCount += v == 0 ? -1 : 1;
+        final prevOccupied = cells[i] != 0;
+        final nextOccupied = v != 0;
+        cells[i] = v;
+        if (prevOccupied != nextOccupied) {
+          _nonEmptyCount += nextOccupied ? 1 : -1;
         }
       }
     }
@@ -516,11 +521,15 @@ Future<Uint8List> maskToPng(
     }
   }
   final picture = recorder.endRecording();
-  final img = await picture.toImage(w, h);
-  final data = await img.toByteData(format: ui.ImageByteFormat.png);
-  img.dispose();
-  picture.dispose();
-  return data!.buffer.asUint8List();
+  ui.Image? img;
+  try {
+    img = await picture.toImage(w, h);
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    return data!.buffer.asUint8List();
+  } finally {
+    img?.dispose();
+    picture.dispose();
+  }
 }
 
 /// 从 PNG 裁出子区,输出 PNG。默认像素精确;给了 [outW] / [outH] 就缩放到该尺寸。
@@ -624,11 +633,15 @@ Future<Uint8List> buildExpandMask({
     ui.Paint()..color = const ui.Color(0xFF000000),
   );
   final picture = recorder.endRecording();
-  final out = await picture.toImage(w, h);
-  final data = await out.toByteData(format: ui.ImageByteFormat.png);
-  out.dispose();
-  picture.dispose();
-  return data!.buffer.asUint8List();
+  ui.Image? out;
+  try {
+    out = await picture.toImage(w, h);
+    final data = await out.toByteData(format: ui.ImageByteFormat.png);
+    return data!.buffer.asUint8List();
+  } finally {
+    out?.dispose();
+    picture.dispose();
+  }
 }
 
 /// 混合遮罩外扩的格数(8px 一格)与模糊半径、遍数,与官方一致。
@@ -806,15 +819,19 @@ Future<({Uint8List png, int width, int height})> blendInpaintResult({
     );
     canvas.restore();
     final picture = recorder.endRecording();
-    final out = await picture.toImage(bw, bh);
-    final data = await out.toByteData(format: ui.ImageByteFormat.png);
-    out.dispose();
-    picture.dispose();
-    return (
-      png: withPngTextFrom(data!.buffer.asUint8List(), patch),
-      width: bw,
-      height: bh,
-    );
+    ui.Image? out;
+    try {
+      out = await picture.toImage(bw, bh);
+      final data = await out.toByteData(format: ui.ImageByteFormat.png);
+      return (
+        png: withPngTextFrom(data!.buffer.asUint8List(), patch),
+        width: bw,
+        height: bh,
+      );
+    } finally {
+      out?.dispose();
+      picture.dispose();
+    }
   } finally {
     baseImg.dispose();
     patchImg.dispose();

@@ -26,31 +26,54 @@ const int _kPadGray = 114;
 /// 懒加载的会话。模型 3.2MB,加载有开销,常驻直到 [disposeCensorSession]。
 OrtSession? _session;
 Future<OrtSession>? _loading;
+int _loadingGen = -1;
 int _sessionGen = 0;
+int _inFlight = 0;
+final List<OrtSession> _deferredClose = <OrtSession>[];
+Future<void> _runGate = Future<void>.value();
+
+Future<void> _closeSessionQuietly(OrtSession s) async {
+  try {
+    await s.close();
+  } catch (_) {}
+}
+
+Future<void> _drainDeferredClose() async {
+  if (_inFlight > 0 || _deferredClose.isEmpty) return;
+  final list = List<OrtSession>.of(_deferredClose);
+  _deferredClose.clear();
+  for (final s in list) {
+    await _closeSessionQuietly(s);
+  }
+}
 
 Future<OrtSession> _ensureSession() {
   final s = _session;
   if (s != null) return Future.value(s);
+  final existing = _loading;
+  if (existing != null && _loadingGen == _sessionGen) return existing;
   final gen = _sessionGen;
-  return _loading ??= OnnxRuntime()
+  late final Future<OrtSession> created;
+  created = OnnxRuntime()
       .createSessionFromAsset(_kAsset)
       .then(
         (s) async {
-          _loading = null;
+          if (identical(_loading, created)) _loading = null;
           if (gen != _sessionGen) {
-            try {
-              await s.close();
-            } catch (_) {}
+            await _closeSessionQuietly(s);
             throw StateError('censor session disposed');
           }
           _session = s;
           return s;
         },
         onError: (Object e) {
-          _loading = null;
+          if (identical(_loading, created)) _loading = null;
           throw e;
         },
       );
+  _loading = created;
+  _loadingGen = gen;
+  return created;
 }
 
 /// 提前把模型读进内存(进打码档时调,免得点「自动」才开始等)。
@@ -64,12 +87,15 @@ Future<void> warmUpCensorSession() async {
 
 Future<void> disposeCensorSession() async {
   _sessionGen++;
+  _loading = null;
   final s = _session;
   _session = null;
   if (s != null) {
-    try {
-      await s.close();
-    } catch (_) {}
+    if (_inFlight > 0) {
+      _deferredClose.add(s);
+    } else {
+      await _closeSessionQuietly(s);
+    }
   }
 }
 
@@ -82,50 +108,77 @@ Future<List<CensorBox>> detectCensorBoxes(
   int srcW,
   int srcH,
 ) async {
-  final session = await _ensureSession();
-  final sw = Stopwatch()..start();
-  var msPre = 0, msRun = 0;
-  var t0 = 0;
-
-  final tiles = planTiles(srcW, srcH);
-  final total = 1 + tiles.length;
-  final worker = await _PreprocWorker.start(rgba, srcW, srcH);
+  if (srcW <= 0 || srcH <= 0 || rgba.length < srcW * srcH * 4) {
+    return const [];
+  }
+  final prev = _runGate;
+  final done = Completer<void>();
+  _runGate = prev.catchError((_) {}).then((_) => done.future);
+  await prev.catchError((_) {});
   try {
-    final fullInput = await worker.preprocess(null);
-    msPre += sw.elapsedMilliseconds;
+    final session = await _ensureSession();
+    final gen = _sessionGen;
+    _inFlight++;
+    Future<Float32List>? pending;
+    _PreprocWorker? worker;
+    try {
+      if (gen != _sessionGen) return const [];
+      final sw = Stopwatch()..start();
+      var msPre = 0, msRun = 0;
+      var t0 = 0;
 
-    Future<Float32List>? pending = tiles.isEmpty
-        ? null
-        : worker.preprocess(tiles[0]);
+      final tiles = planTiles(srcW, srcH);
+      final total = 1 + tiles.length;
+      worker = await _PreprocWorker.start(rgba, srcW, srcH);
+      if (gen != _sessionGen) return const [];
 
-    final boxes = <CensorBox>[];
-    t0 = sw.elapsedMilliseconds;
-    boxes.addAll(
-      decodeYolo(await _run(session, fullInput), lb: Letterbox.fit(srcW, srcH)),
-    );
-    msRun += sw.elapsedMilliseconds - t0;
+      final fullInput = await worker.preprocess(null);
+      msPre += sw.elapsedMilliseconds;
+      if (gen != _sessionGen) return const [];
 
-    for (var i = 0; i < tiles.length; i++) {
-      t0 = sw.elapsedMilliseconds;
-      final ti = await pending!;
-      msPre += sw.elapsedMilliseconds - t0;
-      pending = i + 1 < tiles.length ? worker.preprocess(tiles[i + 1]) : null;
+      pending = tiles.isEmpty ? null : worker.preprocess(tiles[0]);
 
+      final boxes = <CensorBox>[];
       t0 = sw.elapsedMilliseconds;
       boxes.addAll(
-        decodeYolo(await _run(session, ti), lb: Letterbox.tile(tiles[i])),
+        decodeYolo(
+          await _run(session, fullInput),
+          lb: Letterbox.fit(srcW, srcH),
+        ),
       );
       msRun += sw.elapsedMilliseconds - t0;
-    }
 
-    final out = nms(boxes);
-    logd(
-      '[censor] $total 遍 ${sw.elapsedMilliseconds}ms'
-      ' (等预处理 $msPre / 推理 $msRun) → ${boxes.length} 框, NMS 后 ${out.length}',
-    );
-    return out;
+      for (var i = 0; i < tiles.length; i++) {
+        if (gen != _sessionGen) return const [];
+        t0 = sw.elapsedMilliseconds;
+        final nextPending = pending!;
+        pending = null;
+        final ti = await nextPending;
+        msPre += sw.elapsedMilliseconds - t0;
+        if (gen != _sessionGen) return const [];
+        pending = i + 1 < tiles.length ? worker.preprocess(tiles[i + 1]) : null;
+
+        t0 = sw.elapsedMilliseconds;
+        boxes.addAll(
+          decodeYolo(await _run(session, ti), lb: Letterbox.tile(tiles[i])),
+        );
+        msRun += sw.elapsedMilliseconds - t0;
+      }
+
+      final out = nms(boxes);
+      logd(
+        '[censor] $total 遍 ${sw.elapsedMilliseconds}ms'
+        ' (等预处理 $msPre / 推理 $msRun) → ${boxes.length} 框, NMS 后 ${out.length}',
+      );
+      return out;
+    } finally {
+      pending?.ignore();
+      worker?.close();
+      _inFlight--;
+      await _drainDeferredClose();
+    }
   } finally {
-    worker.close();
+    if (!done.isCompleted) done.complete();
   }
 }
 
@@ -168,15 +221,22 @@ class _PreprocWorker {
         }
       }
     });
-    final ttd = TransferableTypedData.fromList([rgba]);
-    final iso = await Isolate.spawn(
-      _preprocWorkerMain,
-      (recv.sendPort, ttd, srcW, srcH),
-      onExit: recv.sendPort,
-    );
-    final send = await ready.future;
-    worker = _PreprocWorker._(recv, iso, send);
-    return worker;
+    Isolate? iso;
+    try {
+      final ttd = TransferableTypedData.fromList([rgba]);
+      iso = await Isolate.spawn(
+        _preprocWorkerMain,
+        (recv.sendPort, ttd, srcW, srcH),
+        onExit: recv.sendPort,
+      );
+      final send = await ready.future;
+      worker = _PreprocWorker._(recv, iso, send);
+      return worker;
+    } catch (_) {
+      recv.close();
+      iso?.kill(priority: Isolate.immediate);
+      rethrow;
+    }
   }
 
   Future<Float32List> preprocess(IntRect? tile) {
@@ -247,10 +307,16 @@ Future<Float32List> _run(OrtSession session, Float32List input) async {
   } finally {
     if (out != null) {
       for (final v in out.values) {
-        if (v != null) await v.dispose();
+        if (v != null) {
+          try {
+            await v.dispose();
+          } catch (_) {}
+        }
       }
     }
-    await tensor.dispose();
+    try {
+      await tensor.dispose();
+    } catch (_) {}
   }
 }
 

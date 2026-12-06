@@ -230,7 +230,7 @@ List<CensorBox> nms(
     final pool = [
       for (final b in boxes)
         if (b.cls == cls) b,
-    ];
+    ]..sort((a, b) => b.score.compareTo(a.score));
     final taken = <CensorBox>[];
     for (final b in pool) {
       var drop = false;
