@@ -235,8 +235,9 @@ Future<Uint8List> styleRefResizeJpg(
 
 Uint8List _styleRefResizeJpg((Uint8List, int, int) arg) {
   final (src, maxDim, quality) = arg;
-  final decoded = img.decodeImage(src);
-  if (decoded == null) throw StateError('图片解码失败');
+  final raw = img.decodeImage(src);
+  if (raw == null) throw StateError('图片解码失败');
+  final decoded = img.bakeOrientation(raw);
   final longest = math.max(decoded.width, decoded.height);
   final scaled = longest > maxDim
       ? img.copyResize(

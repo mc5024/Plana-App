@@ -122,12 +122,24 @@ class OfflineTags implements TagLookup {
   Future<_RoleIndex?>? _cache;
 
   /// 角色行(热度够 [kRoleAbsFloor]、有中文名)和一般 tag 的中文名(只用来否决缩写前缀)。
-  Future<_RoleIndex?> _roleCache() => _cache ??= () async {
-    final ix = await _index;
-    if (ix == null) return null;
-    final ttd = TransferableTypedData.fromList([ix.rawBytes]);
-    return _buildRoleIndexInIsolate(ttd);
-  }();
+  Future<_RoleIndex?> _roleCache() {
+    final hit = _cache;
+    if (hit != null) return hit;
+    late final Future<_RoleIndex?> fut;
+    fut = () async {
+      try {
+        final ix = await _index;
+        if (ix == null) return null;
+        final ttd = TransferableTypedData.fromList([ix.rawBytes]);
+        return await _buildRoleIndexInIsolate(ttd);
+      } catch (_) {
+        if (identical(_cache, fut)) _cache = null;
+        rethrow;
+      }
+    }();
+    _cache = fut;
+    return fut;
+  }
 
   @override
   Future<List<TagRecord>> roleCandidates(String text, {int limit = 5}) async {
@@ -231,8 +243,9 @@ class OfflineTags implements TagLookup {
         if (scored.length >= 200) break;
       }
     } else {
-      // 英文:比标签名和别名,口径同编辑页补全
-      for (final h in ix.search(query, limit: 60)) {
+      // 英文:比标签名和别名,加大候选池提升角色类目召回率
+      final scanLimit = max(300, limit * 10);
+      for (final h in ix.search(query, limit: scanLimit)) {
         if (h.category != 4) continue;
         scored.add((
           inWork(h.tag) ? 1 : 0,
@@ -254,8 +267,11 @@ class OfflineTags implements TagLookup {
     if (ix == null || q.isEmpty) return const [];
     bool wanted(int c) => c != 1 && (category == null || c == category);
     if (!_hasCjk(q)) {
+      final scanLimit = category != null
+          ? max(300, limit * 10)
+          : max(60, limit * 4);
       return [
-        for (final h in ix.search(query, limit: 60))
+        for (final h in ix.search(query, limit: scanLimit))
           if (wanted(h.category))
             (tag: h.tag, zh: h.zh ?? '', count: h.count, category: h.category),
       ].take(limit).toList();

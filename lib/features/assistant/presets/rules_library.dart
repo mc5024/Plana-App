@@ -181,7 +181,7 @@ class RulesLibraryNotifier extends AsyncNotifier<RulesLibrary> {
       if (raw != null && raw.isNotEmpty) {
         final j = await _decodeJsonStringInIsolate(raw);
         final lib = RulesLibrary.fromJson(j);
-        await _write(lib);
+        await _writeJsonAtomicInIsolate(file.path, lib.toJson());
         await prefs.delete(key: _key);
         return lib;
       }
@@ -210,7 +210,7 @@ class RulesLibraryNotifier extends AsyncNotifier<RulesLibrary> {
         active[f] = id;
       }
       final lib = RulesLibrary(presets: presets, active: active);
-      await _write(lib);
+      await _writeJsonAtomicInIsolate(file.path, lib.toJson());
       await prefs.delete(key: _legacyKey);
       return lib;
     } catch (_) {
@@ -218,8 +218,6 @@ class RulesLibraryNotifier extends AsyncNotifier<RulesLibrary> {
       return const RulesLibrary();
     }
   }
-
-  RulesLibrary get _lib => state.value ?? const RulesLibrary();
 
   /// 加一份预设,返回它的 id。
   Future<String> add({
@@ -229,10 +227,10 @@ class RulesLibraryNotifier extends AsyncNotifier<RulesLibrary> {
     required List<PresetRule> rules,
   }) async {
     final id = 'r${DateTime.now().microsecondsSinceEpoch}-${_idSeq++}';
-    await _save(
-      RulesLibrary(
+    await _mutate(
+      (lib) => RulesLibrary(
         presets: [
-          ..._lib.presets,
+          ...lib.presets,
           RulesPreset(
             id: id,
             name: name,
@@ -241,7 +239,7 @@ class RulesLibraryNotifier extends AsyncNotifier<RulesLibrary> {
             rules: List.unmodifiable(rules),
           ),
         ],
-        active: _lib.active,
+        active: lib.active,
       ),
     );
     return id;
@@ -255,10 +253,10 @@ class RulesLibraryNotifier extends AsyncNotifier<RulesLibrary> {
     required String author,
     required Set<RulesFamily> models,
     required List<PresetRule> rules,
-  }) => _save(
-    RulesLibrary(
+  }) => _mutate(
+    (lib) => RulesLibrary(
       presets: [
-        for (final p in _lib.presets)
+        for (final p in lib.presets)
           p.id == id
               ? RulesPreset(
                   id: id,
@@ -269,43 +267,43 @@ class RulesLibraryNotifier extends AsyncNotifier<RulesLibrary> {
                 )
               : p,
       ],
-      active: {..._lib.active}
+      active: {...lib.active}
         ..removeWhere((f, v) => v == id && !models.contains(f)),
     ),
   );
 
   /// 删一份预设。正在用它的模型回落默认规则。
-  Future<void> remove(String id) => _save(
-    RulesLibrary(
+  Future<void> remove(String id) => _mutate(
+    (lib) => RulesLibrary(
       presets: [
-        for (final p in _lib.presets)
+        for (final p in lib.presets)
           if (p.id != id) p,
       ],
-      active: {..._lib.active}..removeWhere((_, v) => v == id),
+      active: {...lib.active}..removeWhere((_, v) => v == id),
     ),
   );
 
   /// 让 [f] 用 [id] 这份。传默认规则的 id 就是回到默认。
-  Future<void> use(RulesFamily f, String id) => _save(
-    RulesLibrary(
-      presets: _lib.presets,
+  Future<void> use(RulesFamily f, String id) => _mutate(
+    (lib) => RulesLibrary(
+      presets: lib.presets,
       active: id.startsWith('default')
-          ? ({..._lib.active}..remove(f))
-          : {..._lib.active, f: id},
+          ? ({...lib.active}..remove(f))
+          : {...lib.active, f: id},
     ),
   );
 
-  Future<void> _save(RulesLibrary next) async {
-    state = AsyncData(next);
-    await _write(next);
-  }
-
-  Future<void> _write(RulesLibrary lib) {
-    final path = _file.path;
-    final payload = lib.toJson();
-    return _writeChain = _writeChain.then(
-      (_) => _writeJsonAtomicInIsolate(path, payload),
-    );
+  Future<void> _mutate(RulesLibrary Function(RulesLibrary current) nextOf) async {
+    await future;
+    final op = _writeChain
+        .catchError((Object _, StackTrace _) {})
+        .then((_) async {
+          final next = nextOf(state.value ?? const RulesLibrary());
+          await _writeJsonAtomicInIsolate(_file.path, next.toJson());
+          state = AsyncData(next);
+        });
+    _writeChain = op.catchError((Object _, StackTrace _) {});
+    return op;
   }
 }
 

@@ -18,6 +18,8 @@ import 'llm_provider.dart';
 /// 后端渠道:思考深度由服务端按渠道定,回复整段返回。
 const kChannelCapabilities = LlmCapabilities(streaming: false, thinking: false);
 
+const _utf8 = Utf8Decoder(allowMalformed: true);
+
 final _random = Random.secure();
 
 String _newTurnId() => [
@@ -90,6 +92,7 @@ class PlanaChannelProvider implements LlmProvider {
   }) async* {
     if (baseUrl.isEmpty) throw AgentFailure(l10nNow.backendUnset);
     final req = http.Request('POST', Uri.parse('$baseUrl/api/agent/channel'))
+      ..followRedirects = false
       ..headers.addAll({
         'Content-Type': 'application/json',
         'Accept': 'text/event-stream',
@@ -108,35 +111,24 @@ class PlanaChannelProvider implements LlmProvider {
       throw AgentFailure('$e');
     }
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      final String errBody;
+      try {
+        errBody = _utf8.convert(await resp.stream.toBytes().timeout(idleTimeout));
+      } on TimeoutException {
+        throw silent;
+      } catch (e) {
+        throw AgentFailure('$e');
+      }
       // 鉴权、限流、超限这些后端自己拒的,再问一遍也一样;网关错可能是一时的
       throw AgentFailure.http(
         resp.statusCode,
-        await resp.stream.bytesToString(),
+        errBody,
         retryable: resp.statusCode >= 500,
       );
     }
 
-    // 一帧 = 若干行 + 一个空行。`event:` 定类型,`data:` 装 JSON;`:` 开头的是心跳
-    var event = '';
-    final data = StringBuffer();
-    final lines = resp.stream
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .timeout(idleTimeout, onTimeout: (sink) => sink.addError(silent));
-    await for (final line in lines) {
-      if (line.isNotEmpty) {
-        if (line.startsWith('event:')) {
-          event = line.substring(6).trim();
-        } else if (line.startsWith('data:')) {
-          if (data.isNotEmpty) data.write('\n');
-          data.write(line.substring(5).trim());
-        }
-        continue;
-      }
-      final raw = data.toString();
-      final name = event;
-      event = '';
-      data.clear();
+    LlmText? handleFrame(String name, String raw) {
+      if (name.isEmpty && raw.isEmpty) return null;
       Object? payload;
       try {
         payload = jsonDecode(raw);
@@ -146,19 +138,61 @@ class PlanaChannelProvider implements LlmProvider {
       final map = payload is Map ? payload : const {};
       switch (name) {
         case 'final':
-          yield (
+          return (
             text: '${map['text'] ?? ''}',
             reasoning: '${map['reasoning'] ?? ''}',
           );
-          return;
         case 'error':
           final message = '${map['message'] ?? ''}'.trim();
+          final rawStatus = map['status'];
           throw AgentFailure(
             message.isEmpty ? raw : message,
-            status: (map['status'] as num?)?.toInt(),
+            status: rawStatus is num && rawStatus.isFinite
+                ? rawStatus.toInt()
+                : null,
             // refused:后端已经原地重掷过;timeout:一跳已经等满,再来一遍也一样
             retryable: map['code'] == 'upstream',
           );
+      }
+      return null;
+    }
+
+    // 一帧 = 若干行 + 一个空行。`event:` 定类型,`data:` 装 JSON;`:` 开头的是心跳
+    var event = '';
+    final data = StringBuffer();
+    final lines = resp.stream
+        .transform(_utf8)
+        .transform(const LineSplitter())
+        .timeout(idleTimeout, onTimeout: (sink) => sink.addError(silent));
+    try {
+      await for (final line in lines) {
+        if (line.isNotEmpty) {
+          if (line.startsWith('event:')) {
+            event = line.substring(6).trim();
+          } else if (line.startsWith('data:')) {
+            if (data.isNotEmpty) data.write('\n');
+            data.write(line.substring(5).trim());
+          }
+          continue;
+        }
+        final raw = data.toString();
+        final name = event;
+        event = '';
+        data.clear();
+        if (handleFrame(name, raw) case final done?) {
+          yield done;
+          return;
+        }
+      }
+    } on AgentFailure {
+      rethrow;
+    } catch (e) {
+      throw AgentFailure('$e');
+    }
+    if (event.isNotEmpty || data.isNotEmpty) {
+      if (handleFrame(event, data.toString()) case final done?) {
+        yield done;
+        return;
       }
     }
     throw AgentFailure(l10nNow.channelEndedEarly);

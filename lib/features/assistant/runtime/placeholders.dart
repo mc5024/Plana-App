@@ -12,10 +12,11 @@ final artistTokenRe = RegExp(
   caseSensitive: false,
 );
 
-/// 名字 → 占位符主体:全角半角统一,空白和逗号换成下划线,连续下划线并成一个。
+/// 名字 → 占位符主体:全角半角统一,剔除 JSON 敏感和控制字符,空白和逗号换成下划线,连续下划线并成一个。
 String artistTokenBody(String name) => unorm
     .nfkc(name)
     .trim()
+    .replaceAll(RegExp(r'["\\\x00-\x1F]+'), '')
     .replaceAll(RegExp(r'[\s,，]+'), '_')
     .replaceAll(RegExp(r'_{2,}'), '_')
     .replaceAll(RegExp(r'^_+|_+$'), '');
@@ -148,11 +149,12 @@ String _dropMarks(String s) {
   if (text.isEmpty || !artistTokenRe.hasMatch(text)) {
     return (text: text, used: const [], notes: const []);
   }
+  final clean = text.replaceAll(_keep, '').replaceAll(_drop, '');
   final used = <String>[];
   final notes = <String>[];
   final seen = <String>{};
   final fills = <String>[];
-  var out = text.replaceAllMapped(artistTokenRe, (m) {
+  var out = clean.replaceAllMapped(artistTokenRe, (m) {
     final body = m[1]!;
     final hit = resolve(body);
     if (hit == null) {
@@ -160,7 +162,7 @@ String _dropMarks(String s) {
       return _drop;
     }
     if (!seen.add(_tokenKey(body))) return _drop;
-    if (text.contains(hit.content)) {
+    if (clean.contains(hit.content)) {
       notes.add('${m[0]} 的完整内容已经写在里面了，占位符删掉');
       return _drop;
     }
@@ -169,7 +171,10 @@ String _dropMarks(String s) {
     return '$_keep${fills.length - 1}$_keep';
   });
   if (out.contains(_drop)) out = _dropMarks(out).trim();
-  out = out.replaceAllMapped(_keepRe, (m) => fills[int.parse(m[1]!)]);
+  out = out.replaceAllMapped(_keepRe, (m) {
+    final idx = int.tryParse(m[1]!);
+    return idx != null && idx >= 0 && idx < fills.length ? fills[idx] : '';
+  });
   return (text: out, used: used, notes: notes);
 }
 
@@ -223,21 +228,25 @@ Map<String, dynamic>? expandDraw(
 /// 一段文字里的 OC 占位符 → 完整 tag 组。规则同 [expandArtistText]。
 String expandOcText(String text, OcPlan plan) {
   if (!ocTokenRe.hasMatch(text)) return text;
+  final clean = text.replaceAll(_keep, '').replaceAll(_drop, '');
   final seen = <String>{};
   final fills = <String>[];
-  var out = text.replaceAllMapped(ocTokenRe, (m) {
+  var out = clean.replaceAllMapped(ocTokenRe, (m) {
     final body = m[1]!;
     final hit = plan.get(body);
     if (hit == null ||
         !seen.add(_tokenKey(body)) ||
-        text.contains(hit.content)) {
+        clean.contains(hit.content)) {
       return _drop;
     }
     fills.add(hit.content);
     return '$_keep${fills.length - 1}$_keep';
   });
   if (out.contains(_drop)) out = _dropMarks(out).trim();
-  return out.replaceAllMapped(_keepRe, (m) => fills[int.parse(m[1]!)]);
+  return out.replaceAllMapped(_keepRe, (m) {
+    final idx = int.tryParse(m[1]!);
+    return idx != null && idx >= 0 && idx < fills.length ? fills[idx] : '';
+  });
 }
 
 /// 画面里各处的 OC 占位符都换回完整 tag 组。没有占位符原样返回(同一个对象)。

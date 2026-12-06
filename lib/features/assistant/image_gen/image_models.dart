@@ -63,27 +63,29 @@ typedef PlanaImageChannels = ({
 
 PlanaImageChannels parsePlanaImageChannels(Map<String, dynamic> j) => (
   channels: [
-    for (final c in (j['channels'] as List? ?? const []))
-      if (c is Map && '${c['key'] ?? ''}'.isNotEmpty)
-        (
-          key: '${c['key']}',
-          name: '${c['name'] ?? c['key']}',
-          // 老后端不报能出哪几档:分辨率按「自动」,比例全给
-          sizes: [
-            for (final s in (c['sizes'] as List? ?? const []))
-              if (kImageSizes.contains('$s')) '$s',
-          ],
-          aspects: switch (c['aspects']) {
-            final List l => [
-              for (final a in l)
-                if (isImageAspect('$a')) '$a',
+    if (j['channels'] case final List list)
+      for (final c in list)
+        if (c is Map && '${c['key'] ?? ''}'.isNotEmpty)
+          (
+            key: '${c['key']}',
+            name: '${c['name'] ?? c['key']}',
+            // 老后端不报能出哪几档:分辨率按「自动」,比例全给
+            sizes: [
+              if (c['sizes'] case final List sizes)
+                for (final s in sizes)
+                  if (kImageSizes.contains('$s')) '$s',
             ],
-            _ => kImageAspects,
-          },
-          health:
-              ModelHealth.values.asNameMap()[c['health']] ??
-              ModelHealth.unknown,
-        ),
+            aspects: switch (c['aspects']) {
+              final List l => [
+                for (final a in l)
+                  if (isImageAspect('$a')) '$a',
+              ],
+              _ => kImageAspects,
+            },
+            health:
+                ModelHealth.values.asNameMap()[c['health']] ??
+                ModelHealth.unknown,
+          ),
   ],
   authorized: j['authorized'] == true,
 );
@@ -100,14 +102,15 @@ final planaImageChannelsProvider = FutureProvider<PlanaImageChannels>((
 
 List<ImageModelChoice> imageModelChoices(
   PlanaImageChannels? plana,
-  List<CustomEndpoint> endpoints,
-) => [
+  List<CustomEndpoint> endpoints, {
+  bool? authorized,
+}) => [
   for (final c in plana?.channels ?? const <PlanaImageChannel>[])
     ImageModelChoice(
       key: '$kPlanaImagePrefix${c.key}',
       name: c.name,
       model: c.key,
-      available: plana!.authorized,
+      available: plana!.authorized && (authorized ?? true),
       sizes: c.sizes,
       aspects: c.aspects,
       health: c.health,
@@ -140,6 +143,7 @@ final imageModelChoicesProvider = Provider<List<ImageModelChoice>>(
   (ref) => imageModelChoices(
     ref.watch(planaImageChannelsProvider).value,
     ref.watch(customEndpointsProvider).value ?? const [],
+    authorized: ref.watch(assistantBotAuthorizedProvider),
   ),
 );
 

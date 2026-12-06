@@ -1,5 +1,6 @@
 import '../../../l10n/l10n.dart';
 import '../assistant_settings.dart' show ThinkLevel;
+import '../domain/agent_event.dart' show AgentFailure;
 import 'http_provider.dart';
 import 'llm_provider.dart';
 
@@ -72,11 +73,53 @@ class OpenAiProvider extends HttpLlmProvider {
         reasoning: '',
       );
     }
-    final r = d['reasoning_content'] ?? d['reasoning'];
+    final rc = d['reasoning_content'];
+    final r = rc is String && rc.isNotEmpty ? rc : d['reasoning'];
     return (
       text: d['content'] is String ? d['content'] as String : '',
       reasoning: r is String ? r : '',
     );
+  }
+
+  @override
+  String parseRefusalDelta(Object? frame) {
+    final first = _firstChoice(frame);
+    final d = first?['delta'];
+    return d is Map && d['refusal'] is String ? d['refusal'] as String : '';
+  }
+
+  @override
+  AgentFailure? checkStreamIssue(Object? frame) =>
+      _finishIssue(_firstChoice(frame));
+
+  @override
+  AgentFailure? checkResponseIssue(Object? body) {
+    final first = _firstChoice(body);
+    if (first == null) return null;
+    final msg = first['message'];
+    if (msg is Map && msg['refusal'] is String) {
+      final ref = (msg['refusal'] as String).trim();
+      if (ref.isNotEmpty) return AgentFailure(ref);
+    }
+    return _finishIssue(first);
+  }
+
+  static Map<dynamic, dynamic>? _firstChoice(Object? body) {
+    if (body is! Map) return null;
+    final choices = body['choices'];
+    if (choices is! List || choices.isEmpty) return null;
+    final first = choices.first;
+    return first is Map ? first : null;
+  }
+
+  static AgentFailure? _finishIssue(Map<dynamic, dynamic>? choice) {
+    if (choice == null) return null;
+    final reason = choice['finish_reason'];
+    return switch (reason) {
+      'content_filter' => AgentFailure('finish_reason: content_filter'),
+      'length' => AgentFailure('finish_reason: length'),
+      _ => null,
+    };
   }
 
   /// `choices[0].message.content`,老式补全接口是 `choices[0].text`。

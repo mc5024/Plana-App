@@ -36,7 +36,9 @@ const kRefusalKeywords = [
 String? refusalHit(String reply, [List<String> keywords = kRefusalKeywords]) {
   final low = reply.toLowerCase();
   for (final k in keywords) {
-    if (low.contains(k.toLowerCase())) return k;
+    final trimmed = k.trim();
+    if (trimmed.isEmpty) continue;
+    if (low.contains(trimmed.toLowerCase())) return k;
   }
   return null;
 }

@@ -285,7 +285,7 @@ final assistantModelProvider = Provider<AgentModelChoice?>((ref) {
   // 自定义接口不在后端那张表里,名字从本机的接口列表取
   if (customEndpointIdOf(pinned) != null) {
     for (final e in ref.watch(customEndpointsProvider).value ?? const []) {
-      if (resolveCustomChoice(e, pinned) case final r?) {
+      if (resolveCustomChoice(e, pinned) case final r? when r.usable) {
         return AgentModelChoice(
           key: customModelKey(r.id, r.model),
           name: r.model.isEmpty ? r.displayName : r.model,

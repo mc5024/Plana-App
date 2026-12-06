@@ -16,6 +16,27 @@ const _fileFormat = 'plana-rules';
 /// 导入时给工具层留的余量:发出去的是「预设 + 工具层」,整份还得在服务端上限里。
 const _toolLayerReserveChars = 6000;
 
+/// 规则文件最大输入体积(5 MiB)、YAML 解析最大递归深度与节点预算。
+const _maxRulesInputBytes = 5 * 1024 * 1024;
+const _maxYamlDepth = 32;
+const _maxYamlNodes = 50000;
+
+class _YamlLimitError implements Exception {
+  const _YamlLimitError(this.message);
+
+  final String message;
+}
+
+class _YamlBudget {
+  int nodes = 0;
+
+  void visit() {
+    if (++nodes > _maxYamlNodes) {
+      throw const _YamlLimitError('文件结构过于庞大');
+    }
+  }
+}
+
 /// 改完的规则是否超限(同导入的门槛),没超返回 null。
 String? rulesEditLimitError(List<PresetRule> rules) =>
     rulesLimitError(rules, reserveChars: _toolLayerReserveChars);
@@ -76,17 +97,50 @@ String encodeRulesFile({
   return b.toString();
 }
 
-Object? _plainDocValue(Object? v) => switch (v) {
-  Map() => <String, Object?>{
-    for (final e in v.entries) '${e.key}': _plainDocValue(e.value),
-  },
-  List() => [for (final e in v) _plainDocValue(e)],
-  _ => v,
-};
+Object? _plainDocValue(
+  Object? v,
+  Set<Object> active,
+  _YamlBudget budget,
+  int depth,
+) {
+  budget.visit();
+  if (depth > _maxYamlDepth) {
+    throw const _YamlLimitError('嵌套层级过深');
+  }
+  if (v is Map) {
+    if (!active.add(v)) {
+      throw const _YamlLimitError('检测到循环引用');
+    }
+    try {
+      return <String, Object?>{
+        for (final e in v.entries)
+          '${e.key}': _plainDocValue(e.value, active, budget, depth + 1),
+      };
+    } finally {
+      active.remove(v);
+    }
+  }
+  if (v is List) {
+    if (!active.add(v)) {
+      throw const _YamlLimitError('检测到循环引用');
+    }
+    try {
+      return [
+        for (final e in v) _plainDocValue(e, active, budget, depth + 1),
+      ];
+    } finally {
+      active.remove(v);
+    }
+  }
+  return v;
+}
 
 ({Object? doc, String? yamlError, int? yamlLine}) _parseRawRulesDoc(
   String text,
 ) {
+  if (text.length > _maxRulesInputBytes) {
+    return (doc: null, yamlError: '文件过大', yamlLine: null);
+  }
   Object? doc;
   // 酒馆预设是 JSON,动辄几十万字:先按 JSON 读,比 YAML 解析器快得多
   if (text.trimLeft().startsWith('{')) {
@@ -98,11 +152,14 @@ Object? _plainDocValue(Object? v) => switch (v) {
   }
   if (doc != null) return (doc: doc, yamlError: null, yamlLine: null);
   try {
+    final loaded = loadYaml(text);
     return (
-      doc: _plainDocValue(loadYaml(text)),
+      doc: _plainDocValue(loaded, Set<Object>.identity(), _YamlBudget(), 0),
       yamlError: null,
       yamlLine: null,
     );
+  } on _YamlLimitError catch (e) {
+    return (doc: null, yamlError: e.message, yamlLine: null);
   } on YamlException catch (e) {
     return (doc: null, yamlError: e.message, yamlLine: e.span?.start.line);
   }
@@ -193,6 +250,12 @@ Future<RulesFile> decodeRulesBytesAsync(
   Uint8List bytes, {
   String fileName = '',
 }) async {
+  if (bytes.length > _maxRulesInputBytes) {
+    return _decodeRulesDoc(
+      (doc: null, yamlError: '文件过大', yamlLine: null),
+      fileName: fileName,
+    );
+  }
   final ttd = TransferableTypedData.fromList([bytes]);
   final res = await Isolate.run(() {
     final String text;

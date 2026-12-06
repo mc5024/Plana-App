@@ -134,6 +134,17 @@ final _artistIdShape = RegExp(r'^[A-Za-z]\d+$');
 /// 一块最多几条。
 const kBlockMax = 10;
 
+/// 查画风 / 查 OC 工具单次最多返回几条。
+const kSearchResultMax = 15;
+
+/// 本地生成的内部随机 ID(非用户可见名称):不参与字面匹配,也不优先作为占位符显示名。
+final _internalOcIdRe = RegExp(
+  r'^(?:(?:character|characters|artist-style|fav|local|pub|c_[a-z0-9]+)[-_][a-z0-9_-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+(?:[-_]\d+)?)$',
+  caseSensitive: false,
+);
+
+bool isInternalOcId(String s) => _internalOcIdRe.hasMatch(s.trim());
+
 /// 这句话点到的画师串 → [(块里的名字, 完整串)],按块里的顺序。
 ///
 /// 两条路:编号(A1 / b12)、名字(规范化后至少 2 个字,越长越靠前)。编号形状的名字
@@ -170,14 +181,14 @@ List<(String, String)> matchArtists(String text, List<LibArtist> artists) {
 }
 
 /// 这句话点到的 OC → [(命中的名字、以顿号连起来, tag 组)]。中文名、别名、去掉 `OC_`
-/// 的键名都认,命中的名字越长越靠前,最多 10 个。
+/// 的键名都认(至少 2 个字,跳过内部随机 ID),命中的名字越长越靠前,最多 10 个。
 List<(String, String)> matchOcs(String text, List<LibOc> ocs) {
   final textNorm = normalizeName(text);
   final hits = <(int, String, String)>[];
   for (final oc in ocs) {
     final bare = oc.enName.toLowerCase().startsWith('oc_')
         ? oc.enName.substring(3)
-        : oc.enName;
+        : (isInternalOcId(oc.enName) ? '' : oc.enName);
     final names = [
       for (final n in [oc.zhName, ...oc.aliases, bare])
         if (n.trim().isNotEmpty) n.trim(),
@@ -185,7 +196,7 @@ List<(String, String)> matchOcs(String text, List<LibOc> ocs) {
     final hit = [
       for (final n in names)
         if (normalizeName(n) case final k
-            when k.isNotEmpty && textNorm.contains(k))
+            when nameLength(k) >= 2 && textNorm.contains(k))
           n,
     ];
     if (hit.isEmpty) continue;
@@ -225,7 +236,7 @@ List<String> _stringList(Object? v) => switch (v) {
 
 /// 工具参数里的整数,模型写成字符串也认。
 int intArg(Object? v, int fallback) => switch (v) {
-  final num n => n.toInt(),
+  final num n when n.isFinite => n.toInt(),
   final String s => int.tryParse(s.trim()) ?? fallback,
   _ => fallback,
 };
@@ -233,8 +244,10 @@ int intArg(Object? v, int fallback) => switch (v) {
 /// 按编号 / 名字列表,或者按关键词(名字和画师串里找)查画风库。
 List<LibArtist> searchArtists(
   List<LibArtist> artists,
-  Map<String, dynamic> args,
-) {
+  Map<String, dynamic> args, {
+  int limit = kSearchResultMax,
+}) {
+  if (limit <= 0) return const [];
   final ids = {
     for (final i in _stringList(args['artist_ids'])) i.toUpperCase(),
   };
@@ -244,25 +257,30 @@ List<LibArtist> searchArtists(
         if (ids.contains(a.id.toUpperCase()) ||
             ids.contains(a.name.toUpperCase()))
           a,
-    ];
+    ].take(limit).toList();
   }
   final k = '${args['keyword'] ?? ''}'.trim().toLowerCase();
   if (k.isEmpty) return const [];
   return [
     for (final a in artists)
       if ('${a.name} ${a.prompt}'.toLowerCase().contains(k)) a,
-  ];
+  ].take(limit).toList();
 }
 
 /// 按名字 / 别名查 OC 库。
-List<LibOc> searchOcs(List<LibOc> ocs, String query) {
+List<LibOc> searchOcs(
+  List<LibOc> ocs,
+  String query, {
+  int limit = kSearchResultMax,
+}) {
+  if (limit <= 0) return const [];
   final q = normalizeName(query);
   if (q.isEmpty) return const [];
   return [
     for (final oc in ocs)
-      if (normalizeName(oc.enName).contains(q) ||
+      if ((!isInternalOcId(oc.enName) && normalizeName(oc.enName).contains(q)) ||
           normalizeName(oc.zhName).contains(q) ||
           oc.aliases.any((a) => normalizeName(a).contains(q)))
         oc,
-  ];
+  ].take(limit).toList();
 }

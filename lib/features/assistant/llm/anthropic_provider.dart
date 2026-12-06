@@ -1,4 +1,5 @@
 import '../assistant_settings.dart' show ThinkLevel;
+import '../domain/agent_event.dart' show AgentFailure;
 import 'http_provider.dart';
 import 'llm_provider.dart';
 
@@ -84,16 +85,39 @@ class AnthropicProvider extends HttpLlmProvider {
     };
   }
 
-  /// `content[]` 里只取 type=text 那几段。
+  @override
+  AgentFailure? checkStreamIssue(Object? frame) {
+    if (frame is! Map) return null;
+    final d = frame['delta'];
+    if (d is! Map) return null;
+    return _stopIssue(d['stop_reason']);
+  }
+
+  @override
+  AgentFailure? checkResponseIssue(Object? body) {
+    if (body is! Map) return null;
+    return _stopIssue(body['stop_reason']);
+  }
+
+  static AgentFailure? _stopIssue(Object? reason) => switch (reason) {
+    'refusal' => AgentFailure('stop_reason: refusal'),
+    'max_tokens' => AgentFailure('stop_reason: max_tokens'),
+    _ => null,
+  };
+
+  /// `content[]` 里只取 type=text 且非纯空白的那几段。
   @override
   String parseResponse(Object? body) {
     if (body is! Map) return '';
     final content = body['content'];
     if (content is! List) return '';
-    return [
-      for (final p in content)
-        if (p is Map && p['type'] == 'text') p['text']?.toString() ?? '',
-    ].join();
+    final out = <String>[];
+    for (final p in content) {
+      if (p is! Map || p['type'] != 'text') continue;
+      final t = p['text']?.toString() ?? '';
+      if (t.trim().isNotEmpty) out.add(t);
+    }
+    return out.join();
   }
 
   /// `{"data":[{"id":"claude-sonnet-4-6"}]}`
