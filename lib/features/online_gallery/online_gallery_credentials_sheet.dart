@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/net/user_agent.dart';
 import '../../core/ui/app_modals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/haptics.dart';
@@ -28,6 +29,7 @@ class _CredentialsSheet extends ConsumerStatefulWidget {
 class _CredentialsSheetState extends ConsumerState<_CredentialsSheet> {
   final _danLogin = TextEditingController();
   final _danKey = TextEditingController();
+  final _danId = TextEditingController();
   final _gelUser = TextEditingController();
   final _gelKey = TextEditingController();
   final _jinaKey = TextEditingController();
@@ -49,6 +51,7 @@ class _CredentialsSheetState extends ConsumerState<_CredentialsSheet> {
     setState(() {
       _danLogin.text = c.danbooruLogin;
       _danKey.text = c.danbooruApiKey;
+      _danId.text = c.danbooruUserId;
       _gelUser.text = c.gelbooruUserId;
       _gelKey.text = c.gelbooruApiKey;
       _jinaKey.text = c.jinaApiKey;
@@ -58,7 +61,7 @@ class _CredentialsSheetState extends ConsumerState<_CredentialsSheet> {
 
   @override
   void dispose() {
-    for (final c in [_danLogin, _danKey, _gelUser, _gelKey, _jinaKey]) {
+    for (final c in [_danLogin, _danKey, _danId, _gelUser, _gelKey, _jinaKey]) {
       c.dispose();
     }
     super.dispose();
@@ -67,6 +70,7 @@ class _CredentialsSheetState extends ConsumerState<_CredentialsSheet> {
   OnlineGalleryCredentials get _draft => OnlineGalleryCredentials(
     danbooruLogin: _danLogin.text.trim(),
     danbooruApiKey: _danKey.text.trim(),
+    danbooruUserId: normalizeDanbooruUserId(_danId.text) ?? '',
     gelbooruUserId: _gelUser.text.trim(),
     gelbooruApiKey: _gelKey.text.trim(),
     jinaApiKey: _jinaKey.text.trim(),
@@ -77,6 +81,10 @@ class _CredentialsSheetState extends ConsumerState<_CredentialsSheet> {
     final d = _draft;
     if ((d.danbooruLogin.isEmpty) != (d.danbooruApiKey.isEmpty)) {
       return 'Danbooru 需要用户名和 API Key 都填上';
+    }
+    if (_danId.text.trim().isNotEmpty &&
+        normalizeDanbooruUserId(_danId.text) == null) {
+      return 'Danbooru 的用户 ID 是一串数字(不是用户名)';
     }
     if ((d.gelbooruUserId.isEmpty) != (d.gelbooruApiKey.isEmpty)) {
       return 'Gelbooru 需要 User ID 和 API Key 都填上';
@@ -103,16 +111,23 @@ class _CredentialsSheetState extends ConsumerState<_CredentialsSheet> {
     FocusScope.of(context).unfocus();
     final before = ref.read(onlineGalleryCredentialsProvider).value;
     setState(() => _busy = true);
-    await ref.read(onlineGalleryCredentialsProvider.notifier).save(next);
+    // 填了 Danbooru 用户名 + Key 时会顺手问一次账号 ID(最多几秒)
+    final saved = await ref
+        .read(onlineGalleryCredentialsProvider.notifier)
+        .save(next);
     if (!mounted) return;
-    if (before != next) {
+    if (before != saved) {
       ref.read(onlineGalleryProvider.notifier).reloadForCredentials();
     }
     Haptics.selection();
     // 提示挂在根 Overlay 上,先弹再关面板也留得住
     hintSnack(
       context,
-      next.isEmpty ? '已清除,在线画廊改为匿名访问' : '已保存 API Key',
+      saved.isEmpty
+          ? '已清除,在线画廊改为匿名访问'
+          : saved.hasDanbooru && saved.danbooruUserId.isEmpty
+          ? '已保存。没读到 Danbooru 用户 ID(Key 不对或连不上),下次启动再试'
+          : '已保存 API Key',
       icon: Icons.key_outlined,
     );
     Navigator.of(context).pop();
@@ -149,11 +164,19 @@ class _CredentialsSheetState extends ConsumerState<_CredentialsSheet> {
               hint:
                   '登录 danbooru.donmai.us → 我的账户 → API Key 里新建一把,两边共用这一把'
                   '(Safebooru 就是 Danbooru 只看全年龄的那一面)。'
-                  '填了按账号权限访问:搜索可用的标签数、能看的内容随账号等级,限流也更宽。',
+                  '填了按账号权限访问:搜索可用的标签数、能看的内容随账号等级,限流也更宽。\n'
+                  '用户 ID 按 Danbooru 要求写进请求标识(User-Agent),免得被当成爬虫拦;'
+                  '填了用户名和 Key 保存时自动读取,也可以只填 ID(我的账户页上的数字),只发给 Danbooru。',
               children: [
                 _field(_danLogin, '用户名'),
                 const SizedBox(height: 8),
                 _field(_danKey, 'API Key', secret: true),
+                const SizedBox(height: 8),
+                _field(
+                  _danId,
+                  _draft.hasDanbooru ? '用户 ID(保存时自动读取)' : '用户 ID(选填)',
+                  keyboard: TextInputType.number,
+                ),
               ],
             ),
             _section(
@@ -212,7 +235,19 @@ class _CredentialsSheetState extends ConsumerState<_CredentialsSheet> {
                       borderRadius: BorderRadius.circular(22),
                     ),
                   ),
-                  child: const Text('保存'),
+                  child: AnimatedSwitcher(
+                    duration: Motion.reduced(context)
+                        ? Duration.zero
+                        : Motion.fast,
+                    switchInCurve: Motion.emphasized,
+                    child: _busy
+                        ? const SizedBox.square(
+                            key: ValueKey('busy'),
+                            dimension: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('保存', key: ValueKey('idle')),
+                  ),
                 ),
               ],
             ),

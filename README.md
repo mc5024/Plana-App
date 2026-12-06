@@ -53,7 +53,8 @@
 
 - **在线画廊** 在灵感页「其他」右边的页签里,支持 Danbooru、Safebooru、Gelbooru、AI TAG 与法典图鉴来源切换,
   提供搜索、排行、日期/分级筛选、黑名单、收藏、详情及提示词/参考图回填;
-  可选填各来源的 API Key(Danbooru 用户名 + Key、Gelbooru User ID + Key、AI TAG 中转用的 Jina Reader Key),存于本机加密存储
+  可选填各来源的 API Key(Danbooru 用户名 + Key、Gelbooru User ID + Key、AI TAG 中转用的 Jina Reader Key),存于本机加密存储;
+  访问 Danbooru 时按站方要求在 User-Agent 里带上你的账号 ID(填了 Key 自动读取,也可单独填)
 
 - **可复用资源** 固定词库支持正负向、前后置、权重与启停;新增精准参考库,保存参考类型、强度、保真度和收藏状态
 

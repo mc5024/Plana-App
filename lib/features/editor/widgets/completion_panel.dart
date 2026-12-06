@@ -1303,7 +1303,6 @@ class _WikiDialogState extends ConsumerState<_WikiDialog> {
                         onTap: () => _openFullImage(i),
                         child: RemoteImage(
                           url,
-                          headers: kBooruImageHeaders,
                           fit: BoxFit.contain,
                           decodeWidth: 420,
                           loadingBuilder: (context, child, progress) {
@@ -1415,7 +1414,6 @@ class _FullImageDialogState extends State<_FullImageDialog> {
                   child: Center(
                     child: RemoteImage(
                       widget.images[i],
-                      headers: kBooruImageHeaders,
                       fit: BoxFit.contain,
                     ),
                   ),

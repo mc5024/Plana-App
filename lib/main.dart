@@ -27,6 +27,7 @@ import 'features/shell/app_shell.dart';
 import 'features/editor/data/local_tag_db.dart';
 import 'features/cloud_gallery/cloud_gallery_state.dart';
 import 'features/cloud_sync/cloud_sync_state.dart';
+import 'features/online_gallery/online_gallery_credentials.dart';
 import 'l10n/l10n.dart';
 
 final _inputFocusGuard = InputFocusGuard();
@@ -102,6 +103,9 @@ class _PlanaAppState extends ConsumerState<PlanaApp> {
     if (isIOSPlatform) ref.read(cloudSyncProvider);
     // 云端图库同理:连着的话出新图就传,本机没原图时图库靠它从云端取
     ref.read(cloudGalleryProvider);
+    // Danbooru 的 UA 要带账号 ID(见 user_agent.dart):凭据先读进来,补全面板的
+    // wiki 图、图库缩略图从第一张起就带上,不必等打开在线画廊
+    ref.read(onlineGalleryCredentialsProvider);
   }
 
   @override
