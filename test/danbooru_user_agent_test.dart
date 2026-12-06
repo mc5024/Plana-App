@@ -21,7 +21,7 @@ void main() {
     test('App 名 + 当前版本 + 源码地址', () {
       expect(
         kPlanaUserAgent,
-        'PlanaApp/$kAppVersion (+https://github.com/$kIosReleaseRepo)',
+        'Plana-App-iOS/$kAppVersion (+https://github.com/$kIosReleaseRepo)',
       );
     });
 
