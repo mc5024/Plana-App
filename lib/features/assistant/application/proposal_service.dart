@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../editor/editor_models.dart' show outputOf;
 import '../../gallery/gallery_state.dart' show galleryProvider;
 import '../../generate/agent_chars.dart';
 import '../../generate/canvas_state.dart';
@@ -59,18 +60,73 @@ GenerateState proposalSendState(
   );
 }
 
+bool _isLeftBoundary(String text, int start) {
+  var i = start - 1;
+  while (i >= 0 && (text[i] == ' ' || text[i] == '\t')) {
+    i--;
+  }
+  if (i < 0) return true;
+  final c = text[i];
+  if (c == ',' ||
+      c == '，' ||
+      c == '\n' ||
+      c == '\r' ||
+      c == '{' ||
+      c == '[' ||
+      c == '|') {
+    return true;
+  }
+  return c == ':' && i > 0 && text[i - 1] == ':';
+}
+
+bool _isRightBoundary(String text, int end) {
+  var i = end;
+  while (i < text.length && (text[i] == ' ' || text[i] == '\t')) {
+    i++;
+  }
+  if (i >= text.length) return true;
+  final c = text[i];
+  if (c == ',' ||
+      c == '，' ||
+      c == '\n' ||
+      c == '\r' ||
+      c == '}' ||
+      c == ']' ||
+      c == '|') {
+    return true;
+  }
+  return c == ':' && i + 1 < text.length && text[i + 1] == ':';
+}
+
+bool _containsArtistPrompt(String text, String needle) {
+  if (needle.isEmpty) return false;
+  var from = 0;
+  while (true) {
+    final idx = text.indexOf(needle, from);
+    if (idx < 0) return false;
+    final end = idx + needle.length;
+    if (_isLeftBoundary(text, idx) && _isRightBoundary(text, end)) {
+      return true;
+    }
+    from = idx + 1;
+  }
+}
+
 /// 提议里用到的库内画师串,把它们的负面补进负向(去重,同灵感页加画风)。
 ///
-/// 画师串是占位符换回来的,内容逐字不动,按整串出现在正向(含角色正向)里认。
+/// 按完整段边界匹配正向(含角色正向),并对画师负面剥除编辑期语法。
 String withArtistNegatives(DrawProposal r, Iterable<TagEntry> artists) {
   final texts = [r.positive, for (final c in r.characters) c.positive];
-  final used = [
-    for (final e in artists)
-      if (e.negative.trim().isNotEmpty &&
-          e.positive.trim().isNotEmpty &&
-          texts.any((t) => t.contains(e.positive.trim())))
-        e,
-  ];
+  final used = <TagEntry>[];
+  for (final e in artists) {
+    final needle = e.positive.trim();
+    if (needle.isEmpty) continue;
+    final neg = outputOf(e.negative).trim();
+    if (neg.isEmpty) continue;
+    if (texts.any((t) => _containsArtistPrompt(t, needle))) {
+      used.add(neg == e.negative ? e : e.copyWith(negative: neg));
+    }
+  }
   return used.isEmpty ? r.negative : appendTagNegatives(r.negative, used);
 }
 
@@ -118,6 +174,8 @@ class ProposalService {
     return PromptSnapshot(
       positive: g.prompt,
       negative: g.negativePrompt,
+      promptRaw: g.promptRaw,
+      negativePromptRaw: g.negativePromptRaw,
       sections: List.of(g.sections),
       characters: List.of(g.characters),
       useCoords: g.params.useCoords,
@@ -133,18 +191,28 @@ class ProposalService {
     return PromptSnapshot(
       positive: p.prompt,
       negative: p.negativePrompt,
+      promptRaw: p.promptRaw,
+      negativePromptRaw: p.negativePromptRaw,
       sections: List.of(p.sections),
       characters: List.of(p.characters),
       useCoords: p.useCoords,
     );
   }
 
-  /// 这条提议**如果拿去生成**会发出什么 —— 不改任何状态。
-  /// 尺寸 / 采样 / Vibe / LoRA 沿用创作页,AI 只负责画面内容。
-  GenerateState sendState(DrawProposal r) {
+  /// 按目标画布构造生成状态;null 表示当前画布,目标画布已删除返回 null。
+  GenerateState? sendStateOf(DrawProposal r, {String? targetCanvasId}) {
+    final w = ref.read(canvasWorkspaceProvider);
+    final GenerateState base;
+    if (targetCanvasId == null || targetCanvasId == w.activeId) {
+      base = ref.read(generateProvider);
+    } else {
+      final draft = w.find(targetCanvasId);
+      if (draft == null) return null;
+      base = draft.prompts.applyTo(ref.read(generateProvider));
+    }
     var seq = 0;
     final sent = proposalSendState(
-      ref.read(generateProvider),
+      base,
       r,
       assistantSettingsOf(ref).importTo,
       newId: () => 'preview${seq++}',
@@ -154,29 +222,103 @@ class ProposalService {
     return stripHiddenModules(sent, mods);
   }
 
-  /// 把提议整份写进当前画布,返回这次写回的记录(撤销要用的两份快照)。
+  /// 这条提议**如果拿去生成**会发出什么 —— 不改任何状态。
+  /// 尺寸 / 采样 / Vibe / LoRA 沿用创作页,AI 只负责画面内容。
+  GenerateState sendState(DrawProposal r) => sendStateOf(r)!;
+
+  /// 计算把 [r] 导入目标画布时是否会因模型上限截断角色。
+  ({int cap, int dropped}) charTruncation(
+    DrawProposal r, {
+    String? targetCanvasId,
+  }) {
+    final w = ref.read(canvasWorkspaceProvider);
+    final model = (targetCanvasId == null || targetCanvasId == w.activeId)
+        ? ref.read(generateProvider).params.model
+        : (w.find(targetCanvasId)?.prompts.sampling?.model ??
+              ref.read(generateProvider).params.model);
+    return agentCharacterTruncation(r.characters.length, model);
+  }
+
+  /// 把提议写进目标画布(null = 当前画布),返回写回记录;目标画布已删则返回 null。
   ///
   /// 整份替换:AI 没给负向就是空负向,没给角色分区就是没有分区;主提示词分区按设置处置。
   /// Vibe、角色参考、图生图这些 AI 不产出的东西不动。
-  AssistantChange importProposal(DrawProposal r) {
-    final before = snapshot();
-    final gen = ref.read(generateProvider.notifier);
-    gen.importPrompts(r.positive, r.negative, assistantSettingsOf(ref).importTo);
-    final placed = gen.applyAgentCharacters([
-      for (final c in r.characters)
-        (
-          name: c.name,
-          positive: c.positive,
-          negative: c.negative,
-          position: c.position,
-        ),
-    ]);
-    // 坐标开关跟着 AI 这份走:摆了位就开,没摆就关
-    gen.setUseCoords(placed);
+  AssistantChange? importProposal(
+    DrawProposal r, {
+    String? targetCanvasId,
+  }) {
+    final w = ref.read(canvasWorkspaceProvider);
+    final target = targetCanvasId ?? w.activeId;
+    if (target == w.activeId) {
+      final before = snapshot();
+      final gen = ref.read(generateProvider.notifier);
+      gen.importPrompts(
+        r.positive,
+        r.negative,
+        assistantSettingsOf(ref).importTo,
+      );
+      final placed = gen.applyAgentCharacters([
+        for (final c in r.characters)
+          (
+            name: c.name,
+            positive: c.positive,
+            negative: c.negative,
+            position: c.position,
+          ),
+      ]);
+      // 坐标开关跟着 AI 这份走:摆了位就开,没摆就关
+      gen.setUseCoords(placed);
+      return AssistantChange(
+        before: before,
+        after: snapshot(),
+        canvasId: w.activeId,
+      );
+    }
+    final draft = w.find(target);
+    if (draft == null) return null;
+    final before = snapshotOf(target)!;
+    final canvasState = draft.prompts.applyTo(ref.read(generateProvider));
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    var seq = 0;
+    String nextId() => 'ai_${stamp}_${seq++}';
+    final imported = importPromptsInto(
+      canvasState,
+      r.positive,
+      r.negative,
+      assistantSettingsOf(ref).importTo,
+      newId: nextId,
+    );
+    final built = buildAgentCharacters(
+      [
+        for (final c in r.characters)
+          (
+            name: c.name,
+            positive: c.positive,
+            negative: c.negative,
+            position: c.position,
+          ),
+      ],
+      model: canvasState.params.model,
+      newId: nextId,
+    );
+    ref
+        .read(canvasWorkspaceProvider.notifier)
+        .updatePrompts(
+          target,
+          (p) => p.copyWith(
+            prompt: imported.prompt,
+            promptRaw: imported.promptRaw,
+            negativePrompt: imported.negativePrompt,
+            negativePromptRaw: imported.negativePromptRaw,
+            sections: imported.sections,
+            characters: built.chars,
+            useCoords: built.placed,
+          ),
+        );
     return AssistantChange(
       before: before,
-      after: snapshot(),
-      canvasId: ref.read(canvasWorkspaceProvider).activeId,
+      after: snapshotOf(target)!,
+      canvasId: target,
     );
   }
 
@@ -191,7 +333,12 @@ class ProposalService {
     final w = ref.read(canvasWorkspaceProvider);
     if (target == null || target == w.activeId) {
       final gen = ref.read(generateProvider.notifier);
-      gen.setPrompts(positive: c.before.positive, negative: c.before.negative);
+      gen.setPrompts(
+        positive: c.before.positive,
+        negative: c.before.negative,
+        positiveRaw: c.before.promptRaw,
+        negativeRaw: c.before.negativePromptRaw,
+      );
       if (c.before.sections != null) gen.replaceSections(c.before.sections!);
       gen.replaceCharacters(c.before.characters);
       gen.setUseCoords(c.before.useCoords);
@@ -203,12 +350,13 @@ class ProposalService {
             target,
             (p) => p.copyWith(
               prompt: b.positive,
-              // 同 setPrompts:词变了,编辑器草稿随之作废
-              promptRaw: b.positive == p.prompt ? p.promptRaw : '',
+              promptRaw:
+                  b.promptRaw ??
+                  (b.positive == p.prompt ? p.promptRaw : ''),
               negativePrompt: b.negative,
-              negativePromptRaw: b.negative == p.negativePrompt
-                  ? p.negativePromptRaw
-                  : '',
+              negativePromptRaw:
+                  b.negativePromptRaw ??
+                  (b.negative == p.negativePrompt ? p.negativePromptRaw : ''),
               sections: b.sections == null ? null : List.of(b.sections!),
               characters: List.of(b.characters),
               useCoords: b.useCoords,

@@ -188,7 +188,8 @@ class InlineImages extends ConsumerWidget {
 /// 目标尺寸:宽度撑满,竖图按 [_maxH] 回算。
 Size _box(int w, int h, double maxW) {
   final aspect = (w > 0 && h > 0) ? w / h : 1.0;
-  final width = math.min(maxW, _maxH * aspect);
+  final capped = maxW.isFinite ? math.max(0.0, maxW) : _maxH * aspect;
+  final width = math.min(capped, _maxH * aspect);
   return Size(width, width / aspect);
 }
 
@@ -327,12 +328,15 @@ class _Bitmap extends StatelessWidget {
   final Size size;
 
   @override
-  Widget build(BuildContext context) => Image.memory(
-    bytes,
-    fit: BoxFit.cover,
-    gaplessPlayback: true,
-    cacheWidth: (size.width * MediaQuery.devicePixelRatioOf(context)).round(),
-  );
+  Widget build(BuildContext context) {
+    final px = size.width * MediaQuery.devicePixelRatioOf(context);
+    return Image.memory(
+      bytes,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      cacheWidth: px.isFinite ? math.max(1, px.round()) : 1,
+    );
+  }
 }
 
 /// 在跑的那一单:逐帧预览 + 外框进度环,与图库胶片条同款。

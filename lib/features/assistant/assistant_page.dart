@@ -98,7 +98,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
     with AutomaticKeepAliveClientMixin {
   final _input = TextEditingController();
   final _inputFocus = FocusNode();
-  final _scroll = ScrollController();
+  int _scrollToken = 0;
 
   /// 这一条要不要把创作页的提示词带上。**纯一次性:每发一次回到关**,和带图一样。
   ///
@@ -112,7 +112,6 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
   void dispose() {
     _input.dispose();
     _inputFocus.dispose();
-    _scroll.dispose();
     super.dispose();
   }
 
@@ -120,11 +119,9 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
   @override
   bool get wantKeepAlive => true;
 
-  /// 回到底部。列表是**倒着**的(见 [_list]),所以底 = offset 0,一个常数 ——
-  /// 不必去问 `maxScrollExtent`(懒加载列表那个值是估的,本来就够不着真底)。
+  /// 回到底部。列表是**倒着**的(见 [_list]),所以底 = offset 0。
   void _toBottom() {
-    if (!_scroll.hasClients) return;
-    _scroll.animateTo(0, duration: Motion.fast, curve: Motion.standard);
+    if (mounted) setState(() => _scrollToken++);
   }
 
   /// [canvas] 给开场白用:那几句自带「要不要引用创作页」的答案,不必先让用户
@@ -140,6 +137,11 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
       await n.resumeQueue();
       return;
     }
+    final imgBytes = [for (final i in imgs) i.bytes];
+    if (!n.canEnqueue(images: imgBytes)) {
+      hintSnack(context, '排队消息或附图已达上限', icon: Icons.schedule);
+      return;
+    }
     final withCanvas = canvas ?? _withCanvas;
     final queued = ref.read(assistantProvider).running;
     _input.clear();
@@ -148,11 +150,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
     // 排队时留着键盘,接着写下一句
     if (!queued) _inputFocus.unfocus();
     _toBottom();
-    await n.submit(
-      text,
-      images: [for (final i in imgs) i.bytes],
-      withCanvas: withCanvas,
-    );
+    await n.submit(text, images: imgBytes, withCanvas: withCanvas);
     _toBottom();
   }
 
@@ -168,11 +166,22 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
     if (room <= 0) return full();
     final source = await showAttachSourceDialog(context);
     if (source == null || !mounted) return;
-    final picked = source == AttachSource.gallery
-        ? await pickGalleryImages(context, ref, max: room)
-        : await pickImageFiles(context);
+    final List<PickedImage> picked;
+    if (source == AttachSource.gallery) {
+      picked = await pickGalleryImages(context, ref, max: room);
+    } else if (room == 1) {
+      final one = await pickImageFile(context);
+      picked = one == null ? const [] : [one];
+    } else {
+      picked = await pickImageFiles(context);
+    }
     if (picked.isEmpty || !mounted) return;
-    if (drafts.add(picked) < picked.length) full();
+    final currentRoom = kMaxAttach - ref.read(draftImagesProvider).length;
+    if (currentRoom <= 0) return full();
+    final limited = picked.length > currentRoom
+        ? picked.sublist(0, currentRoom)
+        : picked;
+    if (drafts.add(limited) < picked.length) full();
   }
 
   /// 「新对话」。**不弹回执** —— 这个动作本来就没有后果:上一段原样躺在
@@ -232,7 +241,11 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
                     key: const ValueKey('empty'),
                     child: _empty(scheme),
                   )
-                : KeyedSubtree(key: const ValueKey('list'), child: _list(st)),
+                : _MessageList(
+                    key: const ValueKey('list'),
+                    scrollToken: _scrollToken,
+                    builder: (scroll) => _list(st, scroll),
+                  ),
           ),
         ),
         if (supported && usable) _inputBar(scheme, st),
@@ -390,7 +403,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
   ///
   /// 顺带修好了「往回翻历史时被新消息拽回去」——倒序列表在用户滚上去之后,
   /// 新消息插在下面不动他的位置。
-  Widget _list(AssistantState st) {
+  Widget _list(AssistantState st, ScrollController scroll) {
     // 只有**最后一份提议**的气泡里带处置按钮;更早的按钮在弹层里。
     // 「最后一份」不等于「最后一条消息」—— 中间夹几轮纯聊天很常见,那时候
     // 还没处置的仍是上面那份,把它的按钮收起来等于把用户正要按的东西藏了。
@@ -412,7 +425,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
         ref.watch(assistantSettingsProvider.select((s) => s.value?.fontSize)) ??
         AssistantSettings.fontSizeDefault;
     return ListView.builder(
-      controller: _scroll,
+      controller: scroll,
       reverse: true,
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
       itemCount: nq + live + st.msgs.length,
@@ -561,10 +574,14 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
           dropFocusSoon(); // 不改了:同样别让焦点还回输入框
           return;
         }
-        final t = n.truncateFrom(m.id);
-        if (t == null) return;
-        _input.text = t;
-        _input.selection = TextSelection.collapsed(offset: t.length);
+        final draft = await n.truncateForEdit(m.id);
+        if (draft == null || !mounted) return;
+        _input.text = draft.text;
+        _input.selection = TextSelection.collapsed(offset: draft.text.length);
+        ref.read(draftImagesProvider.notifier).set([
+          for (final b in draft.images) PickedImage('image', b),
+        ]);
+        setState(() => _withCanvas = draft.withCanvas);
         // 长按的那条多半在上面,改完要发的地方在最下面
         _toBottom();
         // 放到下一帧再要焦点:菜单关掉的这一帧里,InputFocusGuard 会把「又回到输入框」
@@ -1060,6 +1077,48 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
       ),
     );
   }
+}
+
+/// 独立托管 [ScrollController] 的列表容器，确保 [AnimatedSwitcher] 过渡期间
+/// 新旧列表不共享同一个控制器。
+class _MessageList extends StatefulWidget {
+  const _MessageList({
+    super.key,
+    required this.scrollToken,
+    required this.builder,
+  });
+
+  final int scrollToken;
+  final Widget Function(ScrollController controller) builder;
+
+  @override
+  State<_MessageList> createState() => _MessageListState();
+}
+
+class _MessageListState extends State<_MessageList> {
+  final _scroll = ScrollController();
+
+  @override
+  void didUpdateWidget(_MessageList old) {
+    super.didUpdateWidget(old);
+    if (widget.scrollToken != old.scrollToken) {
+      _scrollToBottom();
+    }
+  }
+
+  void _scrollToBottom() {
+    if (_scroll.positions.length != 1) return;
+    _scroll.animateTo(0, duration: Motion.fast, curve: Motion.standard);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_scroll);
 }
 
 /// 图片模型不支持时的门禁。
@@ -1610,6 +1669,7 @@ class _LiveTurn extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final live = ref.watch(assistantLiveProvider);
     return Padding(
+      key: ValueKey('__live_${live.turnSeq}'),
       padding: const EdgeInsets.only(bottom: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1627,6 +1687,7 @@ class _LiveTurn extends ConsumerWidget {
                   ),
           ),
           _PendingBubble(
+            key: ValueKey('__live_bubble_${live.turnSeq}'),
             stage: live.stage,
             since: since,
             fontSize: fontSize,
@@ -1653,6 +1714,7 @@ const _kAiBubbleRadius = BorderRadius.only(
 /// [AgentDelta])。最终那条 AI 气泡长得跟这里一样,所以换过去时不跳版。
 class _PendingBubble extends StatefulWidget {
   const _PendingBubble({
+    super.key,
     required this.stage,
     required this.since,
     required this.fontSize,

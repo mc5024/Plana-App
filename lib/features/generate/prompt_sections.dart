@@ -1,4 +1,4 @@
-import '../../core/util/prompt_tokens.dart' show cleanPromptToken, tokenizeSet;
+import '../../core/util/prompt_tokens.dart' show tokenizeSet;
 import '../editor/editor_models.dart'
     show
         draftOf,
@@ -54,47 +54,144 @@ String joinSections(
   ].where((p) => p.isNotEmpty).join(', ');
 }
 
-/// 带记号(权重、折叠、禁用、换行)的词按原样比对。
-final _syntax = RegExp(r'[{}\[\]:~<>#|\n]');
+final _numWeightOpenRe = RegExp(r'[+-]?\d+(?:\.\d+)?::');
+final _tailWordCharRe = RegExp(r'[\p{L}\p{N}_]', unicode: true);
 
-/// 去重比对用的键:普通词按 [cleanPromptToken],带记号的按原样(空白归一)。
-String _wordKey(String piece) {
-  final t = piece.trim();
-  if (!_syntax.hasMatch(t)) return 'p:${cleanPromptToken(t)}';
-  return 's:${t.replaceAll(RegExp(r'\s+'), ' ').toLowerCase()}';
+/// 不能按纯 tag 归一的编辑/多行语法，只走整段精确比对。
+final _exactOnlySyntax = RegExp(r'[~<>#|\n]');
+
+/// 判断 `N::` 是否是词尾数字紧跟数值组收口（如 `1.2::year 2025::`）。
+bool _isTailDigitClose(String text, Match m) {
+  var k = m.start - 1;
+  while (k >= 0 && (text[k] == ' ' || text[k] == '\t')) {
+    k--;
+  }
+  if (k < 0) return false;
+  final c = text[k];
+  if (!_tailWordCharRe.hasMatch(c)) {
+    if (k != m.start - 1 || ',，\n\r{[(~|}])'.contains(c)) return false;
+    if (c == ':') {
+      var n = 0;
+      while (k - n >= 0 && text[k - n] == ':') {
+        n++;
+      }
+      if (n.isEven) return false;
+    }
+  }
+  var j = m.end;
+  while (j < text.length && (text[j] == ' ' || text[j] == '\t')) {
+    j++;
+  }
+  if (j >= text.length || ',，\n\r}])~|>#'.contains(text[j])) return true;
+  return _numWeightOpenRe.matchAsPrefix(text, j) != null;
 }
 
-/// 逗号切开,标出哪几段是能整段拿掉的顶层词:不在 `{}` `[]` `::` 组里,
-/// 自身记号也收了口。
-List<(String, bool)> _topPieces(String text) {
-  final out = <(String, bool)>[];
-  var depth = 0;
-  var inWeight = false;
-  for (final piece in text.split(RegExp(r'[,，]'))) {
-    final top = depth == 0 && !inWeight;
-    var d = 0;
-    var tildes = 0;
-    for (final c in piece.split('')) {
-      if (c == '{' || c == '[') d++;
-      if (c == '}' || c == ']') d--;
-      if (c == '~') tildes++;
+/// 预扫全文的数值权重组区间 `[start, end)`；未闭合组截到下一个前缀前的分隔符，
+/// 避免反转后续组状态。
+List<({int start, int end})> _scanNumWeightGroups(String text) {
+  final openers = <Match>[];
+  var openFrom = -1;
+  for (final m in _numWeightOpenRe.allMatches(text)) {
+    if (openFrom >= 0) {
+      final close = text.indexOf('::', openFrom);
+      if (close >= 0 && close + 2 <= m.start) openFrom = -1;
     }
-    final weights = '::'.allMatches(piece).length;
-    depth += d;
-    if (weights.isOdd) inWeight = !inWeight;
-    out.add((
-      piece,
-      top &&
-          d == 0 &&
-          weights.isEven &&
-          tildes.isEven &&
-          piece.trim().isNotEmpty,
-    ));
+    if (openFrom >= 0 && _isTailDigitClose(text, m)) {
+      openFrom = -1;
+      continue;
+    }
+    openers.add(m);
+    openFrom = m.end;
   }
+  final groups = <({int start, int end})>[];
+  for (var i = 0; i < openers.length; i++) {
+    final m = openers[i];
+    final nextStart = i + 1 < openers.length
+        ? openers[i + 1].start
+        : text.length;
+    final closeIdx = text.indexOf('::', m.end);
+    final closed = closeIdx >= 0 && closeIdx + 2 <= nextStart;
+    var end = closed ? closeIdx + 2 : nextStart;
+    if (!closed && i + 1 < openers.length) {
+      while (end > m.end &&
+          (text[end - 1] == ' ' ||
+              text[end - 1] == '\t' ||
+              text[end - 1] == '\n' ||
+              text[end - 1] == '\r')) {
+        end--;
+      }
+      while (end > m.end &&
+          (text[end - 1] == ',' || text[end - 1] == '，')) {
+        end--;
+      }
+    }
+    groups.add((start: m.start, end: end));
+  }
+  return groups;
+}
+
+/// 按顶层逗号切分单元，保留 `{}` `[]` `N::...::` `~...~` `<#...>` 组整体不被拆开。
+List<String> _splitTopUnits(String text) {
+  final groups = _scanNumWeightGroups(text);
+  final out = <String>[];
+  var gi = 0;
+  var depth = 0;
+  var inTilde = false;
+  var inFold = false;
+  var foldAngle = 0;
+  var start = 0;
+  for (var i = 0; i < text.length; i++) {
+    while (gi < groups.length && i >= groups[gi].end) {
+      gi++;
+    }
+    final inWeight = gi < groups.length && i >= groups[gi].start;
+    final c = text[i];
+    if (inFold) {
+      if (c == '<') {
+        foldAngle++;
+      } else if (c == '>') {
+        if (foldAngle > 0) {
+          foldAngle--;
+        } else {
+          inFold = false;
+        }
+      }
+      continue;
+    }
+    if (c == '<' && i + 1 < text.length && text[i + 1] == '#') {
+      inFold = true;
+      foldAngle = 0;
+      i++;
+      continue;
+    }
+    if (c == '~') {
+      if (inTilde) {
+        inTilde = false;
+      } else if (text.indexOf('~', i + 1) >= 0) {
+        inTilde = true;
+      }
+      continue;
+    }
+    if (c == '{' || c == '[') {
+      depth++;
+    } else if ((c == '}' || c == ']') && depth > 0) {
+      depth--;
+    } else if ((c == ',' || c == '，') &&
+        depth == 0 &&
+        !inWeight &&
+        !inTilde) {
+      out.add(text.substring(start, i));
+      start = i + 1;
+    }
+  }
+  out.add(text.substring(start));
   return out;
 }
 
-/// 从 [text] 里拿掉启用的格子里已有的顶层词。[main] 是主体那一侧的词,
+String _unitKey(String unit) =>
+    unit.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+
+/// 从 [text] 里拿掉启用的格子里已有的顶层单元或已全被覆盖的标签组。[main] 是主体那一侧的词,
 /// [withMain] 为 false 时主体不算。
 String dropSectionWords(
   String text,
@@ -104,19 +201,35 @@ String dropSectionWords(
   bool withMain = false,
 }) {
   if (text.trim().isEmpty) return text;
-  final have = <String>{
-    for (final s in _withMain(sections))
-      if ((withMain || !s.isMain) && _on(s, positive: positive))
-        for (final (p, top) in _topPieces(
-          s.isMain ? main : (positive ? s.positive : s.negative),
-        ))
-          if (top) _wordKey(p),
-  };
-  if (have.isEmpty) return text;
+  final haveUnits = <String>{};
+  final haveTokens = <String>{};
+  for (final s in _withMain(sections)) {
+    if (!(withMain || !s.isMain) || !_on(s, positive: positive)) continue;
+    final raw = s.isMain ? main : (positive ? s.positive : s.negative);
+    for (final unit in _splitTopUnits(raw)) {
+      final trimmed = unit.trim();
+      if (trimmed.isEmpty) continue;
+      haveUnits.add(_unitKey(trimmed));
+      if (!_exactOnlySyntax.hasMatch(trimmed)) {
+        haveTokens.addAll(tokenizeSet(trimmed));
+      }
+    }
+  }
+  if (haveUnits.isEmpty && haveTokens.isEmpty) return text;
+
+  bool covered(String piece) {
+    final trimmed = piece.trim();
+    if (trimmed.isEmpty) return false;
+    if (haveUnits.contains(_unitKey(trimmed))) return true;
+    if (_exactOnlySyntax.hasMatch(trimmed)) return false;
+    final toks = tokenizeSet(trimmed);
+    return toks.isNotEmpty && haveTokens.containsAll(toks);
+  }
+
   return _clean(
     [
-      for (final (p, top) in _topPieces(text))
-        if (!top || !have.contains(_wordKey(p))) p,
+      for (final unit in _splitTopUnits(text))
+        if (!covered(unit)) unit,
     ].join(','),
   );
 }
@@ -164,7 +277,7 @@ GenerateState importPromptsInto(
         ? const [PromptSection.main()]
         : withMainRow(s.sections, s.prompt);
     return s.copyWith(
-      sections: [
+      sections: normalizeSections([
         ...rows,
         PromptSection(
           id: newId(),
@@ -172,7 +285,7 @@ GenerateState importPromptsInto(
           positive: pos,
           negative: neg,
         ),
-      ],
+      ]),
     );
   }
   final pos = mainMode
@@ -193,10 +306,10 @@ GenerateState importPromptsInto(
     negativePromptRaw: neg == s.negativePrompt ? s.negativePromptRaw : '',
     sections: !mainMode
         ? const []
-        : [
+        : normalizeSections([
             for (final x in withMainRow(s.sections, pos))
               x.isMain && pos.trim().isNotEmpty ? x.copyWith(enabled: true) : x,
-          ],
+          ]),
   );
 }
 
