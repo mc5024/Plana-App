@@ -2711,7 +2711,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String deleteTokenBody(String name) {
-    return '将从本机删除「$name」,直连能同时出的张数也会少一路。';
+    return '将从本机删除「$name」。';
   }
 
   @override

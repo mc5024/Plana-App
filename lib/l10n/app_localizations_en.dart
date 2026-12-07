@@ -2946,7 +2946,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String deleteTokenBody(String name) {
-    return '“$name” will be removed from this device, and you\'ll be able to generate one fewer image at a time.';
+    return '“$name” will be removed from this device.';
   }
 
   @override

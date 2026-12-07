@@ -816,7 +816,7 @@
   "notSubscribed": "None",
   "tokenCopied": "Token copied",
   "deleteToken": "Delete Token",
-  "deleteTokenBody": "“{name}” will be removed from this device, and you'll be able to generate one fewer image at a time.",
+  "deleteTokenBody": "“{name}” will be removed from this device.",
   "tokenManage": "Token Management",
   "maxTokens": "Up to {n} tokens",
   "addToken": "Add Token",

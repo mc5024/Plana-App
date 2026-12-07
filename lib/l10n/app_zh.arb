@@ -975,7 +975,7 @@
   "notSubscribed": "未订阅",
   "tokenCopied": "已复制令牌",
   "deleteToken": "删除令牌",
-  "deleteTokenBody": "将从本机删除「{name}」,直连能同时出的张数也会少一路。",
+  "deleteTokenBody": "将从本机删除「{name}」。",
   "@deleteTokenBody": {"placeholders": {"name": {"type": "String"}}},
   "tokenManage": "令牌管理",
   "maxTokens": "最多 {n} 把",

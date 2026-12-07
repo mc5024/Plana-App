@@ -4861,7 +4861,7 @@ abstract class AppLocalizations {
   /// No description provided for @deleteTokenBody.
   ///
   /// In zh, this message translates to:
-  /// **'将从本机删除「{name}」,直连能同时出的张数也会少一路。'**
+  /// **'将从本机删除「{name}」。'**
   String deleteTokenBody(String name);
 
   /// No description provided for @tokenManage.
