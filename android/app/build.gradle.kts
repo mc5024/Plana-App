@@ -27,8 +27,6 @@ android {
 
     defaultConfig {
         applicationId = "com.sora214.plana.app"
-        // 24 原是本地超分的 Vulkan compute 要求;那条线已下线,这里保持 24 不动 ——
-        // 往下降是另一件事(得把所有插件重新验一遍),不该顺手改。
         minSdk = 24
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

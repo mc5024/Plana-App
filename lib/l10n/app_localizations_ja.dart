@@ -2534,9 +2534,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get catVibeEnc => 'Vibe 编码缓存';
 
   @override
-  String get catModels => '超分模型(遗留)';
-
-  @override
   String get catTagPrev => '灵感预览图';
 
   @override
@@ -2611,14 +2608,6 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String clearCharRefLibBodyN(int n) {
     return '将删除库内全部 $n 个文件,不可恢复。图库作品里的参数快照不受影响。';
-  }
-
-  @override
-  String get deleteUpscaleModels => '删除超分模型';
-
-  @override
-  String deleteUpscaleModelsBody(String size) {
-    return '本地超分功能已下线,这 $size 模型文件已经用不上了,删掉不会少任何功能。';
   }
 
   @override

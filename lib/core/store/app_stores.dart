@@ -163,15 +163,21 @@ class AppStores {
     };
   }
 
-  /// 启动后台维护(避开首帧,延迟几秒):清选图器缓存垃圾 + 远端图缓存裁剪
-  /// + 清空图库的残留 + blob GC(隔 [_gcEvery] 才跑一次)。
+  /// 启动时清理已退役的遗留文件(旧本地超分模型、旧角色库缓存)。
+  Future<void> clearRetiredFiles() async {
+    await clearRetiredUpscaleModels(root: _root);
+    await clearRetiredRoleLexicon(root: _root);
+  }
+
+  /// 启动后台维护:开机先清理已退役的遗留文件,延迟几秒后再做缓存清扫、
+  /// 清空图库残留回收与 blob GC(隔 [_gcEvery] 才跑一次)。
   void postBootMaintenance() {
     final bootedAt = DateTime.now();
     Future<void>(() async {
+      await clearRetiredFiles();
       await Future<void>.delayed(const Duration(seconds: 6));
       await sweepPickerCache();
       await RemoteImageStore.trim();
-      await clearRetiredRoleLexicon();
       await gallery.sweepCleared();
       await runBlobMaintenance(bootedAt: bootedAt);
     });

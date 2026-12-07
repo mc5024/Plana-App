@@ -2752,9 +2752,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get catVibeEnc => 'Vibe Encoding Cache';
 
   @override
-  String get catModels => 'Upscale Models (legacy)';
-
-  @override
   String get catTagPrev => 'Inspiration Previews';
 
   @override
@@ -2832,14 +2829,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String clearCharRefLibBodyN(int n) {
     return 'Deletes all $n files in the library. This can\'t be undone. Settings snapshots in the gallery stay.';
-  }
-
-  @override
-  String get deleteUpscaleModels => 'Delete Upscale Models';
-
-  @override
-  String deleteUpscaleModelsBody(String size) {
-    return 'Local upscaling has been retired; these $size of model files are no longer used, and deleting them removes nothing.';
   }
 
   @override

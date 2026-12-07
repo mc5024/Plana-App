@@ -131,6 +131,7 @@ void main() {
       legacyDelete: (_) async {},
     );
     await a.write(key: 'completion_source_v2', value: 'danbooru');
+    await a.write(key: 'upscale_method', value: 'localFast');
     await a.write(key: 'save_settings', value: 'keep');
 
     final b = await PrefsStore.open(
@@ -139,12 +140,12 @@ void main() {
       legacyDelete: (_) async {},
     );
     expect(await b.read(key: 'completion_source_v2'), isNull);
+    expect(await b.read(key: 'upscale_method'), isNull);
     expect(await b.read(key: 'save_settings'), 'keep');
-    expect(
-      File('${root.path}/settings.json').readAsStringSync(),
-      isNot(contains('completion_source')),
-      reason: '落盘的那份也删掉',
-    );
+    final raw = File('${root.path}/settings.json').readAsStringSync();
+    expect(raw, isNot(contains('completion_source')), reason: '落盘的那份也删掉');
+    expect(raw, isNot(contains('upscale_method')), reason: '旧超分方式键开机删掉');
+    expect(PrefsStore.migrateKeys, isNot(contains('upscale_method')));
   });
 
   test('settings.json 损坏时按默认起步,不崩', () async {

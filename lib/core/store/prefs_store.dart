@@ -50,7 +50,6 @@ class PrefsStore {
   static const migrateKeys = <String>[
     'theme_settings',
     'editor_settings',
-    'upscale_method',
     'gen_modules',
     'backend_base_url',
     'save_settings',
@@ -171,6 +170,7 @@ class PrefsStore {
   static const retiredKeys = <String>[
     'completion_source',
     'completion_source_v2',
+    'upscale_method',
   ];
 
   Future<void> _dropRetired() async {

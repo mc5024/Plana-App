@@ -517,8 +517,7 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
         .open(imageBytes: bytes, sourceId: result.id);
   }
 
-  /// 放大:弹参数面板 → 按方式分发 NAI 远程调用 → 进度 → 入库。
-  /// 本地 ncnn 超分已整条下线,现在三条路全是远程的。
+  /// 放大:弹参数面板 → 走 V5 远程超分入池或存入创作页图生图放大。
   Future<void> _upscale(BuildContext context, WidgetRef ref) async {
     final bytes = await _bytesOf(ref);
     if (!context.mounted) return;
@@ -980,8 +979,7 @@ class _SaveAlbumChip extends ConsumerWidget {
 /// 与重绘面板同一套「先把参数调好、再按一次开始」的手感,而不是点卡片就走。
 ///
 /// 信息结构对齐 web `MobileUpscaleSheet`:
-///  - **超分辨率**:只放大像素,画面内容不变。选处理方式(本地两档 / NAI 传统 /
-///    V5 扩散),本地还能选倍率。
+///  - **超分辨率**:V5 扩散超分,只放大像素,画面内容不变。
 ///  - **图生图放大**:以更高分辨率重新生成,画面会变。选倍率 + Magnitude 档,
 ///    强度/噪声两个滑杆可继续微调。
 ///
@@ -1082,7 +1080,7 @@ class _UpscalePanelState extends ConsumerState<_UpscalePanel> {
   void _setMethod(UpscaleMethod m) =>
       _set(_s.copyWith(method: m), remember: true);
 
-  /// 结果尺寸 —— 三条路三种算法,别互相套用(见各自函数的注释)。
+  /// 结果尺寸:V5 超分与图生图放大使用各自算法,见对应函数注释。
   ({int w, int h}) get _target {
     final w = _w, h = _h;
     return switch (_method) {

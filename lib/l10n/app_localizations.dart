@@ -4558,12 +4558,6 @@ abstract class AppLocalizations {
   /// **'Vibe 编码缓存'**
   String get catVibeEnc;
 
-  /// No description provided for @catModels.
-  ///
-  /// In zh, this message translates to:
-  /// **'超分模型(遗留)'**
-  String get catModels;
-
   /// No description provided for @catTagPrev.
   ///
   /// In zh, this message translates to:
@@ -4689,18 +4683,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'将删除库内全部 {n} 个文件,不可恢复。图库作品里的参数快照不受影响。'**
   String clearCharRefLibBodyN(int n);
-
-  /// No description provided for @deleteUpscaleModels.
-  ///
-  /// In zh, this message translates to:
-  /// **'删除超分模型'**
-  String get deleteUpscaleModels;
-
-  /// No description provided for @deleteUpscaleModelsBody.
-  ///
-  /// In zh, this message translates to:
-  /// **'本地超分功能已下线,这 {size} 模型文件已经用不上了,删掉不会少任何功能。'**
-  String deleteUpscaleModelsBody(String size);
 
   /// No description provided for @rescan.
   ///

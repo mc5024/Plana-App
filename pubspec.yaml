@@ -118,9 +118,6 @@ flutter:
   # 界面文案翻译:lib/l10n/*.arb → app_localizations*.dart(flutter gen-l10n)
   generate: true
 
-  # 超分模型**不在这里** —— 它们首次使用时从 Upscayl 官方仓下载
-  # (见 lib/features/gallery/upscale_model_store.dart)。内置会让 APK
-  # 多 10.9 MB,更重要的是那等于由本应用再分发授权条款不明的权重。
   assets:
     # 离线词库索引,由 assets/danbooru.tsv 生成(dart run tool/build_tag_index.dart);
     # TSV 本身不进包。Android 端不压缩存,见 android/app/build.gradle.kts。

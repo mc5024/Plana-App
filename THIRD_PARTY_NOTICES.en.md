@@ -5,9 +5,6 @@
 Plana uses the third-party components listed below. Their licenses require copyright notices and disclaimers to be
 retained on distribution; this file serves as that notice.
 
-> Since 1.0.6, on-device upscaling (ncnn-vulkan / Real-ESRGAN / stb / Upscayl models) has been removed entirely,
-> together with the related components and weight download path, so they are no longer listed here.
-
 > When distributing this app (APK / app store / sideload package), please include this file, or provide an
 > equivalent open-source license page in the app's About screen.
 

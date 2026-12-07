@@ -9,14 +9,9 @@ import '../generate/models.dart' show EnhanceScale, Img2ImgUpscale, isNai5Model;
 export '../generate/models.dart' show EnhanceScale;
 import '../../l10n/l10n.dart';
 
-/// 放大方式。全部走 NAI 远程、全部扣点 —— 本地 ncnn-vulkan 超分已于
-/// 2026-08-24 整条砍掉(连 18MB 的 Real-ESRGAN native 一起),不再有离线档。
+/// 放大方式（全部走 NAI 远程）。
 enum UpscaleMethod {
-  /// NAI V5 扩散超分(image 子域,固定 2×,**输入尺寸无白名单**,按源图 1–4 点)。
-  ///
-  /// 旧的传统 4× 超分(api 子域、只收三种固定尺寸、固定 7 点)官方已下线,
-  /// 2026-08-31 从本 app 整条摘掉 —— 存量偏好里那个 `nai` 由 [UpscaleSettings]
-  /// 的 orElse 落到这一档。
+  /// NAI V5 扩散超分(image 子域,固定 2×,无输入尺寸白名单,按源图像素计 1–4 点)。
   naiV5(badge: '2x', factor: 2),
 
   /// NAI 图生图重绘放大(倍率可选,会轻微改画面;走生成管线,扣点)。
@@ -256,9 +251,6 @@ class UpscaleSettings {
   };
 
   factory UpscaleSettings.fromJson(Map<String, dynamic> j) {
-    // `redraw15x` 是重绘那一档改成可选倍率之前的名字,存量偏好照样认。
-    // `localFast` / `localQuality`(砍掉的本地超分)与 `nai`(官方已下线的
-    // 传统 4×)都没有对应档位了,由下面的 orElse 落到 V5 超分。
     final m = j['method'] == 'redraw15x' ? 'redraw' : j['method'];
     return UpscaleSettings(
       method: UpscaleMethod.values.firstWhere(
@@ -287,7 +279,6 @@ const kStrengthMax = 1.0;
 const kNoiseMax = 0.5;
 
 const _key = 'upscale_settings';
-const _legacyMethodKey = 'upscale_method';
 
 /// 放大面板的参数(持久化)。
 final upscaleSettingsProvider =
@@ -304,11 +295,6 @@ class UpscaleSettingsNotifier extends AsyncNotifier<UpscaleSettings> {
       final v = await _storage.read(key: _key);
       if (v != null && v.isNotEmpty) {
         return UpscaleSettings.fromJson(jsonDecode(v) as Map<String, dynamic>);
-      }
-      // 迁移:参数合并成一个对象之前只存了「上次用哪种方式」这一项。
-      final legacy = await _storage.read(key: _legacyMethodKey);
-      if (legacy != null && legacy.isNotEmpty) {
-        return UpscaleSettings.fromJson({'method': legacy});
       }
     } catch (_) {} // 损坏按默认处理
     return const UpscaleSettings();

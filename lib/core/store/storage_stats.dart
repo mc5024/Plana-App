@@ -3,6 +3,8 @@ import 'dart:isolate';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../util/log.dart';
+
 /// 存储管理的目录扫描:各功能位置的占用与条目数。
 /// 纯文件系统视角,不碰业务 provider——扫描不加载任何库。
 class StorageCategory {
@@ -41,7 +43,7 @@ class StorageReport {
 StorageReport? lastStorageReport;
 
 /// 全量扫描。key 清单:gallery / blobs / vibeLib / vibeEnc / charLib /
-/// imgCache / codexCache / tagPrev / models / temp。
+/// imgCache / codexCache / tagPrev / temp。
 ///
 /// 分类要跟着新目录一起加 —— 漏一个,那块占用就只能沉进 [StorageReport.otherBytes]
 /// 里,用户看着「其他」莫名涨几十 MB 又找不到清理入口(法典缓存单部最大 ~11 MB,
@@ -78,20 +80,11 @@ StorageReport _scanSync(String sup, String tmp, String? docs) {
   final bytes = <String, int>{};
   final counts = <String, int?>{};
   var supTotal = 0;
-  // 超分模型:支持目录顶层的 .bin/.param。
-  // 本地超分已于 2026-08-24 整条下线,这些文件现在是**纯遗留垃圾** —— 但仍然
-  // 单独成组、由用户点一下才删:悄悄删掉用户机器上的文件不是我们该做的事。
-  var modelBytes = 0, modelCount = 0;
   try {
     for (final e in Directory(sup).listSync(followLinks: false)) {
       final name = _baseName(e.path);
       if (e is File) {
-        final n = _lengthOf(e);
-        supTotal += n;
-        if (name.endsWith('.bin') || name.endsWith('.param')) {
-          modelBytes += n;
-          modelCount++;
-        }
+        supTotal += _lengthOf(e);
       } else if (e is Directory) {
         final n = _treeSize(e);
         supTotal += n;
@@ -114,7 +107,6 @@ StorageReport _scanSync(String sup, String tmp, String? docs) {
         bytes: bytes[spec.key] ?? 0,
         count: counts.containsKey(spec.key) ? counts[spec.key] : 0,
       ),
-    StorageCategory(key: 'models', bytes: modelBytes, count: modelCount),
     StorageCategory(key: 'temp', bytes: tmpBytes, count: _countIn(tmp, [])),
   ];
   final total =
@@ -167,36 +159,36 @@ int? _countIn(String dir, List<String> ends) {
   }
 }
 
-/// 删除遗留的角色库缓存 `role_tag_mapping.json`(~6.5MB)。
-///
-/// 2026-08-25 角色·作品补全全量改走上游、角色识别下线之后,这个文件再也没人
-/// 读了,但已经装过旧版的机器上它还躺在支持目录里 —— 而且不在任何一个可清理
-/// 分组里,用户自己按不掉。所以随开机维护静默删掉,和选图器缓存清扫同一档:
-/// 纯网络缓存、删了不少任何功能,不需要惊动用户(与 [clearUpscaleModels] 那种
-/// 「让用户自己按一下」的不同 —— 那些是用户当初主动下载的模型)。
-Future<void> clearRetiredRoleLexicon() async {
+/// 删除支持目录顶层遗留的角色库缓存 `role_tag_mapping.json`。
+Future<void> clearRetiredRoleLexicon({Directory? root}) async {
   try {
-    final sup = await getApplicationSupportDirectory();
+    final sup = root ?? await getApplicationSupportDirectory();
     final f = File('${sup.path}/role_tag_mapping.json');
     if (await f.exists()) await f.delete();
   } catch (_) {}
 }
 
-/// 删除遗留的超分模型文件。本地超分下线后它们已经没有任何用处,删了不会
-/// 少任何功能;仍然单独成组是为了让用户自己按一下,而不是替他做主。
-///
-/// 扫的是支持目录**顶层**的 `.bin`/`.param`,与 [scanStorage] 的 `models`
-/// 口径一致。blob 仓在 `blobs/` 子目录里,扫不到,不会被误删。
-Future<void> clearUpscaleModels() async {
+/// 删除支持目录顶层遗留的本地超分模型文件（`.bin` / `.param` 及临时文件）。
+/// 仅扫描顶层普通文件，不递归 `blobs/` 等子目录。
+Future<void> clearRetiredUpscaleModels({Directory? root}) async {
   try {
-    final sup = await getApplicationSupportDirectory();
+    final sup = root ?? await getApplicationSupportDirectory();
+    var deleted = 0;
     await for (final e in sup.list(followLinks: false)) {
-      if (e is File && (e.path.endsWith('.bin') || e.path.endsWith('.param'))) {
-        try {
-          await e.delete();
-        } catch (_) {}
+      if (e is! File) continue;
+      final name = _baseName(e.path);
+      if (!name.endsWith('.bin') &&
+          !name.endsWith('.param') &&
+          !name.endsWith('.bin.tmp') &&
+          !name.endsWith('.param.tmp')) {
+        continue;
       }
+      try {
+        await e.delete();
+        deleted++;
+      } catch (_) {}
     }
+    if (deleted > 0) logd('[storage] 已清理 $deleted 个遗留超分模型文件');
   } catch (_) {}
 }
 
