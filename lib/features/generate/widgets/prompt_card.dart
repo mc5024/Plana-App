@@ -522,7 +522,7 @@ class _PromptCardState extends ConsumerState<PromptCard> {
           ),
         ]);
       } else if (f != null) {
-        dropped += codexAddToPrompt(ref, f.entry, asSection: true).dropped;
+        dropped += codexAddToPrompt(ref, f.entry).dropped;
       }
     }
     if (dropped > 0) {

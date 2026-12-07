@@ -11,16 +11,13 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/net/remote_image.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../editor/editor_models.dart' show draftOf, outputOf, pickEditorText;
 import '../../generate/generate_state.dart';
-import '../../generate/models.dart'
-    show GenProvider, GenerateState, providerOfModel;
+import '../../generate/models.dart' show GenProvider, providerOfModel;
 import '../../generate/widgets/common.dart'
     show RoundIconBtn, confirmDialog, hintSnack, measureText, sharedAxisRoute;
 import '../../import/import_panel.dart' show ImportImagePanel;
 import '../../shell/shell_state.dart';
-import '../tag_models.dart'
-    show TagCategory, TagEntry, appendTagPositivesFolded;
+import '../tag_models.dart' show TagCategory, TagEntry;
 import '../widgets/prompt_chips.dart';
 import 'codex_block.dart';
 import 'codex_card.dart';
@@ -43,36 +40,25 @@ Future<T?> _sheet<T>(BuildContext context, Widget child) =>
 
 /// 把一条法典词条追加进创作页,返回角色卡的落地情况(供调用方措辞)。
 ///
-/// 公共部分照旧作为一个**命名折叠组**进主提示词(复用灵感页同一条链路:草稿带回
-/// 既有禁用/折叠,定稿由 outputOf 导出,两者同写)。
+/// 公共部分新建一格分区,不折叠(格子名是词条标题,见 GenerateNotifier.addEntrySections)。
+/// [artist] 为 true 时按画风分区写入(画师串词典)。
 ///
-/// 角色段有**两种**来源,都要认:
-///  ① 数据源的 `characterPrompts` 字段([CodexEntry.characters])—— 这是主流,
-///     全站 8091 条,`tags` 里一个字都不带,早先只读 tags 等于把主体丢了;
-///  ② 极少数把 `charN：` / `[charN±]` 直接写在 tags 里(全站 6 条),
-///     由 [splitCodexCharacters] 拆(见那个模块)。
+/// 角色段有两种来源:
+///  ① 数据源的 `characterPrompts` 字段([CodexEntry.characters]);
+///  ② 写在 tags 里的 `charN：` / `[charN±]`(由 [splitCodexCharacters] 拆分)。
 ///
-/// 拆角色卡**只对 NAI 做**:Anima / Krea 没有角色分离这回事,给它们拆出来的卡
-/// 会被模块剥离层当场收走,白忙一场还让人以为丢了东西 —— 那两家一律整段
-/// (含各角色段)折叠进主提示词。
-///
-/// 主提示词分过区([asSection] 或已有分区)时,公共部分不折叠,自成一格
-/// (格子名是词条标题,见 GenerateNotifier.addEntrySections)。
+/// 拆角色卡只对 NAI 做:Anima / Krea 无角色分离,整段(含各角色段)进一个分区。
 ({int added, int dropped}) codexAddToPrompt(
   WidgetRef ref,
   CodexEntry e, {
-  bool asSection = false,
+  bool artist = false,
 }) {
   final gen = ref.read(generateProvider);
   final isNai = providerOfModel(gen.params.model) == GenProvider.nai;
-  final section = asSection || gen.sections.isNotEmpty;
-  void put(String content) => section
-      ? _codexSectionInto(ref, e, content)
-      : _codexFoldInto(ref, e, content, gen);
 
-  // 非 NAI:整条(公共 + 角色段)一起进主提示词,一个字不丢
+  // 非 NAI:整条(公共 + 角色段)一起进分区
   if (!isNai) {
-    put(e.fullText);
+    _codexSectionInto(ref, e, e.fullText, artist: artist);
     return (added: 0, dropped: 0);
   }
 
@@ -94,8 +80,7 @@ Future<T?> _sheet<T>(BuildContext context, Widget child) =>
       ? e.tags
       : (hasChars ? split!.base : e.tags);
 
-  // 公共部分为空(全站 401 条 tags 就是空的)时不折叠 —— 否则插进去一个空组。
-  put(base);
+  _codexSectionInto(ref, e, base, artist: artist);
 
   if (!hasChars) return (added: 0, dropped: 0);
   final added = ref.read(generateProvider.notifier).addCharactersFilled([
@@ -109,43 +94,23 @@ Future<T?> _sheet<T>(BuildContext context, Widget child) =>
   return (added: added, dropped: chars.length - added);
 }
 
-/// 一段内容自成一格(不折叠),格子名是词条标题,没标题叫「法典」。空段跳过。
-void _codexSectionInto(WidgetRef ref, CodexEntry e, String content) {
+/// 一段内容自成一格分区(不折叠),格子名是词条标题,没标题时画师串词典叫「画风」、
+/// 其余叫「法典」。空段跳过。
+void _codexSectionInto(
+  WidgetRef ref,
+  CodexEntry e,
+  String content, {
+  bool artist = false,
+}) {
   if (content.trim().isEmpty) return;
   ref.read(generateProvider.notifier).addEntrySections([
     TagEntry(
       id: 'codex_${e.id}',
-      category: TagCategory.other,
+      category: artist ? TagCategory.artist : TagCategory.other,
       name: e.title,
       positive: content,
     ),
-  ], fallback: '法典');
-}
-
-/// 把一段内容作为**命名折叠组**追加进主提示词(复用灵感页同一条链路:草稿带回
-/// 既有禁用/折叠,定稿由 outputOf 导出,两者同写)。空段直接跳过。
-({int added, int dropped}) _codexFoldInto(
-  WidgetRef ref,
-  CodexEntry e,
-  String content,
-  GenerateState gen,
-) {
-  if (content.trim().isEmpty) return (added: 0, dropped: 0);
-  final entry = TagEntry(
-    id: 'codex_${e.id}',
-    category: TagCategory.other,
-    name: e.title,
-    positive: content,
-  );
-  final draft = appendTagPositivesFolded(
-    pickEditorText(gen.promptRaw, gen.prompt),
-    [entry],
-  );
-  final positive = outputOf(draft);
-  ref
-      .read(generateProvider.notifier)
-      .setPrompts(positive: positive, positiveRaw: draftOf(draft, positive));
-  return (added: 0, dropped: 0);
+  ], fallback: artist ? null : '法典');
 }
 
 // ---- 词条详情 ----
@@ -806,7 +771,11 @@ class _DetailSheetState extends ConsumerState<_DetailSheet>
 
   Widget _addButton(CodexEntry e, {required bool icons}) => FilledButton.icon(
     onPressed: () {
-      final r = codexAddToPrompt(ref, e);
+      final r = codexAddToPrompt(
+        ref,
+        e,
+        artist: widget.codex.type == CodexType.string,
+      );
       Navigator.pop(context);
       hintSnack(
         context,
