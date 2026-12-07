@@ -582,10 +582,9 @@ class _EditorPageState extends ConsumerState<EditorPage>
         tok?.trans != _panelTok?.trans) {
       setState(() => _panelTok = tok);
     }
-    // 关联标签异步拉取(走后端共现,拿不到用静态表);换词即重拉,
-    // 引擎内有 per-tag 缓存,重复进同一词秒回。拉取期「关联」按钮转圈不置灰。
+    // 关联标签异步拉取(精简版不展示关联区,不发请求)。
     final name = tok?.name;
-    if (name != null && name != _relatedFor) {
+    if (name != null && !_settings.compactTagPanel && name != _relatedFor) {
       setState(() {
         _related = const [];
         _relatedFor = name;
@@ -1603,7 +1602,10 @@ class _EditorPageState extends ConsumerState<EditorPage>
         if (p.enableCompletion && !next.enableCompletion) _clearSuggest();
         // 形态切换(底栏那颗,或冷启动时持久化的 chipMode 到货)的统一收尾
         if (p.chipMode != next.chipMode) _onModeChanged(next.chipMode);
-        if (p.enableTagPanel != next.enableTagPanel) _reroute();
+        if (p.enableTagPanel != next.enableTagPanel ||
+            (p.compactTagPanel && !next.compactTagPanel)) {
+          _reroute();
+        }
         if (p.showTranslation != next.showTranslation) {
           _controller.showTrans = next.showTranslation;
           _refreshAnnotations();
@@ -1621,10 +1623,10 @@ class _EditorPageState extends ConsumerState<EditorPage>
     // 即触发本 build 重灌 + 重绘。
     final foldBodies = ref.watch(editorProvider.select((s) => s.foldBodies));
     _controller.foldBodies = foldBodies;
-    // 权重面板(词条栏 / 批量面板)一弹出,顶栏就让位;补全条不算。
-    // 拖光标期间 dock 是冻住的那份,顶栏跟着不动,松手再定。
+    // 完整版权重面板 / 批量面板弹出时收起顶栏;单行精简版与补全条不收顶栏。
     final dock = _dock();
-    final weightDock = dock is TagPanel || dock is BatchPanel;
+    final compactDock = dock is TagPanel && dock.compact;
+    final weightDock = (dock is TagPanel && !dock.compact) || dock is BatchPanel;
     final showExpandPill =
         dock is CompletionBar &&
         !_loading &&
@@ -1794,6 +1796,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
                               chipMode: settings.chipMode,
                               trayOpen: _trayOpen,
                               mergeTop: dock is CompletionBar,
+                              hideTopEdge: compactDock,
                               onToggleTray: _toggleTray,
                               onInsertFavorite: _insertFavorite,
                             ),
@@ -1985,6 +1988,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
         relatedLoading: tok.name == _relatedFor && _relatedLoading,
         weightStep: _settings.weightStep,
         compact: _settings.compactTagPanel,
+        tightBottom: !_trayOpen,
         sdConvert:
             isSdWeightSeg(_controller.text.substring(tok.segStart, tok.segEnd))
             ? _convertSd
