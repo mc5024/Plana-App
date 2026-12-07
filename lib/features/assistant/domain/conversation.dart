@@ -9,6 +9,7 @@ import 'dart:convert';
 
 import '../../generate/models.dart'
     show CharacterPrompt, CharTab, PromptSection;
+import '../../generate/prompt_sections.dart' show joinSections;
 import '../../generate/state_codec.dart' show decodeSections, encodeSections;
 import '../../../l10n/l10n.dart';
 import '../assistant_mode.dart';
@@ -90,8 +91,16 @@ String toolSubject(Map<String, dynamic> args) {
   }
   // random_artist 只有个数,那也是信息:「随机 3 个」比空着强
   final n = args['count'];
-  if (n is num && n > 0) return l10nNow.randomN(n.toInt());
+  if (n is num && n.isFinite && n > 0) return l10nNow.randomN(n.toInt());
   return '';
+}
+
+int? _optInt(Object? v) => v is num && v.isFinite ? v.toInt() : null;
+
+Map<String, dynamic>? _asStringMap(Object? v) {
+  if (v is Map<String, dynamic>) return v;
+  if (v is Map) return {for (final e in v.entries) '${e.key}': e.value};
+  return null;
 }
 
 /// 折叠时那一行。
@@ -115,6 +124,8 @@ class PromptSnapshot {
   const PromptSnapshot({
     this.positive = '',
     this.negative = '',
+    this.promptRaw,
+    this.negativePromptRaw,
     this.sections,
     this.characters = const [],
     this.useCoords = false,
@@ -122,6 +133,8 @@ class PromptSnapshot {
 
   final String positive;
   final String negative;
+  final String? promptRaw;
+  final String? negativePromptRaw;
 
   /// null = 有分区之前的老记录,撤销时分区不动、比对时不看。
   final List<PromptSection>? sections;
@@ -132,6 +145,8 @@ class PromptSnapshot {
   Map<String, dynamic> toJson() => {
     'positive': positive,
     'negative': negative,
+    if (promptRaw != null) 'promptRaw': promptRaw,
+    if (negativePromptRaw != null) 'negativePromptRaw': negativePromptRaw,
     if (sections != null) 'sections': encodeSections(sections!),
     'useCoords': useCoords,
     'characters': [
@@ -151,21 +166,28 @@ class PromptSnapshot {
   factory PromptSnapshot.fromJson(Map<String, dynamic> j) => PromptSnapshot(
     positive: j['positive']?.toString() ?? '',
     negative: j['negative']?.toString() ?? '',
+    promptRaw: j['promptRaw'] is String ? j['promptRaw'] as String : null,
+    negativePromptRaw: j['negativePromptRaw'] is String
+        ? j['negativePromptRaw'] as String
+        : null,
     sections: j.containsKey('sections') ? decodeSections(j['sections']) : null,
     useCoords: j['useCoords'] == true,
     characters: [
-      for (final e in (j['characters'] as List? ?? const []))
-        if (e is Map && e['id'] is String)
-          CharacterPrompt(
-            id: e['id'] as String,
-            name: e['name']?.toString() ?? '角色',
-            positive: e['positive']?.toString() ?? '',
-            negative: e['negative']?.toString() ?? '',
-            enabled: e['enabled'] != false,
-            position: e['position'] as String?,
-            activeTab: CharTab.positive,
-            avatar: e['avatar'] as String?,
-          ),
+      if (j['characters'] case final List list)
+        for (final e in list)
+          if (e is Map && e['id'] is String)
+            CharacterPrompt(
+              id: e['id'] as String,
+              name: e['name']?.toString() ?? '角色',
+              positive: e['positive']?.toString() ?? '',
+              negative: e['negative']?.toString() ?? '',
+              enabled: e['enabled'] != false,
+              position: e['position'] is String
+                  ? e['position'] as String
+                  : null,
+              activeTab: CharTab.positive,
+              avatar: e['avatar'] is String ? e['avatar'] as String : null,
+            ),
     ],
   );
 
@@ -211,11 +233,35 @@ class PromptSnapshot {
 ///
 /// 只回正文的后果:模型看不见自己上一轮写了什么,下一句「把头发改成金色」只能
 /// 从头推一遍,连角色、画风都要**重新查一次工具** —— 用户看到的就是「怎么又查了一遍」。
-String replayText(AssistantMsg m) {
+String replayText(AssistantMsg m, {String Function(String)? transform}) {
   final d = m.draw;
-  if (d == null) return withAskText(m, m.text);
-  return '${m.text}\n```nai_draw\n${jsonEncode(d.toDrawJson())}\n```';
+  final text = transform != null ? transform(m.text) : m.text;
+  if (d == null) return withAskText(m, text);
+  final j = d.toDrawJson();
+  final payload = transform == null ? j : _transformDraw(j, transform);
+  return '$text\n```nai_draw\n${jsonEncode(payload)}\n```';
 }
+
+/// 回带历史时按 [f] 改写出图块里的提示词(正负向与各角色的正负向),别的字段原样。
+Map<String, dynamic> _transformDraw(
+  Map<String, dynamic> j,
+  String Function(String) f,
+) => {
+  ...j,
+  if (j['positive'] case final String p) 'positive': f(p),
+  if (j['negative'] case final String n) 'negative': f(n),
+  if (j['characters'] case final List cs)
+    'characters': [
+      for (final c in cs)
+        c is Map<String, dynamic>
+            ? {
+                ...c,
+                if (c['positive'] case final String p) 'positive': f(p),
+                if (c['negative'] case final String n) 'negative': f(n),
+              }
+            : c,
+    ],
+};
 
 /// 回带历史时把那一轮反问补在正文后面:不然模型看见用户答了一句「横图」,
 /// 却不知道自己问过什么。
@@ -344,17 +390,21 @@ ReplayHistory replayHistory(
       case MsgRole.user:
         pendingUser = m.text;
       case MsgRole.ai:
-        if (pendingUser != null) {
-          out.add({'role': 'user', 'content': pendingUser});
-          pendingUser = null;
-        }
+        // 只发成对的一问一答:没有提问的孤立回复、什么字都没有的回复(图像模型
+        // 纯出图那种)连同它的提问一起跳过;只附了图没写字的提问补个占位
+        final user = pendingUser;
+        pendingUser = null;
+        if (user == null) break;
         final fence = withFence.contains(m.id);
         final replay = fence ? replayText(m) : withAskText(m, m.text);
-        if (replay.trim().isNotEmpty) {
-          final entry = {'role': 'assistant', 'content': replay};
-          out.add(entry);
-          if (fence) fenced.add(entry);
-        }
+        if (replay.trim().isEmpty) break;
+        out.add({
+          'role': 'user',
+          'content': user.trim().isEmpty ? '[图片]' : user,
+        });
+        final entry = {'role': 'assistant', 'content': replay};
+        out.add(entry);
+        if (fence) fenced.add(entry);
       case MsgRole.error:
         pendingUser = null;
     }
@@ -528,8 +578,9 @@ class DrawProposal {
       positive: j['positive']?.toString() ?? '',
       negative: j['negative']?.toString() ?? '',
       characters: [
-        for (final e in (j['characters'] as List? ?? const []))
-          if (e is Map<String, dynamic>) AgentCharacter.fromJson(e),
+        if (j['characters'] case final List list)
+          for (final e in list)
+            if (_asStringMap(e) case final m?) AgentCharacter.fromJson(m),
       ],
       width: size?.$1 ?? 0,
       height: size?.$2 ?? 0,
@@ -538,8 +589,9 @@ class DrawProposal {
         _ => 1,
       },
       variants: [
-        for (final e in (j['variants'] as List? ?? const []))
-          if (e is Map<String, dynamic>) DrawProposal.fromJson(e),
+        if (j['variants'] case final List list)
+          for (final e in list)
+            if (_asStringMap(e) case final m?) DrawProposal.fromJson(m),
       ],
       locked: {
         for (final e in (j['locked'] as List? ?? const []))
@@ -648,16 +700,8 @@ class AssistantChange {
   };
 
   factory AssistantChange.fromJson(Map<String, dynamic> j) => AssistantChange(
-    before: PromptSnapshot.fromJson(
-      j['before'] is Map<String, dynamic>
-          ? j['before'] as Map<String, dynamic>
-          : const {},
-    ),
-    after: PromptSnapshot.fromJson(
-      j['after'] is Map<String, dynamic>
-          ? j['after'] as Map<String, dynamic>
-          : const {},
-    ),
+    before: PromptSnapshot.fromJson(_asStringMap(j['before']) ?? const {}),
+    after: PromptSnapshot.fromJson(_asStringMap(j['after']) ?? const {}),
     undone: j['undone'] == true,
     canvasId: j['canvasId'] is String ? j['canvasId'] as String : null,
     sizeBefore: _sizeOf(j['sizeBefore']),
@@ -838,34 +882,38 @@ class AssistantMsg {
     id: j['id']?.toString() ?? '',
     role: MsgRole.values.asNameMap()[j['role']] ?? MsgRole.ai,
     text: j['text']?.toString() ?? '',
-    at: (j['at'] as num?)?.toInt() ?? 0,
+    at: _optInt(j['at']) ?? 0,
     reasoning: j['reasoning']?.toString() ?? '',
     imageHashes: [
-      for (final e in (j['imageHashes'] as List? ?? const [])) '$e',
+      if (j['imageHashes'] case final List list)
+        for (final e in list) '$e',
       // 只带一张图时代的存档
       if (j['imageHash'] case final String h when h.isNotEmpty) h,
     ],
     withCanvas: j['withCanvas'] == true,
     mode: AssistantMode.values.asNameMap()[j['mode']] ?? AssistantMode.normal,
     noDraw: j['noDraw'] == true,
-    imageIds: [for (final e in (j['imageIds'] as List? ?? const [])) '$e'],
-    imageBatch: ((j['imageBatch'] as num?)?.toInt() ?? 1).clamp(
-      1,
-      kMaxImageCount,
-    ),
+    imageIds: [
+      if (j['imageIds'] case final List list)
+        for (final e in list) '$e',
+    ],
+    imageBatch: (_optInt(j['imageBatch']) ?? 1).clamp(1, kMaxImageCount),
     resources: decodeResources(j['resources']),
     tools: [
-      for (final e in (j['tools'] as List? ?? const []))
-        if (e is Map<String, dynamic>) ToolTrace.fromJson(e),
+      if (j['tools'] case final List list)
+        for (final e in list)
+          if (_asStringMap(e) case final m?) ToolTrace.fromJson(m),
     ],
-    draw: j['draw'] is Map<String, dynamic>
-        ? DrawProposal.fromJson(j['draw'] as Map<String, dynamic>)
-        : null,
-    change: j['change'] is Map<String, dynamic>
-        ? AssistantChange.fromJson(j['change'] as Map<String, dynamic>)
-        : null,
+    draw: switch (_asStringMap(j['draw'])) {
+      final m? => DrawProposal.fromJson(m),
+      null => null,
+    },
+    change: switch (_asStringMap(j['change'])) {
+      final m? => AssistantChange.fromJson(m),
+      null => null,
+    },
     imageGen: ImageGenSpec.fromJson(j['imageGen']),
-    imageModel: j['imageModel'] as String?,
+    imageModel: j['imageModel'] is String ? j['imageModel'] as String : null,
     ask: AgentAsk.fromJson(j['ask']),
     usage: TurnUsage.fromJson(j['usage']),
   );
@@ -873,11 +921,7 @@ class AssistantMsg {
 
 /// 一段归档的对话。
 class ArchivedSession {
-  const ArchivedSession({
-    required this.id,
-    required this.msgs,
-    required this.at,
-  });
+  ArchivedSession({required this.id, required this.msgs, required this.at});
 
   /// = 归档时刻的 UNIX 毫秒,同时作为列表键。
   final int id;
@@ -886,18 +930,28 @@ class ArchivedSession {
   /// 最后一条消息的时间(列表按它排)。
   final int at;
 
+  late final String? _firstUserText = _computeFirstUserText();
+  late final String preview = _computePreview();
+  late final int turns = msgs.where((m) => m.role == MsgRole.user).length;
+  late final bool hasError = msgs.any((m) => m.role == MsgRole.error);
+
+  /// 这段对话最终攒出多少 tag —— 用户回头找它的真正理由,所以列表上只显示这个数。
+  /// 和结果条上「生成了 N tag」同一个数法([countTags])。
+  late final int tagCount = _computeTagCount();
+
   /// 标题取第一句用户输入。
-  String get title {
+  String get title => _firstUserText ?? l10nNow.untitledChat;
+
+  String? _computeFirstUserText() {
     for (final m in msgs) {
       if (m.role == MsgRole.user && m.text.trim().isNotEmpty) {
         return m.text.trim();
       }
     }
-    return l10nNow.untitledChat;
+    return null;
   }
 
-  /// 副行取最后一句 AI 回复。
-  String get preview {
+  String _computePreview() {
     for (final m in msgs.reversed) {
       if (m.role == MsgRole.ai && m.text.trim().isNotEmpty) {
         return m.text.trim();
@@ -906,17 +960,14 @@ class ArchivedSession {
     return '';
   }
 
-  int get turns => msgs.where((m) => m.role == MsgRole.user).length;
-
-  bool get hasError => msgs.any((m) => m.role == MsgRole.error);
-
-  /// 这段对话最终攒出多少 tag —— 用户回头找它的真正理由,所以列表上只显示这个数。
-  /// 和结果条上「生成了 N tag」同一个数法([countTags])。
-  int get tagCount {
+  int _computeTagCount() {
     for (final m in msgs.reversed) {
       final c = m.change;
       if (c != null && !c.undone) {
-        return countTags(c.after.positive, [
+        final mainPos = c.after.sections != null
+            ? joinSections(c.after.sections!, c.after.positive, positive: true)
+            : c.after.positive;
+        return countTags(mainPos, [
           for (final ch in c.after.characters)
             if (ch.enabled) ch.positive,
         ]);
@@ -939,13 +990,14 @@ class ArchivedSession {
 
   factory ArchivedSession.fromJson(Map<String, dynamic> j) {
     final msgs = [
-      for (final e in (j['msgs'] as List? ?? const []))
-        if (e is Map<String, dynamic>) AssistantMsg.fromJson(e),
+      if (j['msgs'] case final List list)
+        for (final e in list)
+          if (_asStringMap(e) case final m?) AssistantMsg.fromJson(m),
     ];
     return ArchivedSession(
-      id: (j['id'] as num?)?.toInt() ?? 0,
+      id: _optInt(j['id']) ?? 0,
       msgs: msgs,
-      at: (j['at'] as num?)?.toInt() ?? (msgs.isEmpty ? 0 : msgs.last.at),
+      at: _optInt(j['at']) ?? (msgs.isEmpty ? 0 : msgs.last.at),
     );
   }
 }

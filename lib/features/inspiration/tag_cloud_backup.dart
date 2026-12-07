@@ -177,12 +177,16 @@ class TagCloudBackup {
     void Function(String label, int done, int total)? onProgress,
     void Function(int done, int total)? onBytes,
   }) async {
-    // 两个库都要读完再打包:没载入完就打包等于拿空的整体覆盖云端
-    await ref.read(tagLibraryProvider.future);
-    await ref.read(codexFavoritesProvider.future);
-    final lib = ref.read(tagLibraryProvider.notifier);
+    // 两个库都要读完再冻结快照，避免空态覆盖或上传期间内容漂移。
+    final loadedTag = await ref.read(tagLibraryProvider.future);
+    final loadedFavs = await ref.read(codexFavoritesProvider.future);
+    final tagState = ref.read(tagLibraryProvider).value ?? loadedTag;
+    final codexFavs = [
+      for (final f in ref.read(codexFavoritesProvider).value ?? loadedFavs)
+        f.toJson(),
+    ];
 
-    final files = lib.localPreviewFiles().toList();
+    final files = TagLibrary.localPreviewFilesOf(tagState).toList();
     final hashes = await PreviewHashes.open();
     await hashes.prime(
       files,
@@ -238,16 +242,29 @@ class TagCloudBackup {
         failed.add(sha);
         continue;
       }
+      final Uint8List bytes;
       try {
-        final bytes = await File(fileOf[sha]!).readAsBytes();
+        bytes = await File(fileOf[sha]!).readAsBytes();
+      } catch (_) {
+        failed.add(sha);
+        continue;
+      }
+      try {
         await _client.uploadTagPreview(sessionId, sha, bytes);
         uploaded++;
         sent += bytes.length;
       } on BackendException catch (e) {
-        failed.add(sha);
-        if (e.status == 413) quotaFull = true;
-      } catch (_) {
-        failed.add(sha);
+        if (e.status == 413) {
+          quotaFull = true;
+          failed.add(sha);
+          continue;
+        }
+        throw BackendException(
+          '预览上传失败(${e.message})，已中止覆写云端清单',
+          status: e.status,
+        );
+      } catch (e) {
+        throw BackendException('预览上传失败($e)，已中止覆写云端清单');
       }
     }
     if (missing.isNotEmpty) onBytes?.call(sent, need);
@@ -259,13 +276,13 @@ class TagCloudBackup {
     };
     await _client.uploadTagBackup(
       sessionId: sessionId,
-      categories: lib.encodeBackup(refs: refs),
-      custom: lib.encodeCustom(refs: refs),
-      pools: lib.encodePools(),
-      codexFavorites: ref.read(codexFavoritesProvider.notifier).encodeBackup(),
+      categories: TagLibrary.encodeBackupState(tagState, refs: refs),
+      custom: TagLibrary.encodeCustomState(tagState, refs: refs),
+      pools: TagLibrary.encodePoolsState(tagState),
+      codexFavorites: codexFavs,
     );
     return (
-      entries: ref.read(tagLibraryProvider).value?.entries.length ?? 0,
+      entries: tagState.entries.length,
       uploaded: uploaded,
       failed: failed.length,
       quotaFull: quotaFull,

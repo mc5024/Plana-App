@@ -146,6 +146,21 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        // 图片编解码:只传文件路径,后台线程原生处理,见 ImageCodec。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CODEC_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "encodeJpg" -> ImageCodec.encodeJpg(
+                        call.argument<String>("inputPath") ?: "",
+                        call.argument<String>("outputPath") ?: "",
+                        call.argument<Int>("quality") ?: 92,
+                        result,
+                    )
+
+                    else -> result.notImplemented()
+                }
+            }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -160,5 +175,6 @@ class MainActivity : FlutterActivity() {
         private const val HARMONY_CHANNEL = "plana/harmony_compat"
         private const val DOCUMENT_CHANNEL = "plana/document"
         private const val TONE_CHANNEL = "plana/preview_tone"
+        private const val CODEC_CHANNEL = "plana/image_codec"
     }
 }

@@ -30,11 +30,18 @@ class CharacterCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(generateProvider);
+    final (chars, model, isOpen) = ref.watch(
+      generateProvider.select(
+        (s) => (
+          s.characters,
+          s.params.model,
+          s.openPanels.contains(Panel.characters),
+        ),
+      ),
+    );
     final notifier = ref.read(generateProvider.notifier);
     final scheme = context.scheme;
-    final chars = state.characters;
-    final cap = maxCharactersOf(state.params.model);
+    final cap = maxCharactersOf(model);
     final canAdd = chars.length < cap;
     // 窄屏只收紧公共圆形按钮尺寸,常规宽度与其它模块保持一致。
     final actionSize = MediaQuery.sizeOf(context).width < 350 ? 32.0 : 36.0;
@@ -75,7 +82,7 @@ class CharacterCard extends ConsumerWidget {
       ],
       // 没有角色时整卡不可展开(展开体本就是空的),但保留一个静态 chevron 占位,
       // 让空卡卡头与下方各功能卡视觉对齐;箭头不接手势、不旋转、不点开空白。
-      expanded: chars.isNotEmpty && state.openPanels.contains(Panel.characters),
+      expanded: chars.isNotEmpty && isOpen,
       onHeaderTap: chars.isEmpty
           ? null
           : () => notifier.togglePanel(Panel.characters),

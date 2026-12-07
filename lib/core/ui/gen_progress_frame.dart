@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -60,6 +61,7 @@ class GenProgressFrame extends StatefulWidget {
 class _GenProgressFrameState extends State<GenProgressFrame>
     with SingleTickerProviderStateMixin {
   AnimationController? _orbit;
+  final _pathCache = _BorderPathCache();
 
   AnimationController _ensureOrbit() => _orbit ??= AnimationController(
     vsync: this,
@@ -126,38 +128,70 @@ class _GenProgressFrameState extends State<GenProgressFrame>
     if (progress == null) {
       // 动画直接交给画笔当 repaint:每一拍只重画外框与扫光,不重建内容子树
       final orbit = _ensureOrbit();
-      return CustomPaint(
-        foregroundPainter: _BorderProgressPainter(
-          progress: null,
-          orbit: orbit,
-          radius: widget.radius,
-          strokeWidth: widget.strokeWidth,
-          trackColor: widget.trackColor,
-          progressColor: widget.progressColor,
-        ),
-        child: _content(
-          shimmer: orbit,
-          sweep: !Motion.reduced(context),
-          dark: dark,
+      return RepaintBoundary(
+        child: CustomPaint(
+          foregroundPainter: _BorderProgressPainter(
+            progress: null,
+            orbit: orbit,
+            radius: widget.radius,
+            strokeWidth: widget.strokeWidth,
+            trackColor: widget.trackColor,
+            progressColor: widget.progressColor,
+            cache: _pathCache,
+          ),
+          child: _content(
+            shimmer: orbit,
+            sweep: !Motion.reduced(context),
+            dark: dark,
+          ),
         ),
       );
     }
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0, end: progress.clamp(0.0, 1.0)),
-      duration: Motion.fast,
-      curve: Curves.easeOutCubic,
-      builder: (_, value, child) => CustomPaint(
-        foregroundPainter: _BorderProgressPainter(
-          progress: value,
-          radius: widget.radius,
-          strokeWidth: widget.strokeWidth,
-          trackColor: widget.trackColor,
-          progressColor: widget.progressColor,
+    return RepaintBoundary(
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(begin: 0, end: progress.clamp(0.0, 1.0)),
+        duration: Motion.fast,
+        curve: Curves.easeOutCubic,
+        builder: (_, value, child) => CustomPaint(
+          foregroundPainter: _BorderProgressPainter(
+            progress: value,
+            orbit: null,
+            radius: widget.radius,
+            strokeWidth: widget.strokeWidth,
+            trackColor: widget.trackColor,
+            progressColor: widget.progressColor,
+            cache: _pathCache,
+          ),
+          child: child,
         ),
-        child: child,
+        child: _content(dark: dark),
       ),
-      child: _content(dark: dark),
     );
+  }
+}
+
+/// 按 (size, inset, radius) 缓存圆角外框路径及其 PathMetric，避免每帧重复计算。
+class _BorderPathCache {
+  Size? _size;
+  double? _inset;
+  double? _radius;
+  Path? _path;
+  ui.PathMetric? _metric;
+
+  (Path, ui.PathMetric)? get(Size size, double inset, double radius) {
+    if (_size != size || _inset != inset || _radius != radius) {
+      _size = size;
+      _inset = inset;
+      _radius = radius;
+      final path = _roundedBorderPath(size, inset, radius);
+      final it = path.computeMetrics().iterator;
+      _path = path;
+      _metric = it.moveNext() ? it.current : null;
+    }
+    final p = _path;
+    final m = _metric;
+    if (p == null || m == null) return null;
+    return (p, m);
   }
 }
 
@@ -193,6 +227,7 @@ class _BorderProgressPainter extends CustomPainter {
     required this.strokeWidth,
     required this.trackColor,
     required this.progressColor,
+    required this.cache,
   }) : super(repaint: orbit);
 
   final double? progress;
@@ -203,13 +238,14 @@ class _BorderProgressPainter extends CustomPainter {
   final double strokeWidth;
   final Color trackColor;
   final Color progressColor;
+  final _BorderPathCache cache;
 
   @override
   void paint(Canvas canvas, Size size) {
     final inset = strokeWidth / 2;
-    final path = _roundedBorderPath(size, inset, math.max(0.0, radius - inset));
-    final metrics = path.computeMetrics().toList();
-    if (metrics.isEmpty) return;
+    final entry = cache.get(size, inset, math.max(0.0, radius - inset));
+    if (entry == null) return;
+    final (path, metric) = entry;
 
     // 完整底轨
     canvas.drawPath(
@@ -220,7 +256,6 @@ class _BorderProgressPainter extends CustomPainter {
         ..color = trackColor,
     );
 
-    final metric = metrics.first;
     final total = metric.length;
     final fgPaint = Paint()
       ..style = PaintingStyle.stroke
@@ -256,7 +291,8 @@ class _BorderProgressPainter extends CustomPainter {
       old.radius != radius ||
       old.strokeWidth != strokeWidth ||
       old.trackColor != trackColor ||
-      old.progressColor != progressColor;
+      old.progressColor != progressColor ||
+      old.cache != cache;
 }
 
 class _ShimmerVeilPainter extends CustomPainter {

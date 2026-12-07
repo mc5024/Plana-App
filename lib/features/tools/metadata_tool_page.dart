@@ -1,8 +1,10 @@
-import 'dart:typed_data';
+import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
@@ -17,10 +19,10 @@ import '../../core/ui/expressive/button_group.dart';
 import '../../core/ui/expressive/empty_art.dart';
 
 class _Item {
-  _Item({required this.name, required this.bytes, this.meta});
+  _Item({required this.name, required this.file, this.meta});
 
   final String name;
-  final Uint8List bytes;
+  final File file;
   final ImageMetadata? meta;
   bool selected = false;
 
@@ -41,6 +43,8 @@ class MetadataToolView extends ConsumerStatefulWidget {
 class _MetadataToolViewState extends ConsumerState<MetadataToolView> {
   final List<_Item> _items = [];
   final _customPrompt = TextEditingController();
+  Directory? _tempDir;
+  int _nextFileId = 0;
   _BatchMode _mode = _BatchMode.clean;
   bool _loading = false;
   bool _processing = false;
@@ -49,21 +53,40 @@ class _MetadataToolViewState extends ConsumerState<MetadataToolView> {
   @override
   void dispose() {
     _customPrompt.dispose();
+    final dir = _tempDir;
+    if (dir != null) {
+      unawaited(dir.delete(recursive: true).catchError((_) => dir));
+    }
     super.dispose();
   }
 
+  Future<Directory> _ensureTempDir() async {
+    final existing = _tempDir;
+    if (existing != null) return existing;
+    final base = await getTemporaryDirectory();
+    final dir = Directory(
+      '${base.path}/meta_tool_${DateTime.now().microsecondsSinceEpoch}',
+    );
+    await dir.create(recursive: true);
+    _tempDir = dir;
+    return dir;
+  }
+
   Future<void> _pick() async {
-    final files = await pickImageFiles(context);
+    final files = await pickImageFiles(context, max: 30);
     if (files.isEmpty || !mounted) return;
     setState(() {
       _loading = true;
       _progress = (0, files.length);
     });
+    final dir = await _ensureTempDir();
     for (var i = 0; i < files.length; i++) {
       try {
         final bytes = files[i].bytes;
         final meta = await extractImageMetadata(bytes);
-        _items.add(_Item(name: files[i].name, bytes: bytes, meta: meta));
+        final file = File('${dir.path}/${_nextFileId++}.bin');
+        await file.writeAsBytes(bytes);
+        _items.add(_Item(name: files[i].name, file: file, meta: meta));
       } catch (_) {}
       if (!mounted) return;
       setState(() => _progress = (i + 1, files.length));
@@ -106,10 +129,11 @@ class _MetadataToolViewState extends ConsumerState<MetadataToolView> {
     var saved = 0, failed = 0;
     for (var i = 0; i < sel.length; i++) {
       try {
+        final bytes = await sel[i].file.readAsBytes();
         final out = _mode == _BatchMode.clean
-            ? await cleanImagePng(sel[i].bytes)
+            ? await cleanImagePng(bytes)
             : await writeCustomMetadataPng(
-                sel[i].bytes,
+                bytes,
                 _customPrompt.text.trim(),
               );
         final suffix = _mode == _BatchMode.clean ? '_clean' : '_custom';
@@ -239,28 +263,38 @@ class _MetadataToolViewState extends ConsumerState<MetadataToolView> {
     );
   }
 
+  Future<void> _openDetail(_Item f) async {
+    if (f.meta == null) {
+      await Navigator.of(context).push(sharedAxisRoute(_NoMetaPage(item: f)));
+      return;
+    }
+    try {
+      final bytes = await f.file.readAsBytes();
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        sharedAxisRoute(
+          MetadataDetailPage(
+            meta: f.meta!,
+            bytes: bytes,
+            fileName: f.name,
+            standalone: true,
+          ),
+        ),
+      );
+    } catch (_) {}
+  }
+
   Widget _thumb(ColorScheme scheme, _Item f) {
     return InkWell(
-      onTap: () => Navigator.of(context).push(
-        sharedAxisRoute(
-          f.meta == null
-              ? _NoMetaPage(item: f)
-              : MetadataDetailPage(
-                  meta: f.meta!,
-                  bytes: f.bytes,
-                  fileName: f.name,
-                  standalone: true,
-                ),
-        ),
-      ),
+      onTap: () => _openDetail(f),
       borderRadius: BorderRadius.circular(12),
       child: Stack(
         fit: StackFit.expand,
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(12),
-            child: Image.memory(
-              f.bytes,
+            child: Image.file(
+              f.file,
               fit: BoxFit.cover,
               cacheWidth: 256,
               errorBuilder: (_, _, _) => ColoredBox(
@@ -423,7 +457,14 @@ class _NoMetaPage extends StatelessWidget {
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(14),
-            child: Image.memory(item.bytes, fit: BoxFit.contain),
+            child: Image.file(
+              item.file,
+              fit: BoxFit.contain,
+              cacheWidth:
+                  ((MediaQuery.sizeOf(context).width - 28).clamp(64.0, 2048.0) *
+                          MediaQuery.devicePixelRatioOf(context))
+                      .round(),
+            ),
           ),
           const SizedBox(height: 14),
           Text(

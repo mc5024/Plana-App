@@ -214,13 +214,17 @@ class _MeterPainter extends CustomPainter {
 }
 
 /// 一行字按当前字号缩放排出来有多宽(顶栏据此算各段要多少地方)。
-double topBarTextWidth(BuildContext context, String text, TextStyle style) =>
-    (TextPainter(
-      text: TextSpan(text: text, style: style),
-      textDirection: TextDirection.ltr,
-      textScaler: MediaQuery.textScalerOf(context),
-      maxLines: 1,
-    )..layout()).width;
+double topBarTextWidth(BuildContext context, String text, TextStyle style) {
+  final tp = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: TextDirection.ltr,
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: 1,
+  )..layout();
+  final w = tp.width;
+  tp.dispose();
+  return w;
+}
 
 /// 读数还没到时占数值位的刷新图标（与点数弹层的刷新按钮同一枚）。
 /// 拉取中持续转圈；停下时转完手上这一圈再停，不歪在半截。

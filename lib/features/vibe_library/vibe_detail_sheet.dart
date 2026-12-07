@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -95,12 +95,14 @@ class _VibeDetailSheetState extends ConsumerState<VibeDetailSheet> {
   }
 
   Future<void> _export(VibeEntry e) async {
+    File? tmp;
     try {
-      final text = await ref.read(vibeLibraryProvider.notifier).exportText(e);
       final safe = e.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final path = await saveBytesAs(
+      tmp = await ref.read(vibeLibraryProvider.notifier).exportToTempFile([e]);
+      final path = await saveFileAs(
+        tmp,
         fileName: '$safe.naiv4vibe',
-        bytes: utf8.encode(text),
+        mime: 'application/octet-stream',
       );
       if (path != null && mounted) {
         hintSnack(
@@ -117,6 +119,10 @@ class _VibeDetailSheetState extends ConsumerState<VibeDetailSheet> {
           icon: Icons.error_outline,
         );
       }
+    } finally {
+      try {
+        await tmp?.delete();
+      } catch (_) {}
     }
   }
 
@@ -134,7 +140,10 @@ class _VibeDetailSheetState extends ConsumerState<VibeDetailSheet> {
     if (mounted) Navigator.pop(context);
   }
 
+  bool _adding = false;
+
   Future<void> _addToGenerate(VibeEntry e) async {
+    if (_adding) return;
     final gen = ref.read(generateProvider);
     final dup = gen.vibes.any(
       (v) =>
@@ -149,36 +158,52 @@ class _VibeDetailSheetState extends ConsumerState<VibeDetailSheet> {
       );
       return;
     }
-    final data = await ref
-        .read(vibeLibraryProvider.notifier)
-        .loadForGenerate(e);
-    if (!mounted) return;
-    if (data == null) {
-      hintSnack(context, context.l10n.cantReadVibe, icon: Icons.error_outline);
-      return;
-    }
-    final id = ref
-        .read(generateProvider.notifier)
-        .addVibe(
-          image: data.image,
-          name: e.name,
-          imageHash: data.imageHash,
-          strength: _strength ?? e.defaultStrength ?? 0.6,
-          infoExtracted: data.image != null
-              ? (_ie ?? e.defaultInfoExtracted ?? 1.0)
-              : data.fixedInfoExtracted,
-          encodedByModel: data.encodedByModel,
-          sourceId: e.id,
-        );
-    if (id.isEmpty) {
-      hintSnack(
-        context,
-        context.l10n.vibeNoImageOrEncoding,
-        icon: Icons.error_outline,
+    _adding = true;
+    try {
+      final data = await ref
+          .read(vibeLibraryProvider.notifier)
+          .loadForGenerate(e);
+      if (!mounted) return;
+      final latestGen = ref.read(generateProvider);
+      final latestDup = latestGen.vibes.any(
+        (v) =>
+            (e.id == v.sourceId) ||
+            (v.imageHash != null && v.imageHash == e.imageHash),
       );
-      return;
+      if (latestDup) return;
+      if (data == null) {
+        hintSnack(
+          context,
+          context.l10n.cantReadVibe,
+          icon: Icons.error_outline,
+        );
+        return;
+      }
+      final id = ref
+          .read(generateProvider.notifier)
+          .addVibe(
+            image: data.image,
+            name: e.name,
+            imageHash: data.imageHash,
+            strength: _strength ?? e.defaultStrength ?? 0.6,
+            infoExtracted: data.image != null
+                ? (_ie ?? e.defaultInfoExtracted ?? 1.0)
+                : data.fixedInfoExtracted,
+            encodedByModel: data.encodedByModel,
+            sourceId: e.id,
+          );
+      if (id.isEmpty) {
+        hintSnack(
+          context,
+          context.l10n.vibeNoImageOrEncoding,
+          icon: Icons.error_outline,
+        );
+        return;
+      }
+      if (mounted) Navigator.pop(context, true);
+    } finally {
+      _adding = false;
     }
-    if (mounted) Navigator.pop(context, true);
   }
 
   @override
@@ -334,7 +359,12 @@ class _VibeDetailSheetState extends ConsumerState<VibeDetailSheet> {
                 ),
               );
             }
-            return Image.memory(bytes, fit: BoxFit.contain);
+            return Image.memory(
+              bytes,
+              fit: BoxFit.contain,
+              cacheHeight:
+                  (240 * MediaQuery.devicePixelRatioOf(context)).round(),
+            );
           },
         ),
       ),

@@ -787,16 +787,20 @@ class RefDetailHeader extends StatelessWidget {
 }
 
 /// 一行字按当前字号排出来有多宽(判一行放不放得下用)。
-double measureText(BuildContext context, String text, TextStyle style) =>
-    (TextPainter(
-      text: TextSpan(
-        text: text,
-        style: DefaultTextStyle.of(context).style.merge(style),
-      ),
-      textDirection: TextDirection.ltr,
-      textScaler: MediaQuery.textScalerOf(context),
-      maxLines: 1,
-    )..layout()).width;
+double measureText(BuildContext context, String text, TextStyle style) {
+  final tp = TextPainter(
+    text: TextSpan(
+      text: text,
+      style: DefaultTextStyle.of(context).style.merge(style),
+    ),
+    textDirection: TextDirection.ltr,
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: 1,
+  )..layout();
+  final w = tp.width;
+  tp.dispose();
+  return w;
+}
 
 /// 虚线圆角边框
 class DashedBorderPainter extends CustomPainter {

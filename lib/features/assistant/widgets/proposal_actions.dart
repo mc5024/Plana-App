@@ -21,6 +21,8 @@ import '../../../core/net/anlas_provider.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../generate/cost.dart';
+import '../../generate/gen_modules.dart' show genModulesProvider;
+import '../../generate/generate_state.dart' show generateProvider;
 import '../../generate/vibe_encoder.dart';
 import '../../generate/widgets/bottom_action_bar.dart' show CostPill;
 import '../../generate/widgets/common.dart'
@@ -54,12 +56,18 @@ class ProposalActions extends ConsumerWidget {
   bool get _live => msg.change == null || msg.change!.undone;
 
   void _import(BuildContext context, WidgetRef ref) {
-    if (!ref
-        .read(assistantProvider.notifier)
-        .applyProposal(msg.id, frame: frame)) {
-      return;
+    final n = ref.read(assistantProvider.notifier);
+    if (!n.applyProposal(msg.id, frame: frame)) return;
+    final trunc = n.proposalCharTruncation(msg.id, frame: frame);
+    if (trunc.dropped > 0) {
+      hintSnack(
+        context,
+        context.l10n.modelCharCapTruncated(trunc.cap, trunc.dropped),
+        icon: Icons.info_outline,
+      );
+    } else {
+      hintSnack(context, context.l10n.writtenToCreate, icon: Icons.check);
     }
-    hintSnack(context, context.l10n.writtenToCreate, icon: Icons.check);
     onDone?.call();
   }
 
@@ -95,6 +103,18 @@ class ProposalActions extends ConsumerWidget {
   /// 这一版要花多少点。与吸底栏那颗按钮同一套算法(含 Vibe 编码费单列),
   /// 免得同一份状态在两处报出两个数。助手不产重绘,所以不走 inpaint 那条公式。
   int _cost(WidgetRef ref) {
+    ref.watch(
+      generateProvider.select(
+        (g) => (
+          g.params.model,
+          g.params.width,
+          g.params.height,
+          g.params.steps,
+          g.vibes,
+        ),
+      ),
+    );
+    ref.watch(genModulesProvider);
     final sent = ref
         .read(assistantProvider.notifier)
         .previewSendState(msg.id, frame: frame);

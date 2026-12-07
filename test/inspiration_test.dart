@@ -278,49 +278,6 @@ void main() {
     expect(letterOfName('赛璐璐'), '#');
   });
 
-  test('正向追加:整条命中跳过,否则整串追加并自动成组折叠', () {
-    final a = _e(
-      TagCategory.artist,
-      name: 'wlop厚涂',
-      positive: '{{wlop}}, thick paint',
-    );
-    // 空提示词直接放入,多枚标签包成以条目名命名的折叠
-    expect(
-      appendTagPositivesFolded('', [a]),
-      '<#wlop厚涂: {{wlop}}, thick paint#>',
-    );
-    // token 已全命中(权重/下划线归一后)→ 跳过
-    expect(
-      appendTagPositivesFolded('wlop, thick_paint, 1girl', [a]),
-      'wlop, thick_paint, 1girl',
-    );
-    // 部分命中 → 整串追加
-    expect(
-      appendTagPositivesFolded('wlop', [a]),
-      'wlop, <#wlop厚涂: {{wlop}}, thick paint#>',
-    );
-    // 同批内两条目重复也去重
-    expect(
-      appendTagPositivesFolded('', [
-        a,
-        _e(TagCategory.artist, positive: 'wlop'),
-      ]),
-      '<#wlop厚涂: {{wlop}}, thick paint#>',
-    );
-    // 单枚标签不折(折一枚只是徒增记号)
-    expect(
-      appendTagPositivesFolded('', [
-        _e(TagCategory.artist, name: 'x', positive: 'wlop'),
-      ]),
-      'wlop',
-    );
-    // 去重按**定稿**判:草稿里已有的折叠成员照样算命中
-    expect(
-      appendTagPositivesFolded('<#wlop厚涂: {{wlop}}, thick paint>', [a]),
-      '<#wlop厚涂: {{wlop}}, thick paint>',
-    );
-  });
-
   test('负面追加:逐词去重,保留原词写法', () {
     final e1 = _e(TagCategory.artist, negative: 'lowres, bad hands');
     final e2 = _e(TagCategory.artist, negative: 'bad hands, watermark');

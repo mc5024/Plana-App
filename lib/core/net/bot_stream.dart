@@ -310,6 +310,8 @@ Future<List<Uint8List>> streamBotTask({
   // WS 一断立刻回到 2.5s,兜底能力不变。
   var lastPollAt = 0;
   var polling = false; // 上一轮还没回来(弱网下一轮要十几秒)就不再叠一轮
+  var emptyCompletedPolls = 0;
+  const maxEmptyCompletedPolls = 3;
   final poll = Timer.periodic(const Duration(milliseconds: 2500), (_) async {
     if (completer.isCompleted || polling) return;
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -330,9 +332,14 @@ Future<List<Uint8List>> streamBotTask({
       warn(t.warning);
       if (t.completed) {
         if (t.urls.isNotEmpty) {
+          emptyCompletedPolls = 0;
           await done(t.urls);
         } else {
-          logi('[bot] $taskId poll completed 但 result 无图');
+          emptyCompletedPolls++;
+          logi('[bot] $taskId poll completed 但 result 无图 ($emptyCompletedPolls)');
+          if (emptyCompletedPolls >= maxEmptyCompletedPolls) {
+            fail(BackendException('生成完成但未返回图片结果'));
+          }
         }
       } else if (t.failed) {
         fail(BackendException(t.error ?? '生成失败'));

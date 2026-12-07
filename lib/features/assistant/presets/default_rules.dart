@@ -1,6 +1,7 @@
 /// 默认规则(Nyako):包里内置的那份是唯一来源(`assets/prompts/nai45.json` / `nai5.json`)。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart' show rootBundle;
@@ -49,10 +50,17 @@ class DefaultRules {
 
 final _cache = <RulesFamily, Future<DefaultRules>>{};
 
-/// 包里内置的那份。读一次缓存住。
-Future<DefaultRules> bundledDefaultRules(RulesFamily f) =>
-    _cache[f] ??= () async {
-      final raw = await rootBundle.loadString('assets/prompts/${f.name}.json');
+/// 包里内置的那份。读一次缓存住,失败时清除缓存以便后续重试。
+Future<DefaultRules> bundledDefaultRules(RulesFamily f) {
+  final hit = _cache[f];
+  if (hit != null) return hit;
+  late final Future<DefaultRules> fut;
+  fut = () async {
+    try {
+      final raw = await rootBundle.loadString(
+        'assets/prompts/${f.name}.json',
+        cache: false,
+      );
       return DefaultRules.fromJson(jsonDecode(raw), f) ??
           DefaultRules(
             name: kDefaultRulesName,
@@ -60,7 +68,14 @@ Future<DefaultRules> bundledDefaultRules(RulesFamily f) =>
             version: defaultRulesVersionOf(f),
             rules: const [],
           );
-    }();
+    } catch (_) {
+      if (identical(_cache[f], fut)) unawaited(_cache.remove(f));
+      rethrow;
+    }
+  }();
+  _cache[f] = fut;
+  return fut;
+}
 
 /// 只要规则内容的简写。
 Future<List<PresetRule>> bundledRules(RulesFamily f) async =>

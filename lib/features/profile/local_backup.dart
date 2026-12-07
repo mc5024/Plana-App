@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -18,6 +19,11 @@ import '../vibe_library/vibe_library.dart';
 const kLocalBackupIdentifier = 'plana-app-backup';
 const kLocalBackupVersion = 1;
 
+const kMaxManifestBytes = 2 * 1024 * 1024;
+const kMaxInspirationBytes = 64 * 1024 * 1024;
+const kMaxPreviewBytes = 64 * 1024 * 1024;
+const kMaxVibeBytes = 64 * 1024 * 1024;
+
 /// 本地备份包(zip,一律不压缩:预览是 PNG / JPG,vibe 里也大多是 base64 的图):
 /// ```
 /// manifest.json         {identifier, version, createdAt, inspiration?: 条数, vibes?: 条数}
@@ -29,13 +35,73 @@ const kLocalBackupVersion = 1;
 /// 从包里取,没有的(打包时就只在云端)按云端预览去取。
 final localBackupProvider = Provider<LocalBackup>(LocalBackup.new);
 
-/// 打开的备份包:目录和清单读进内存,条目内容用到时才从文件里读。
-class LocalBackupFile {
-  LocalBackupFile._(this._input, this._zip, this.manifest);
+/// 带字节上限的内存输出流，流式解压超出阈值时立即中止。
+class _BoundedOutputMemoryStream extends OutputMemoryStream {
+  _BoundedOutputMemoryStream(this.maxBytes, {super.size});
 
-  final InputFileStream _input;
-  final Archive _zip;
+  final int maxBytes;
+
+  void _check(int add) {
+    if (length + add > maxBytes) {
+      throw const FormatException('备份条目超出允许大小上限');
+    }
+  }
+
+  @override
+  void writeByte(int value) {
+    _check(1);
+    super.writeByte(value);
+  }
+
+  @override
+  void writeBytes(List<int> bytes, {int? length}) {
+    _check(length ?? bytes.length);
+    super.writeBytes(bytes, length: length);
+  }
+
+  @override
+  void writeStream(InputStream stream) {
+    _check(stream.length);
+    super.writeStream(stream);
+  }
+}
+
+/// 读取单个 zip 条目字节且不缓存在 ArchiveFile._content 中，同时限制最大解压字节数。
+Uint8List _extractEntryUncached(ArchiveFile f, {required int maxBytes}) {
+  if (f.size > maxBytes) {
+    throw const FormatException('备份条目超出允许大小上限');
+  }
+  final initSize = f.size > 0
+      ? (f.size < 256 * 1024 ? f.size : 256 * 1024)
+      : null;
+  final out = _BoundedOutputMemoryStream(maxBytes, size: initSize);
+  f.writeContent(out, freeMemory: true);
+  return out.getBytes();
+}
+
+Uint8List _verifyPreviewSha(String sha, Uint8List bytes) {
+  final actual = sha256.convert(bytes).toString();
+  if (actual != sha.toLowerCase()) {
+    throw const FormatException('备份中的预览图校验失败');
+  }
+  return bytes;
+}
+
+/// 打开的备份包:目录和清单读进内存,条目内容按需流式读取且不驻留缓存。
+class LocalBackupFile {
+  LocalBackupFile._(
+    this._input,
+    this._zip,
+    this._worker, {
+    required this.manifest,
+    required this.vibeFileCount,
+  });
+
+  final InputFileStream? _input;
+  final Archive? _zip;
+  final _ZipReaderWorker? _worker;
   final Map<String, dynamic> manifest;
+  final int vibeFileCount;
 
   /// 文件头是 zip 才可能是备份包。
   static Future<bool> isZip(String path) async {
@@ -56,21 +122,39 @@ class LocalBackupFile {
     }
   }
 
+  static Map<String, dynamic> _parseManifest(Archive zip) {
+    final m = zip.findFile('manifest.json');
+    final j = m == null
+        ? null
+        : jsonDecode(
+            utf8.decode(_extractEntryUncached(m, maxBytes: kMaxManifestBytes)),
+          );
+    if (j is! Map<String, dynamic> ||
+        j['identifier'] != kLocalBackupIdentifier) {
+      throw const FormatException('不是 Plana 的备份文件');
+    }
+    if (j['version'] != kLocalBackupVersion) {
+      throw FormatException('不支持的备份版本:${j['version']}');
+    }
+    return j;
+  }
+
   /// 不是本 App 的备份包抛 [FormatException],消息可直接给用户看。
   static LocalBackupFile open(String path) {
     final input = InputFileStream(path);
     try {
       final zip = ZipDecoder().decodeStream(input);
-      final m = zip.findFile('manifest.json');
-      final j = m == null ? null : jsonDecode(utf8.decode(m.content));
-      if (j is! Map<String, dynamic> ||
-          j['identifier'] != kLocalBackupIdentifier) {
-        throw const FormatException('不是 Plana 的备份文件');
-      }
-      if (j['version'] != kLocalBackupVersion) {
-        throw FormatException('不支持的备份版本:${j['version']}');
-      }
-      return LocalBackupFile._(input, zip, j);
+      final j = _parseManifest(zip);
+      final vibeN = zip.files
+          .where((f) => f.isFile && f.name.startsWith('vibes/'))
+          .length;
+      return LocalBackupFile._(
+        input,
+        zip,
+        null,
+        manifest: j,
+        vibeFileCount: vibeN,
+      );
     } on FormatException {
       input.closeSync();
       rethrow;
@@ -80,24 +164,268 @@ class LocalBackupFile {
     }
   }
 
+  /// 在后台 isolate 打开备份包,后续异步读取均在 worker 内执行,不阻塞 UI 线程。
+  static Future<LocalBackupFile> openAsync(String path) async {
+    final worker = await _ZipReaderWorker.open(path);
+    return LocalBackupFile._(
+      null,
+      null,
+      worker,
+      manifest: worker.manifest,
+      vibeFileCount: worker.vibeFileCount,
+    );
+  }
+
   int get inspirationCount => (manifest['inspiration'] as num?)?.toInt() ?? 0;
   int get vibeCount => (manifest['vibes'] as num?)?.toInt() ?? 0;
 
   Map<String, dynamic>? inspiration() {
-    final f = _zip.findFile('inspiration.json');
+    final f = _zip?.findFile('inspiration.json');
     if (f == null) return null;
-    final j = jsonDecode(utf8.decode(f.content));
+    final j = jsonDecode(
+      utf8.decode(_extractEntryUncached(f, maxBytes: kMaxInspirationBytes)),
+    );
     return j is Map<String, dynamic> ? j : null;
   }
 
-  Uint8List? preview(String sha) => _zip.findFile('previews/$sha')?.content;
+  Future<Map<String, dynamic>?> readInspiration() async {
+    final w = _worker;
+    if (w != null) return w.readInspiration();
+    return inspiration();
+  }
+
+  Uint8List? preview(String sha) {
+    final f = _zip?.findFile('previews/$sha');
+    if (f == null) return null;
+    return _verifyPreviewSha(
+      sha,
+      _extractEntryUncached(f, maxBytes: kMaxPreviewBytes),
+    );
+  }
+
+  Future<Uint8List?> readPreview(String sha) async {
+    final w = _worker;
+    if (w != null) return w.readPreview(sha);
+    return preview(sha);
+  }
 
   List<ArchiveFile> vibeFiles() => [
-    for (final f in _zip.files)
+    for (final f in _zip?.files ?? const <ArchiveFile>[])
       if (f.isFile && f.name.startsWith('vibes/')) f,
   ];
 
-  Future<void> close() => _input.close();
+  Future<Uint8List?> readVibeAt(int index) async {
+    final w = _worker;
+    if (w != null) return w.readVibeAt(index);
+    final files = vibeFiles();
+    if (index < 0 || index >= files.length) return null;
+    return _extractEntryUncached(files[index], maxBytes: kMaxVibeBytes);
+  }
+
+  Future<void> close() async {
+    await _worker?.close();
+    await _input?.close();
+  }
+}
+
+/// 后台 isolate 中的 ZIP 读取器:仅保留目录句柄,按需读取单个条目并释放内存。
+class _ZipReaderWorker {
+  _ZipReaderWorker._(
+    this._recv,
+    this._isolate,
+    this._send,
+    this.manifest,
+    this.vibeFileCount,
+  );
+
+  final ReceivePort _recv;
+  final Isolate _isolate;
+  final SendPort _send;
+  final Map<String, dynamic> manifest;
+  final int vibeFileCount;
+  final _pending = <int, Completer<Object?>>{};
+  int _nextId = 1;
+  bool _closed = false;
+
+  static Future<_ZipReaderWorker> open(String path) async {
+    final recv = ReceivePort();
+    final ready = Completer<(SendPort, Map<String, dynamic>, int)>();
+    _ZipReaderWorker? worker;
+    recv.listen((msg) {
+      if (msg is (SendPort, Map<String, dynamic>, int)) {
+        if (!ready.isCompleted) ready.complete(msg);
+        return;
+      }
+      if (msg case ('err', final String message)) {
+        if (!ready.isCompleted) {
+          ready.completeError(FormatException(message));
+        }
+        return;
+      }
+      if (msg == null) {
+        if (!ready.isCompleted) {
+          ready.completeError(const FormatException('备份文件损坏或不完整'));
+        }
+        worker?._failAll(closed: worker._closed);
+        return;
+      }
+      if (msg case (final int id, 'err', final String message)) {
+        final c = worker?._pending.remove(id);
+        if (c != null && !c.isCompleted) {
+          c.completeError(FormatException(message));
+        }
+        return;
+      }
+      if (msg is (int, Object?)) {
+        final (id, payload) = msg;
+        final c = worker?._pending.remove(id);
+        if (c != null && !c.isCompleted) {
+          c.complete(
+            payload is TransferableTypedData
+                ? payload.materialize().asUint8List()
+                : payload,
+          );
+        }
+      }
+    });
+    final iso = await Isolate.spawn(
+      _zipReaderMain,
+      (recv.sendPort, path),
+      onExit: recv.sendPort,
+    );
+    try {
+      final (send, manifest, vibeN) = await ready.future;
+      worker = _ZipReaderWorker._(recv, iso, send, manifest, vibeN);
+      return worker;
+    } catch (_) {
+      recv.close();
+      iso.kill(priority: Isolate.immediate);
+      rethrow;
+    }
+  }
+
+  Future<Object?> _call(String op, [Object? arg]) {
+    if (_closed) return Future.value(null);
+    final id = _nextId++;
+    final c = Completer<Object?>();
+    _pending[id] = c;
+    _send.send((id, op, arg));
+    return c.future;
+  }
+
+  Future<Map<String, dynamic>?> readInspiration() async {
+    final res = await _call('insp');
+    return res is Map<String, dynamic> ? res : null;
+  }
+
+  Future<Uint8List?> readPreview(String sha) async {
+    final res = await _call('preview', sha);
+    return res is Uint8List ? res : null;
+  }
+
+  Future<Uint8List?> readVibeAt(int index) async {
+    final res = await _call('vibe', index);
+    return res is Uint8List ? res : null;
+  }
+
+  void _failAll({required bool closed}) {
+    for (final c in _pending.values) {
+      if (c.isCompleted) continue;
+      if (closed) {
+        c.complete(null);
+      } else {
+        c.completeError(const FormatException('备份读取意外中断'));
+      }
+    }
+    _pending.clear();
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    _send.send(null);
+    _recv.close();
+    _failAll(closed: true);
+    _isolate.kill(priority: Isolate.immediate);
+  }
+}
+
+void _zipReaderMain((SendPort, String) init) {
+  final (mainPort, path) = init;
+  final input = InputFileStream(path);
+  final Archive zip;
+  final Map<String, dynamic> manifest;
+  try {
+    zip = ZipDecoder().decodeStream(input);
+    manifest = LocalBackupFile._parseManifest(zip);
+  } on FormatException catch (e) {
+    input.closeSync();
+    mainPort.send(('err', e.message));
+    return;
+  } catch (_) {
+    input.closeSync();
+    mainPort.send(('err', '备份文件损坏或不完整'));
+    return;
+  }
+  final vibes = [
+    for (final f in zip.files)
+      if (f.isFile && f.name.startsWith('vibes/')) f,
+  ];
+  final inbox = ReceivePort();
+  inbox.listen((msg) {
+    if (msg == null) {
+      inbox.close();
+      input.closeSync();
+      return;
+    }
+    if (msg is (int, String, Object?)) {
+      final (id, op, arg) = msg;
+      try {
+        switch (op) {
+          case 'insp':
+            final f = zip.findFile('inspiration.json');
+            if (f == null) {
+              mainPort.send((id, null));
+            } else {
+              final j = jsonDecode(
+                utf8.decode(
+                  _extractEntryUncached(f, maxBytes: kMaxInspirationBytes),
+                ),
+              );
+              mainPort.send((id, j is Map<String, dynamic> ? j : null));
+            }
+          case 'preview':
+            final sha = arg as String;
+            final f = zip.findFile('previews/$sha');
+            if (f == null) {
+              mainPort.send((id, null));
+            } else {
+              final bytes = _verifyPreviewSha(
+                sha,
+                _extractEntryUncached(f, maxBytes: kMaxPreviewBytes),
+              );
+              mainPort.send((id, TransferableTypedData.fromList([bytes])));
+            }
+          case 'vibe':
+            final idx = arg as int;
+            if (idx < 0 || idx >= vibes.length) {
+              mainPort.send((id, null));
+            } else {
+              final bytes = _extractEntryUncached(
+                vibes[idx],
+                maxBytes: kMaxVibeBytes,
+              );
+              mainPort.send((id, TransferableTypedData.fromList([bytes])));
+            }
+        }
+      } on FormatException catch (e) {
+        mainPort.send((id, 'err', e.message));
+      } catch (e) {
+        mainPort.send((id, 'err', '$e'));
+      }
+    }
+  });
+  mainPort.send((inbox.sendPort, manifest, vibes.length));
 }
 
 class LocalBackup {
@@ -222,13 +550,14 @@ class LocalBackup {
   >
   importInspiration(
     LocalBackupFile file, {
+    Map<String, dynamic>? preloaded,
     void Function(String label, int done, int total)? onProgress,
-  }) {
-    final j = file.inspiration();
+  }) async {
+    final j = preloaded ?? await file.readInspiration();
     if (j == null) throw const FormatException('备份里没有灵感库');
     return mergeInspiration(
       j,
-      source: file.preview,
+      source: file.readPreview,
       label: '导入预览',
       onProgress: onProgress,
     );
@@ -276,41 +605,52 @@ class LocalBackup {
     return (stat: stat, favoritesAdded: added);
   }
 
-  /// Vibe 并入本机(同 id 覆盖)。→ 条数
-  Future<int> importVibes(
+  /// Vibe 并入本机(同 id 覆盖)。→ (导入条数, 失败条数)
+  Future<({int imported, int failed})> importVibes(
     LocalBackupFile file, {
     void Function(String label, int done, int total)? onProgress,
   }) {
-    final files = file.vibeFiles();
     return importVibeBlobs(
-      files.length,
-      (i) async => files[i].content,
+      file.vibeFileCount,
+      file.readVibeAt,
       label: '导入 Vibe',
       onProgress: onProgress,
     );
   }
 
   /// Vibe 并入本机(同 id 覆盖),[read] 取第 i 条的 .naiv4vibe 内容(null = 没有)。
-  /// 分批落库,别把整包 vibe 同时摊在内存里。→ 条数
-  Future<int> importVibeBlobs(
+  /// 分批落库，累计读取与解析失败数，暂缓容量上限裁剪。
+  Future<({int imported, int failed})> importVibeBlobs(
     int count,
     Future<Uint8List?> Function(int i) read, {
     required String label,
     void Function(String label, int done, int total)? onProgress,
   }) async {
     final lib = ref.read(vibeLibraryProvider.notifier);
-    var n = 0;
+    var imported = 0;
+    var failed = 0;
     for (var i = 0; i < count; i += 20) {
       final files = <Uint8List>[];
       for (var k = i; k < count && k < i + 20; k++) {
-        final bytes = await read(k);
+        Uint8List? bytes;
+        try {
+          bytes = await read(k);
+        } catch (_) {
+          bytes = null;
+        }
         onProgress?.call(label, k + 1, count);
-        if (bytes != null) files.add(bytes);
+        if (bytes != null) {
+          files.add(bytes);
+        } else {
+          failed++;
+        }
       }
-      // 解析与落盘都在后台;坏的那条跳过
-      n += (await lib.importVibeFiles(files)).length;
+      if (files.isEmpty) continue;
+      final got = (await lib.importVibeFiles(files, applyCap: false)).length;
+      imported += got;
+      failed += files.length - got;
     }
-    return n;
+    return (imported: imported, failed: failed);
   }
 }
 

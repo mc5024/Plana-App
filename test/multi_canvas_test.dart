@@ -1692,7 +1692,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 空着:只有按钮,创作页的参数一项都不摆出来
-    final import = find.widgetWithText(OutlinedButton, '导入创作页');
+    final import = find.widgetWithText(FilledButton, '导入创作页');
     expect(import, findsOneWidget);
     for (final t in ['模型', '步数', '37', '6.5', '清除']) {
       expect(find.text(t), findsNothing);
@@ -1707,13 +1707,73 @@ void main() {
     for (final t in ['模型', 'NAI 4.5 Full', '步数', '37', 'CFG', '6.5']) {
       expect(find.text(t), findsOneWidget);
     }
-    final clear = find.widgetWithText(OutlinedButton, '清除');
+    final clear = find.widgetWithText(FilledButton, '清除');
     expect(tester.getSize(clear).height, greaterThanOrEqualTo(40));
 
     await tester.tap(clear);
     await tester.pumpAndSettle();
     expect(find.text('步数'), findsNothing);
     expect(import, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('灵感新建页「导入创作页」支持多选分区与角色并自动合并正负向', (tester) async {
+    widgetCase = true;
+    tester.view.physicalSize = const Size(420, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final scoped = ProviderContainer(
+      parent: c,
+      overrides: [tagLibraryProvider.overrideWith(_EmptyLibrary.new)],
+    );
+    addTearDown(scoped.dispose);
+    gen.setPrompts(positive: 'masterpiece,', negative: 'lowres,');
+    gen.addPromptSection(
+      positive: 'watercolor, soft light',
+      negative: '3d',
+    );
+    gen.addNamedCharactersFrom([
+      (
+        name: '普拉娜',
+        positive: '1girl, white hair',
+        negative: 'bad hands',
+        avatar: null,
+        source: null,
+      ),
+    ]);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: scoped,
+        child: MaterialApp(
+          theme: AppTheme.float(Brightness.light),
+          home: const TagEditorPage(cat: TagCategory.scene),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('导入创作页'));
+    await tester.pumpAndSettle();
+    expect(find.text('主体'), findsOneWidget);
+    expect(find.text('分区 1'), findsOneWidget);
+    expect(find.text('普拉娜'), findsOneWidget);
+
+    // 默认预选主体,再勾选「分区 1」和「普拉娜」共 3 项
+    await tester.tap(find.text('分区 1'));
+    await tester.tap(find.text('普拉娜'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('导入 (3)'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('masterpiece, watercolor, soft light, 1girl, white hair'),
+      findsOneWidget,
+    );
+    // 切到负面页查看合并后的负面提示词
+    await tester.tap(find.text('负面'));
+    await tester.pumpAndSettle();
+    expect(find.text('lowres, 3d, bad hands'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

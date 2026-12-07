@@ -1,8 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 
-import '../../core/util/gallery_save.dart';
+import '../../core/store/cache_sweep.dart' show kGallerySaveCacheDir;
 import 'models.dart';
 import 'phone_image_date.dart';
 import 'save_settings.dart';
@@ -42,6 +46,13 @@ String phoneGalleryImageName(ResultImage image) {
 }
 
 int _lastSavedAt = 0;
+int? _cachedAndroidSdk;
+int _tempDirSeq = 0;
+
+@visibleForTesting
+void resetPhoneGallerySaveForTest() {
+  _cachedAndroidSdk = null;
+}
 
 /// 保存时刻，逐张严格递增，批量保存在相册里仍按保存顺序排列。
 int _nextSavedAt() {
@@ -49,9 +60,72 @@ int _nextSavedAt() {
   return _lastSavedAt = now > _lastSavedAt ? now : _lastSavedAt + 1;
 }
 
+Future<int> _androidSdkInt() async {
+  if (_cachedAndroidSdk case final sdk?) return sdk;
+  final sdk = int.tryParse(await PhotoManager.systemVersion()) ?? 0;
+  if (sdk > 0) _cachedAndroidSdk = sdk;
+  return sdk;
+}
+
+/// 创建本次写盘专用的临时目录，写完由调用方清理。
+Future<Directory> createGalleryTempDir([String prefix = 'save']) async {
+  Directory base;
+  try {
+    base = await getTemporaryDirectory();
+  } on MissingPluginException {
+    base = Directory.systemTemp;
+  }
+  final tag =
+      '${prefix}_${DateTime.now().microsecondsSinceEpoch}_${++_tempDirSeq}';
+  final dir = Directory('${base.path}/$kGallerySaveCacheDir/$tag');
+  await dir.create(recursive: true);
+  return dir;
+}
+
+/// 分块异步落盘，避免单次大缓冲拷贝。
+Future<void> writeBytesChunked(File file, Uint8List bytes) async {
+  const chunkSize = 512 * 1024;
+  final raf = await file.open(mode: FileMode.write);
+  try {
+    var pos = 0;
+    while (pos < bytes.length) {
+      final next = pos + chunkSize < bytes.length
+          ? pos + chunkSize
+          : bytes.length;
+      await raf.writeFrom(bytes, pos, next);
+      pos = next;
+    }
+  } finally {
+    await raf.close();
+  }
+}
+
+/// 通过临时文件经 Gal 写入相册，避免大图字节跨越 MethodChannel。
+Future<void> saveImageBytesWithGal(
+  Uint8List bytes, {
+  required String name,
+  required String extension,
+  String? album,
+}) async {
+  if (kIsWeb) {
+    await Gal.putImageBytes(bytes, name: name, album: album);
+    return;
+  }
+  final safeName = name.replaceAll(RegExp(r'[/\\]'), '_');
+  final dir = await createGalleryTempDir('gal');
+  try {
+    final file = File('${dir.path}/$safeName.$extension');
+    await writeBytesChunked(file, bytes);
+    await Gal.putImage(file.path, album: album);
+  } finally {
+    try {
+      await dir.delete(recursive: true);
+    } catch (_) {}
+  }
+}
+
 /// 字节已经经过 processForSave；只补充拍摄日期（保存时刻），不修改像素及
-/// PNG 提示词。日期写进 EXIF，保证系统重新扫描后仍保留。
-/// 旧版 Android / 其他平台沿用 gal 的相册兼容路径。
+/// PNG 提示词。日期写进 EXIF，通过临时文件路径交给原生流式写入 MediaStore。
 /// 调用方先按原逻辑申请保存权限；写入异常直接交回，不能盲目重试而重复存图。
 Future<int> saveProcessedImageToPhone(
   Uint8List bytes, {
@@ -61,33 +135,50 @@ Future<int> saveProcessedImageToPhone(
 }) async {
   final name = phoneGalleryImageName(image);
   final savedAt = _nextSavedAt();
-  final dated = withPhoneCaptureDate(bytes, savedAt, format);
-  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-    final sdk = int.tryParse(await PhotoManager.systemVersion()) ?? 0;
-    if (sdk >= 29) {
-      final filename = '$name.${format.name}';
-      await PhotoManager.editor.saveImage(
-        dated,
-        filename: filename,
-        title: filename,
-        relativePath: album == null ? 'Pictures/' : 'Pictures/$album/',
-        creationDate: DateTime.fromMillisecondsSinceEpoch(savedAt),
-      );
-      return dated.length;
+  if (kIsWeb) {
+    Uint8List dated;
+    try {
+      dated = withPhoneCaptureDate(bytes, savedAt, format);
+    } catch (_) {
+      dated = bytes;
     }
-  }
-  // iOS:Gal 的字节接口把 name 原样落成 originalFilename,系统不补扩展名,相册里
-  // 会是打不开的无后缀文件。改走「带扩展名的临时文件 → 按路径导入」,拿到一致的
-  // plana_….png / .jpg。Android 的 Gal 自己按字节补扩展名,别动它那条兼容路径。
-  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
-    await saveImageBytesToGallery(
-      dated,
-      name: name,
-      extension: format.name,
-      album: album,
-    );
+    await Gal.putImageBytes(dated, name: name, album: album);
     return dated.length;
   }
-  await Gal.putImageBytes(dated, name: name, album: album);
-  return dated.length;
+
+  final filename = '$name.${format.name}';
+  final dir = await createGalleryTempDir();
+  try {
+    final file = File('${dir.path}/$filename');
+    int size;
+    try {
+      size = await writeWithPhoneCaptureDateToFile(
+        bytes,
+        savedAt,
+        format,
+        file,
+      );
+    } catch (_) {
+      await file.writeAsBytes(bytes, flush: true);
+      size = bytes.length;
+    }
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      final sdk = await _androidSdkInt();
+      if (sdk >= 29) {
+        await PhotoManager.editor.saveImageWithPath(
+          file.path,
+          title: filename,
+          relativePath: album == null ? 'Pictures/' : 'Pictures/$album/',
+          creationDate: DateTime.fromMillisecondsSinceEpoch(savedAt),
+        );
+        return size;
+      }
+    }
+    await Gal.putImage(file.path, album: album);
+    return size;
+  } finally {
+    try {
+      await dir.delete(recursive: true);
+    } catch (_) {}
+  }
 }

@@ -369,6 +369,7 @@ class _ActionRail extends ConsumerStatefulWidget {
 
 class _ActionRailState extends ConsumerState<_ActionRail> {
   ResultImage get result => widget.result;
+  final Set<String> _savingIds = {};
 
   /// 收起 = 只留「重新生成」那一颗。四颗次要动作平时顺着右边缘占掉大半屏高,
   /// 挡的正好是竖图的主体;而看图的时候多半一颗都不用点。
@@ -496,6 +497,7 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
                           ? context.l10n.savedLabel
                           : context.l10n.save,
                       icon: result.saved ? Icons.download_done : Icons.download,
+                      busy: _savingIds.contains(result.id),
                       onTap: () => _download(context, ref),
                       onLongPress: () => _openSaveSheet(context, ref),
                     ),
@@ -873,9 +875,14 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
 
   /// 点按保存:按默认保存设置处理后存相册(gal;Android 10+ 免权限走 MediaStore)。
   Future<void> _download(BuildContext context, WidgetRef ref) async {
-    final bytes = await _bytesOf(ref);
-    if (!context.mounted || bytes == null) return;
+    final target = result;
+    if (_savingIds.contains(target.id)) return;
+    setState(() => _savingIds.add(target.id));
     try {
+      final bytes =
+          target.bytes ??
+          await ref.read(appStoresProvider).gallery.readImage(target.id);
+      if (!context.mounted || bytes == null) return;
       final ok = await Gal.hasAccess() || await Gal.requestAccess();
       if (!ok) {
         if (context.mounted) {
@@ -892,10 +899,10 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
       final out = await processForSave(bytes, settings);
       await saveProcessedImageToPhone(
         out,
-        image: result,
+        image: target,
         format: settings.format,
       );
-      gallery.markSaved([result.id]);
+      gallery.markSaved([target.id]);
       if (context.mounted) {
         hintSnack(
           context,
@@ -915,6 +922,8 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
           icon: Icons.error_outline,
         );
       }
+    } finally {
+      if (mounted) setState(() => _savingIds.remove(target.id));
     }
   }
 
@@ -1023,6 +1032,7 @@ class _RailButton extends StatelessWidget {
     this.onHold,
     this.primary = false,
     this.compact = false,
+    this.busy = false,
   });
 
   final String label;
@@ -1034,6 +1044,7 @@ class _RailButton extends StatelessWidget {
   final void Function(bool down)? onHold;
   final bool primary;
   final bool compact;
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -1068,19 +1079,30 @@ class _RailButton extends StatelessWidget {
               child: child,
             ),
             child: InkWell(
-              onTap: onTap,
-              onLongPress: onLongPress,
+              onTap: busy ? null : onTap,
+              onLongPress: busy ? null : onLongPress,
               // 按住类动作走 highlight 回调:onTapDown/Up 收不到「手指划走」,
               // 划出去之后图就一直糊在那儿了。
               onHighlightChanged: onHold,
               child: SizedBox(
                 width: d,
                 height: d,
-                child: Icon(
-                  icon,
-                  size: compact ? 22 : (primary ? 27 : 22),
-                  color: iconColor,
-                ),
+                child: busy
+                    ? Center(
+                        child: SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: iconColor,
+                          ),
+                        ),
+                      )
+                    : Icon(
+                        icon,
+                        size: compact ? 22 : (primary ? 27 : 22),
+                        color: iconColor,
+                      ),
               ),
             ),
           ),
@@ -1760,12 +1782,11 @@ class _UpscalePanelState extends ConsumerState<_UpscalePanel> {
       ),
       onPressed: cost == null || _importing
           ? null
-          : () =>
-                Navigator.of(context).pop<_UpscalePick>((
-                  settings: _s.copyWith(method: _method),
-                  method: _method,
-                  external: _ext,
-                )),
+          : () => Navigator.of(context).pop<_UpscalePick>((
+              settings: _s.copyWith(method: _method),
+              method: _method,
+              external: _ext,
+            )),
       // 整块等比缩,不让任何一段省略号 —— 窄屏 + 四位数点数时两边都装不下。
       child: FittedBox(
         fit: BoxFit.scaleDown,

@@ -14,34 +14,78 @@ import '../runtime/prompt_assets.dart';
 import 'fenced_protocol.dart' show toolFence;
 
 final _drawFence = RegExp(
-  r'```[ \t]*nai_draw[ \t]*\r?\n(.*?)```',
+  r'^[ \t]*```[ \t]*nai_draw[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*\r?$',
+  multiLine: true,
   dotAll: true,
   caseSensitive: false,
 );
 
 /// 只认开标记:分清「没想出图」和「想写围栏但没写完」。
-final _drawOpen = RegExp(r'```[ \t]*nai_draw[ \t]*\r?\n', caseSensitive: false);
+final _drawOpen = RegExp(
+  r'^[ \t]*```[ \t]*nai_draw[ \t]*\r?\n',
+  multiLine: true,
+  caseSensitive: false,
+);
 
 /// 任意围栏。围栏名写错时扫全场,靠字段名认出哪个装着出图块。
 final _anyFence = RegExp(
-  r'```[ \t]*([A-Za-z0-9_-]*)[ \t]*\r?\n(.*?)```',
+  r'^[ \t]*```[ \t]*([A-Za-z0-9_-]*)[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*\r?$',
+  multiLine: true,
   dotAll: true,
 );
 
-/// 连内容一起从正文剥掉的成对标签。Reference_Example 以外都是思考,流式时划到思考那边。
+/// 连内容一起从正文剥掉的思考与示例标签。Reference_Example 以外都是思考,流式时划到思考那边。
 ///
 /// 规则让模型用 `<Think>`;推理模型自己带的是 `<think>`(DeepSeek 那一系),Gemini 的
 /// OpenAI 兼容口开了思考回的是 `<thought>`,有的中转转 Claude 时包成 `<thinking>`。
 const _hiddenTags = 'Think|thinking_process|thinking|thought|Reference_Example';
-final _pairedTag = RegExp(
-  '<\\s*($_hiddenTags)\\s*>.*?<\\s*/\\s*\\1\\s*>',
-  dotAll: true,
+final _hiddenTagToken = RegExp(
+  r'<\s*(/?)\s*(' + _hiddenTags + r')\s*>',
   caseSensitive: false,
 );
-final _halfTag = RegExp(
-  '<\\s*/?\\s*(?:$_hiddenTags)\\s*>',
-  caseSensitive: false,
-);
+
+/// 剥除思考与示例标签及其内容:支持嵌套标签、未闭合开标签与开头孤立闭标签。
+String stripHiddenTags(String raw) {
+  final matches = _hiddenTagToken.allMatches(raw).toList();
+  if (matches.isEmpty) return raw;
+  final out = StringBuffer();
+  final stack = <String>[];
+  var cursor = 0;
+  var hadClosedBlock = false;
+  for (final m in matches) {
+    final closing = m[1] == '/';
+    final name = m[2]!.toLowerCase();
+    if (!closing) {
+      if (stack.isEmpty) {
+        out.write(raw.substring(cursor, m.start));
+      }
+      stack.add(name);
+      cursor = m.end;
+    } else if (stack.isNotEmpty) {
+      final idx = stack.lastIndexOf(name);
+      if (idx >= 0) {
+        stack.removeRange(idx, stack.length);
+        if (stack.isEmpty) {
+          hadClosedBlock = true;
+          cursor = m.end;
+        }
+      }
+    } else {
+      final tail = raw.substring(m.end).trim();
+      if (!hadClosedBlock && tail.isNotEmpty) {
+        out.clear();
+        hadClosedBlock = true;
+      } else {
+        out.write(raw.substring(cursor, m.start));
+      }
+      cursor = m.end;
+    }
+  }
+  if (stack.isEmpty && cursor < raw.length) {
+    out.write(raw.substring(cursor));
+  }
+  return out.toString();
+}
 
 /// 出图块里该有的字段,认「写坏的围栏」用。
 const _drawKeys = ['positive', 'negative', 'characters'];
@@ -87,7 +131,7 @@ ParsedReply parseReply(
   bool positiveOptional = false,
 }) {
   final repairs = <String>[];
-  var text = raw.replaceAll(_pairedTag, '').replaceAll(toolFence, '');
+  var text = stripHiddenTags(raw).replaceAll(toolFence, '');
   Map<String, dynamic>? draw;
   final fences = _drawFence.allMatches(text).toList();
   if (fences.isNotEmpty) {
@@ -103,7 +147,7 @@ ParsedReply parseReply(
     (draw, text) = _salvage(text, texts, repairs);
   }
   return ParsedReply(
-    text.replaceAll(_halfTag, '').trim(),
+    text.trim(),
     draw == null
         ? null
         : checkDraw(draw, texts, repairs, positiveOptional: positiveOptional),
@@ -134,7 +178,7 @@ Map<String, dynamic> _decodeDraw(String body, PromptTexts texts) {
   List<String> repairs,
 ) {
   for (final m in _anyFence.allMatches(text)) {
-    if (_asDraw(_tryDecode(m[2]!.trim())) case final draw?) {
+    if (_asSalvageDraw(_tryDecode(m[2]!.trim())) case final draw?) {
       repairs.add('围栏名写成了 ```${m[1]!.isEmpty ? '(空)' : m[1]},已按出图块收下');
       return (draw, text.replaceRange(m.start, m.end, ''));
     }
@@ -164,7 +208,7 @@ Map<String, dynamic> _decodeDraw(String body, PromptTexts texts) {
   for (var i = text.indexOf('{'); i >= 0; i = text.indexOf('{', i + 1)) {
     final obj = _objectAt(text, i);
     if (obj == null) continue;
-    if (_asDraw(_tryDecode(obj)) case final draw?) {
+    if (_asSalvageDraw(_tryDecode(obj)) case final draw?) {
       repairs.add('出图块没套围栏,已收下');
       return (draw, text.replaceRange(i, i + obj.length, ''));
     }
@@ -182,9 +226,16 @@ Object? _tryDecode(String s) {
   }
 }
 
-/// 真能解析成对象、且带至少一个出图字段才算。只看字段名会误伤正文里讲 positive 是什么的回复。
+/// 真能解析成对象、且带至少一个出图字段才算(用于显式开了 ```nai_draw 围栏)。
 Map<String, dynamic>? _asDraw(Object? v) =>
     v is Map<String, dynamic> && _drawKeys.any(v.containsKey) ? v : null;
+
+/// 非 nai_draw 围栏或裸对象抢救:必须包含非空 positive 才认作草稿出图块,避免劫持纯聊天 JSON 示例。
+Map<String, dynamic>? _asSalvageDraw(Object? v) {
+  if (v is! Map<String, dynamic>) return null;
+  final pos = _tagString(v['positive']);
+  return pos != null && pos.trim().isNotEmpty ? v : null;
+}
 
 /// 从 [start] 处的 `{` 起配平花括号(跳过字符串里的),取到配对的 `}`;配不平返回 null。
 String? _objectAt(String s, int start) {
@@ -416,15 +467,25 @@ void _checkExtras(
   if (out.isNotEmpty) fixed['variants'] = out;
 }
 
-/// tag 字段 → 字符串,数组拼成逗号分隔;别的类型返回 null。
+/// tag 字段 → 字符串,数组仅接受标量字符串/有限数字并拼成逗号分隔;别的类型返回 null。
 String? _tagString(Object? v) => switch (v) {
   String() => v,
-  List() => [
-    for (final x in v)
-      if (x != null && '$x'.trim().isNotEmpty) '$x'.trim(),
-  ].join(', '),
+  List() => _joinTagList(v),
   _ => null,
 };
+
+String _joinTagList(List<dynamic> list) {
+  final out = <String>[];
+  for (final x in list) {
+    if (x is String) {
+      final t = x.trim();
+      if (t.isNotEmpty) out.add(t);
+    } else if (x is num && x.isFinite) {
+      out.add('$x');
+    }
+  }
+  return out.join(', ');
+}
 
 String _jsonType(Object? v) => switch (v) {
   null => 'null',
@@ -435,11 +496,14 @@ String _jsonType(Object? v) => switch (v) {
   _ => 'object',
 };
 
-double? _num(Object? v) => switch (v) {
-  num() => v.toDouble(),
-  String() => double.tryParse(v.trim()),
-  _ => null,
-};
+double? _num(Object? v) {
+  final d = switch (v) {
+    num() => v.toDouble(),
+    String() => double.tryParse(v.trim()),
+    _ => null,
+  };
+  return d != null && d.isFinite ? d : null;
+}
 
 /// 站位 → (规整后的坐标串, 修了什么)。只认坐标串 "x,y" 和网格 id,同一格式的几种写歪法
 /// 就地救回;认不出的给空串,交给下游自动排布。
@@ -466,29 +530,25 @@ double? _num(Object? v) => switch (v) {
       }
       final m = _xyPos.firstMatch(v);
       if (m == null) return ('', 'position $v 不是坐标串,已忽略');
-      x = double.parse(m[1]!);
-      y = double.parse(m[2]!);
+      x = double.tryParse(m[1]!);
+      y = double.tryParse(m[2]!);
+      if (x == null || y == null) return ('', 'position $v 不是坐标串,已忽略');
     default:
       return ('', 'position 是 ${_jsonType(v)},已忽略');
   }
-  // 两个分量都落在 (1, 100] 且至少一个上到两位数:把 25% 写成了 25。
-  // 不救的话夹边会把它压成 (1,1),几个角色静默堆到右下角
-  final pct = x > 1 && x <= 100 && y > 1 && y <= 100 && (x >= 10 || y >= 10);
+  if (!x.isFinite || !y.isFinite) return ('', 'position 含非法数值,已忽略');
+  // 两个分量落在 [0, 100] 且至少一个上到两位数:把百分比(含 [0, 50] 等贴边坐标)折回 [0, 1]
+  final pct = x >= 0 && x <= 100 && y >= 0 && y <= 100 && (x >= 10 || y >= 10);
   final out = pct
       ? formatFreeformPosition(x / 100, y / 100)
       : formatFreeformPosition(x, y);
   return (out, pct ? 'position 按百分比读成了 $out' : null);
 }
 
-// 流到一半时切正文用的几把尺子(见 [streamView])。流中途的标签多半还没收尾,
-// 得按「开标签之后全是它」算。
-final _hiddenOpen = RegExp('<\\s*($_hiddenTags)\\s*>', caseSensitive: false);
-final _hiddenClose = {
-  for (final t in _hiddenTags.toLowerCase().split('|'))
-    t: RegExp('<\\s*/\\s*$t\\s*>', caseSensitive: false),
-};
+// 流到一半时切正文用的尺子(见 [streamView])。
 final _liveFenceOpen = RegExp(
-  r'```[ \t]*(?:tool_call|nai_draw)',
+  r'^[ \t]*```[ \t]*(?:tool_call|nai_draw)',
+  multiLine: true,
   caseSensitive: false,
 );
 
@@ -505,19 +565,56 @@ final _liveTail = RegExp(r'(?:<[A-Za-z_/]{0,18}|`{1,3}[ \t]*[A-Za-z_]{1,9})$');
 ({String body, String think}) streamView(String raw) {
   final think = <String>[];
   final body = StringBuffer();
-  var pos = 0;
-  while (pos < raw.length) {
-    final open = _hiddenOpen.allMatches(raw, pos).firstOrNull;
-    if (open == null) break;
-    body.write(raw.substring(pos, open.start));
-    final name = open[1]!.toLowerCase();
-    final close = _hiddenClose[name]!.allMatches(raw, open.end).firstOrNull;
-    if (name != 'reference_example') {
-      think.add(raw.substring(open.end, close?.start ?? raw.length));
+  final stack = <({String name, int start})>[];
+  var cursor = 0;
+  var hadClosedBlock = false;
+  for (final m in _hiddenTagToken.allMatches(raw)) {
+    final closing = m[1] == '/';
+    final name = m[2]!.toLowerCase();
+    if (!closing) {
+      if (stack.isEmpty) {
+        body.write(raw.substring(cursor, m.start));
+      }
+      stack.add((name: name, start: m.end));
+      cursor = m.end;
+    } else if (stack.isNotEmpty) {
+      final idx = stack.lastIndexWhere((e) => e.name == name);
+      if (idx >= 0) {
+        if (idx == 0) {
+          final outer = stack.first;
+          if (outer.name != 'reference_example') {
+            think.add(raw.substring(outer.start, m.start));
+          }
+          stack.clear();
+          hadClosedBlock = true;
+          cursor = m.end;
+        } else {
+          stack.removeRange(idx, stack.length);
+        }
+      }
+    } else {
+      final tail = raw.substring(m.end).trim();
+      if (!hadClosedBlock && tail.isNotEmpty) {
+        final prior = '$body${raw.substring(cursor, m.start)}';
+        if (name != 'reference_example' && prior.trim().isNotEmpty) {
+          think.add(prior);
+        }
+        body.clear();
+        hadClosedBlock = true;
+      } else {
+        body.write(raw.substring(cursor, m.start));
+      }
+      cursor = m.end;
     }
-    pos = close?.end ?? raw.length;
   }
-  if (pos < raw.length) body.write(raw.substring(pos));
+  if (stack.isNotEmpty) {
+    final outer = stack.first;
+    if (outer.name != 'reference_example') {
+      think.add(raw.substring(outer.start));
+    }
+  } else if (cursor < raw.length) {
+    body.write(raw.substring(cursor));
+  }
   var text = body.toString();
   final fence = _liveFenceOpen.firstMatch(text);
   if (fence != null) text = text.substring(0, fence.start);

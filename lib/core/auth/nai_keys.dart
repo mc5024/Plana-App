@@ -214,8 +214,23 @@ class NaiKeysNotifier extends AsyncNotifier<List<NaiKey>> {
   FlutterSecureStorage get _storage => ref.read(secureStorageProvider);
 
   var _seq = 0;
+  Future<void> _opChain = Future.value();
 
   String _newId() => 'k${DateTime.now().microsecondsSinceEpoch}_${_seq++}';
+
+  Future<T> _serialized<T>(Future<T> Function() fn) {
+    final op = _opChain.then((_) => fn());
+    _opChain = op.then<void>((_) {}, onError: (_) {});
+    return op;
+  }
+
+  Future<List<NaiKey>> _readCurrent() async {
+    try {
+      return await future;
+    } catch (_) {
+      return state.value ?? const [];
+    }
+  }
 
   @override
   Future<List<NaiKey>> build() async {
@@ -256,12 +271,20 @@ class NaiKeysNotifier extends AsyncNotifier<List<NaiKey>> {
       return list; // 无 AppStores(测试)
     }
     if (legacy.isEmpty) return list;
-    final next = [
-      for (final k in list)
-        if (k.endpoint.isEmpty) k.copyWith(endpoint: legacy) else k,
-    ];
+    var changed = false;
+    final next = <NaiKey>[];
+    for (final k in list) {
+      if (k.endpoint.isEmpty && k.accessKey == null) {
+        next.add(k.copyWith(endpoint: legacy));
+        changed = true;
+      } else {
+        next.add(k);
+      }
+    }
     try {
-      await _storage.write(key: _keysKey, value: jsonEncode(next));
+      if (changed) {
+        await _storage.write(key: _keysKey, value: jsonEncode(next));
+      }
       await ref.read(prefsStoreProvider).delete(key: kLegacyNaiEndpointKey);
     } catch (_) {
       return list;
@@ -351,8 +374,6 @@ class NaiKeysNotifier extends AsyncNotifier<List<NaiKey>> {
     }
   }
 
-  List<NaiKey> get _cur => state.value ?? const [];
-
   /// 加一把。同一个 token **打同一个地址**已经在列表里,就只更新它的凭证/名字,
   /// 不重复添加 —— 重复的两把指向同一个账号,并发会当成两条放行,正好是 429 的
   /// 成因。同一串 key 填了两个地址则是两把:那是两台机器上的两个账号,合并会把
@@ -364,11 +385,11 @@ class NaiKeysNotifier extends AsyncNotifier<List<NaiKey>> {
     String label = '',
     String? accessKey,
     String endpoint = '',
-  }) async {
+  }) => _serialized(() async {
     final t = token.trim();
     if (t.isEmpty) return null;
     final ep = normalizeNaiBase(endpoint);
-    final cur = _cur;
+    final cur = await _readCurrent();
     final i = cur.indexWhere((k) => k.token == t && k.endpoint == ep);
     if (i >= 0) {
       final merged = cur[i].copyWith(
@@ -388,46 +409,58 @@ class NaiKeysNotifier extends AsyncNotifier<List<NaiKey>> {
     );
     await _persist([...cur, k]);
     return k;
-  }
+  });
 
-  Future<void> remove(String id) async => _persist([
-    for (final k in _cur)
-      if (k.id != id) k,
-  ]);
+  Future<void> remove(String id) => _serialized(() async {
+    final cur = await _readCurrent();
+    await _persist([
+      for (final k in cur)
+        if (k.id != id) k,
+    ]);
+  });
 
-  Future<void> rename(String id, String label) async => _persist([
-    for (final k in _cur)
-      if (k.id == id) k.copyWith(label: label.trim()) else k,
-  ]);
+  Future<void> rename(String id, String label) => _serialized(() async {
+    final cur = await _readCurrent();
+    await _persist([
+      for (final k in cur)
+        if (k.id == id) k.copyWith(label: label.trim()) else k,
+    ]);
+  });
 
   /// 换令牌(JWT 续期落盘)。id 不动,名字和续期凭证都留着。
-  Future<void> replaceToken(String id, String token) async => _persist([
-    for (final k in _cur)
-      if (k.id == id) k.copyWith(token: token.trim()) else k,
-  ]);
+  Future<void> replaceToken(String id, String token) => _serialized(() async {
+    final cur = await _readCurrent();
+    await _persist([
+      for (final k in cur)
+        if (k.id == id) k.copyWith(token: token.trim()) else k,
+    ]);
+  });
 
   /// 改一把的参与条件(null = 不动那一项)。主账号那把会被 [_normalized] 拨回全开。
-  Future<void> setFlags(String id, {bool? joinFree, bool? joinPaid}) async =>
-      _persist([
-        for (final k in _cur)
-          if (k.id == id)
-            k.copyWith(joinFree: joinFree, joinPaid: joinPaid)
-          else
-            k,
-      ]);
+  Future<void> setFlags(String id, {bool? joinFree, bool? joinPaid}) =>
+      _serialized(() async {
+        final cur = await _readCurrent();
+        await _persist([
+          for (final k in cur)
+            if (k.id == id)
+              k.copyWith(joinFree: joinFree, joinPaid: joinPaid)
+            else
+              k,
+        ]);
+      });
 
   /// 拖动排序。顺序是**出图取 Key 的先后**(主账号除外,它恒排头),也决定账号页
   /// 那张卡摆的是哪几块(那里只摆得下前几个)。主账号标记跟着那把 Key 走,
   /// 拖动不会换人。
-  Future<void> reorder(int from, int to) async {
-    final cur = _cur;
+  Future<void> reorder(int from, int to) => _serialized(() async {
+    final cur = await _readCurrent();
     if (from == to) return;
     if (from < 0 || from >= cur.length) return;
     if (to < 0 || to >= cur.length) return;
     final next = [...cur];
     next.insert(to, next.removeAt(from));
     await _persist(next);
-  }
+  });
 
   /// 设为主账号。**不动列表顺序** —— 只是把标记挪过去(两个开关随即被强制全开,
   /// 原主账号降为副账号,见 [_normalized])。
@@ -436,18 +469,19 @@ class NaiKeysNotifier extends AsyncNotifier<List<NaiKey>> {
   /// 标签预览、续期)认它;② 出图取 Key 时它排头,点数**先被花**;
   /// ③ 它必定参与出图、必定可花点数。三件事合成一个标记,是因为用户心里本来
   /// 就只有「主要用哪个号」这一个概念。
-  Future<void> makePrimary(String id) async {
-    final cur = _cur;
+  Future<void> makePrimary(String id) => _serialized(() async {
+    final cur = await _readCurrent();
     if (!cur.any((k) => k.id == id)) return;
     await _persist([for (final k in cur) k.copyWith(primary: k.id == id)]);
-  }
+  });
 
-  Future<void> clearAll() async {
-    try {
-      await _storage.delete(key: _keysKey);
-    } catch (_) {
-      // 删除失败也把内存态清空,避免残留显示。
+  Future<void> clearAll() => _serialized(() async {
+    await _readCurrent();
+    for (final k in const [_keysKey, _legacyTokenKey, _legacyAccessKeyKey]) {
+      try {
+        await _storage.delete(key: k);
+      } catch (_) {}
     }
     state = const AsyncData([]);
-  }
+  });
 }

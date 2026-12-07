@@ -235,30 +235,33 @@ class _CompletionPanelState extends ConsumerState<CompletionPanel> {
         ? allSections
         : allSections.where((e) => e.$1 == activeFilter).toList();
 
-    final rows = <Widget>[];
+    final entries = <Object>[];
     for (var si = 0; si < visibleSections.length; si++) {
       final (kind, label, raw) = visibleSections[si];
       final items = _sorted(raw);
       // 仅在多分类且看「全部」时显示轻量分节标;单分类视图直接平铺列表。
       if (multiKind && activeFilter == null) {
-        rows.add(_sectionHeader(kind, label, items.length, first: si == 0));
+        entries.add((kind, label, items.length, si == 0));
       }
       for (var i = 0; i < items.length; i++) {
-        rows.add(_row(items[i], showDivider: i < items.length - 1));
+        entries.add((items[i], i < items.length - 1));
       }
     }
 
+    // 条目较多时锁定到 maxHeight 并关闭 shrinkWrap，让 ListView.builder 按视口懒构建。
     final locked = _lockedHeight != null;
+    final virtualThreshold = (widget.maxHeight / 44).ceil().clamp(12, 40);
+    final virtual = locked || entries.length > virtualThreshold;
     return Material(
       color: context.raisedFill(scheme.surfaceContainerLow),
       borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
-        constraints: locked
-            ? BoxConstraints.tightFor(height: _lockedHeight)
+        constraints: virtual
+            ? BoxConstraints.tightFor(height: _lockedHeight ?? widget.maxHeight)
             : BoxConstraints(maxHeight: widget.maxHeight),
         child: Column(
-          mainAxisSize: locked ? MainAxisSize.max : MainAxisSize.min,
+          mainAxisSize: virtual ? MainAxisSize.max : MainAxisSize.min,
           children: [
             _handle(),
             _header(),
@@ -269,15 +272,29 @@ class _CompletionPanelState extends ConsumerState<CompletionPanel> {
               color: scheme.outlineVariant.withValues(alpha: .35),
             ),
             Flexible(
-              fit: locked ? FlexFit.tight : FlexFit.loose,
-              child: ListView(
+              fit: virtual ? FlexFit.tight : FlexFit.loose,
+              child: ListView.builder(
                 controller: _scroll,
-                shrinkWrap: !locked,
+                shrinkWrap: !virtual,
                 padding: EdgeInsets.only(
                   top: multiKind && activeFilter == null ? 2 : 4,
                   bottom: MediaQuery.viewPaddingOf(context).bottom + 12,
                 ),
-                children: rows,
+                itemCount: entries.length,
+                itemBuilder: (_, index) {
+                  final entry = entries[index];
+                  if (entry
+                      case (
+                        final SuggestionKind kind,
+                        final String label,
+                        final int count,
+                        final bool first,
+                      )) {
+                    return _sectionHeader(kind, label, count, first: first);
+                  }
+                  final (item, showDivider) = entry as (Suggestion, bool);
+                  return _row(item, showDivider: showDivider);
+                },
               ),
             ),
           ],

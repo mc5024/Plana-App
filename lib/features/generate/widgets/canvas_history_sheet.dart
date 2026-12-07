@@ -39,13 +39,15 @@ class _HistorySheet extends ConsumerWidget {
     );
     final entries = ref.watch(canvasHistoryProvider(canvasId));
     final list = entries.value ?? const <CanvasHistoryEntry>[];
+    final maxH = MediaQuery.sizeOf(context).height * .82;
+    // 超过 5 条时内容必然触顶，直接给固定高度并关掉 shrinkWrap 以开启懒加载。
+    final virtual = list.length > 5;
     return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * .82,
-        minHeight: 200,
-      ),
+      constraints: virtual
+          ? BoxConstraints.tightFor(height: maxH)
+          : BoxConstraints(maxHeight: maxH, minHeight: 200),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisSize: virtual ? MainAxisSize.max : MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
@@ -84,10 +86,11 @@ class _HistorySheet extends ConsumerWidget {
             )
           else
             Flexible(
+              fit: virtual ? FlexFit.tight : FlexFit.loose,
               child: SafeArea(
                 top: false,
                 child: ListView.builder(
-                  shrinkWrap: true,
+                  shrinkWrap: !virtual,
                   padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
                   itemCount: list.length,
                   itemBuilder: (_, i) => Padding(

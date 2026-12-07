@@ -790,6 +790,7 @@ class _RulesEditorPage extends StatefulWidget {
 class _RulesEditorPageState extends State<_RulesEditorPage> {
   late final _ctl = TextEditingController(text: widget.text);
   var _dirty = false;
+  var _saving = false;
 
   @override
   void dispose() {
@@ -797,25 +798,34 @@ class _RulesEditorPageState extends State<_RulesEditorPage> {
     super.dispose();
   }
 
-  void _save() {
-    final RulesFile file;
+  Future<void> _save() async {
+    if (_saving) return;
+    _saving = true;
+    var popped = false;
     try {
-      file = decodeRulesFile(_ctl.text);
-    } on FormatException catch (e) {
-      hintSnack(context, e.message, icon: Icons.error_outline);
-      return;
+      final RulesFile file;
+      try {
+        file = await decodeRulesFileAsync(_ctl.text);
+        if (!mounted) return;
+      } on FormatException catch (e) {
+        if (mounted) hintSnack(context, e.message, icon: Icons.error_outline);
+        return;
+      }
+      // 导入时这两样能在弹层里补,这里没有弹层,文本里就得写全
+      final missing = file.name.isEmpty
+          ? context.l10n.missingPresetName
+          : file.models.isEmpty
+          ? context.l10n.missingModels
+          : null;
+      if (missing != null) {
+        hintSnack(context, missing, icon: Icons.error_outline);
+        return;
+      }
+      popped = true;
+      Navigator.pop(context, file);
+    } finally {
+      if (!popped) _saving = false;
     }
-    // 导入时这两样能在弹层里补,这里没有弹层,文本里就得写全
-    final missing = file.name.isEmpty
-        ? context.l10n.missingPresetName
-        : file.models.isEmpty
-        ? context.l10n.missingModels
-        : null;
-    if (missing != null) {
-      hintSnack(context, missing, icon: Icons.error_outline);
-      return;
-    }
-    Navigator.pop(context, file);
   }
 
   @override

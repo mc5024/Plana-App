@@ -24,6 +24,7 @@ class TagPanel extends StatefulWidget {
     this.relatedLoading = false,
     this.weightStep = 0.1,
     this.compact = false,
+    this.tightBottom = false,
     this.sdConvert,
     this.onSelectGroup,
     required this.onWrap,
@@ -69,6 +70,9 @@ class TagPanel extends StatefulWidget {
   /// 一行精简版(编辑器设置「精简词条栏」)。见 [_TagPanelState._compactRow]。
   final bool compact;
 
+  /// 精简版紧贴底栏时省去底边内边距,借用底栏顶部 6dp 避免间距叠加。
+  final bool tightBottom;
+
   /// 关联标签正在异步拉取(按钮不置灰,左侧显示转圈)。
   final bool relatedLoading;
 
@@ -91,46 +95,51 @@ class TagPanel extends StatefulWidget {
   State<TagPanel> createState() => _TagPanelState();
 }
 
-/// 精简词条栏的控件尺寸。抽成常量是因为 [_TagPanelState._compactRow] 要靠
-/// 它们判断放不放得下 —— 硬编码两份迟早对不上。
-///
-/// 尺寸按窄屏倒推:1200px / 520dpi = **369 dp**,
-/// 去掉内边距只剩 353 装八个控件。按这一版的数是 334,留 19 的余量,
-/// 360 那档也放得下。一行里塞八样东西,单颗就只能到这个尺寸 ——
-/// 想再粗只能减功能。
-///
-/// ⇄ 那枚条件图标出现时(SD 语法,很少见)会超出这个预算,整排退化成横向
-/// 可滚。那是有意的取舍:为了一个罕见状态把常态的按钮再削一圈不划算。
-const double _kWrapW = 38; // [ ] / { }
-const double _kWrapH = 38;
-const double _kStepW = 36; // ⊖ / ⊕
-const double _kReadW = 48; // ×N 读数(mono 12 下「×1.2」正好 48)
-const double _kTailW = 34; // ⌫ / 👁 / 🗑 / ⇄
-
-/// 控件之间**唯一**的间距。原先是 2/2/8/10/2 各不相同,想用疏密表达分组,
-/// 结果只是看着乱 —— 分组交给中间那道弹性空隙就够了。
-///
-/// 5 而不是 6:八个控件排下来差的那 6 宽,正好是 360 那档机型「一屏摆下」
-/// 和「退化成横向滚动」的分界。
-const double _kGap = 5;
+/// 精简词条栏尺寸:高度 38dp 对齐完整版按钮,双胶囊满宽铺开对齐底栏。
+const double _kCompactH = 38;
+const double _kCompactMinTotal = 316; // 低于此宽度退化为横向可滚
+const double _kCompactWrapMinW = 36; // 横向滚动兜底宽度: [ ] / { }
+const double _kCompactStepMinW = 32; // 横向滚动兜底宽度: − / +
+const double _kCompactReadMinW = 46; // 横向滚动兜底宽度: ×N
+const double _kCompactActMinW = 34; // 横向滚动兜底宽度: ↺ / 👁 / 🗑 / ⋯
+const double _kCompactSepW = 1; // 胶囊内细分隔线
+const double _kCompactGap = 10; // 两组胶囊之间的间隙
 
 /// 完整版面板(词条栏 / 批量面板)的控件高度:头部圆钮、权重行的括号键与
 /// 加减钮、底下那排操作键全用这一个数,面板的纵向节奏只由它和几道缝决定。
 const double _kPanelBtnH = 38;
+
+enum _CompactMenuAction {
+  detail,
+  favorite,
+  copy,
+  rename,
+  selectGroup,
+  sdConvert,
+  close,
+}
 
 class _TagPanelState extends State<TagPanel> {
   bool _relatedOpen = false; // 关联标签是否展开
   bool _renaming = false; // 标题处于行内改名态
   final TextEditingController _nameCtrl = TextEditingController();
   final FocusNode _nameFocus = FocusNode();
+  final OverlayPortalController _moreCtrl = OverlayPortalController();
+  final LayerLink _moreLink = LayerLink();
 
   @override
   void didUpdateWidget(TagPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 切到另一枚标签时收起关联与改名(同枚改权重则保持)
-    if (oldWidget.tok.name != widget.tok.name) {
+    // 切到另一枚标签或切回完整版时收起关联、改名与浮层菜单(同枚改权重保持)
+    if (oldWidget.tok.name != widget.tok.name ||
+        oldWidget.compact != widget.compact) {
       _relatedOpen = false;
       _renaming = false;
+      if (_moreCtrl.isShowing) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _moreCtrl.isShowing) _moreCtrl.hide();
+        });
+      }
     }
   }
 
@@ -191,9 +200,10 @@ class _TagPanelState extends State<TagPanel> {
         color: context.editorDock,
         shape: Border(top: BorderSide(color: context.editorDockLine)),
         child: Padding(
-          // 上下各 10:按钮 38 高,一行落在 58 —— 完整版约 155
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-          child: _compactRow(context, wc),
+          padding: EdgeInsets.fromLTRB(12, 6, 12, widget.tightBottom ? 0 : 6),
+          child: _renaming
+              ? _compactRenameRow(context)
+              : ExcludeFocus(child: _compactRow(context, wc)),
         ),
       );
     }
@@ -489,25 +499,64 @@ class _TagPanelState extends State<TagPanel> {
     );
   }
 
-  /// 一行精简版。
+  /// 精简词条栏行内改名态(单行 36dp,芯片模式从「⋯」菜单进入)。
+  Widget _compactRenameRow(BuildContext context) {
+    final scheme = context.scheme;
+    return SizedBox(
+      height: _kCompactH,
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _nameCtrl,
+              focusNode: _nameFocus,
+              autocorrect: false,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _commitRename(),
+              style: context.texts.bodyMedium!.copyWith(
+                color: scheme.onSurface,
+                fontWeight: FontWeight.w600,
+              ),
+              cursorColor: scheme.primary,
+              decoration: InputDecoration(
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                filled: true,
+                fillColor: scheme.surfaceContainerHighest,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(_kCompactH / 2),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          _circleIcon(
+            context,
+            icon: Icons.check,
+            diameter: _kCompactH,
+            onTap: _commitRename,
+          ),
+          const SizedBox(width: 4),
+          _circleIcon(
+            context,
+            icon: Icons.close,
+            diameter: _kCompactH,
+            onTap: _cancelRename,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 一行精简版(满宽双胶囊,高 38dp,左右边距 12dp 对齐底栏):
   ///
-  ///     [⚠][⇄]   [ ] ⊖ ×1.2 ⊕ { }  ⌫        👁  🗑
-  ///               └────── 权重 ──────┘        └标签┘
+  ///   [ [ ] | − ×1.2 + | { } ]   [ ↺ | 👁 🗑 | ⋯ ]
   ///
-  /// **不显示标签名。** 这一栏吸在正文正下方,而那枚标签此刻正在正文里高亮着 ——
-  /// 再抄一遍名字是复述,却要吃掉一百来宽。省下来的位置换成了三样真能用的:
-  /// ×N 读数、启用/禁用,以及粗一圈的按钮。
-  ///
-  /// 分两组,中间用弹性空隙隔开:
-  ///  · **权重组** —— 括号、数值加减、读数、清除。括号在最外、数值在里,
-  ///    读数居中,左半降权右半加权,四颗键排成一条从轻到重的轴;
-  ///  · **标签组** —— 启用/禁用、删除。它们改的是这枚词本身,不是它的权重。
-  ///
-  /// 收走的仍然是:热度、译文、维基、复制、改名、关联。译文在正文的注音层里
-  /// 就有;关联要展开第二行,和「一行」直接冲突。关闭 ✕ 也没有 —— 光标挪开
-  /// (文本模式)、再点一下那枚 chip 或点空白(芯片模式)都会收走这一栏。
-  ///
-  /// 放不下时整排改成横向可滚,一个功能都不砍(分屏 / 超窄机会走到这条)。
+  /// 其余动作(详情 / 收藏 / 复制 / 改名 / 选中整组 / SD 转换 / 关闭)收进「⋯」浮层菜单。
   Widget _compactRow(BuildContext context, Color wc) {
     final scheme = context.scheme;
     final pal = context.editor;
@@ -517,184 +566,569 @@ class _TagPanelState extends State<TagPanel> {
         on && (tok.braceLevel != 0 || (tok.numWeight - 1.0).abs() >= 0.005);
     final inGroup = tok.inGroup;
     final weighted = (tok.tagMult - 1).abs() > 0.005;
+    final hasDot =
+        widget.sdConvert != null || (inGroup && widget.onSelectGroup != null);
 
-    // 固定宽的那几段。**改控件尺寸要同步改这里** —— 这几个数是「滚不滚」的
-    // 依据,对不上就会在该滚的时候不滚(溢出)。
-    // [ ] ⊖ ×N ⊕ { } ⌫ 六件 + 五道缝
-    const weightW = _kWrapW * 2 + _kStepW * 2 + _kReadW + _kTailW + _kGap * 5;
-    const tagW = _kTailW * 2 + _kGap; // 👁 🗑
-    final extra = widget.sdConvert != null ? _kTailW + _kGap : 0;
-    // 两组之间至少也留一道同样的缝
-    final fixed = weightW + tagW + _kGap + extra;
+    Widget sep() => SizedBox(
+      width: _kCompactSepW,
+      height: 16,
+      child: ColoredBox(color: scheme.outlineVariant),
+    );
 
-    /// ×N 读数。**槽是定宽的**,×1 也照常显示 —— 让它在有没有权重之间伸缩,
-    /// 整排键会跟着左右挪,而这一栏正是拿来连点加减的。没权重时压灰:
-    /// 在场但不喧宾夺主。
-    ///
-    /// 读数只报数,不跟着权重变红蓝 —— 高低看正文的色带,以及旁边那两颗
-    /// 本来就是彩的括号键。
-    Widget readout() => SizedBox(
-      width: _kReadW,
-      // 在权重组里时长按报组信息:组权重与合计在这儿没地方常驻,而不说的话
-      // 按 +/− 时同组的词跟着变、括号组那层读数里又没算,这一栏就在骗人。
-      // 旁边那枚图层图标是「这里还有话」的记号。
-      child: GestureDetector(
-        onLongPress: inGroup
-            ? () {
-                Haptics.selection();
-                hintSnack(
-                  context,
-                  context.l10n.weightGroupInfo(
-                    fmtMult(tok.groupMult),
-                    fmtMult(tok.effMult),
-                  ),
-                  icon: Icons.layers_outlined,
-                );
-              }
-            : null,
-        // 三位数权重(×12.5)加上组标记会顶破这 50 宽 —— 缩字而不是溢出
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (inGroup) ...[
-                Icon(
-                  Icons.layers_outlined,
-                  size: 12,
-                  color: scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 2),
-              ],
-              Text(
-                '×${fmtMult(tok.tagMult)}',
-                // 12 不是随手挑的:这套等宽字的步进宽度**等于字号**,
-                // ×1.2 四个字符正好 48,卡在 50 的槽里不用缩
-                style: mono(
-                  context,
-                  size: 12,
-                  weight: weighted ? FontWeight.w700 : FontWeight.w500,
-                  color: (weighted && on)
-                      ? scheme.onSurface
-                      : scheme.onSurfaceVariant,
-                ),
+    Widget slot(Widget child, {required int flex, required double minW, required bool scroll}) =>
+        scroll ? SizedBox(width: minW, height: _kCompactH, child: child) : Expanded(flex: flex, child: child);
+
+    Widget wrapSeg(String label, Color tint, {required bool up}) => Material(
+      color: on ? tint.withValues(alpha: .14) : Colors.transparent,
+      child: InkWell(
+        onTap: on ? () => widget.onWrap(up) : null,
+        child: SizedBox(
+          height: _kCompactH,
+          child: Center(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: on ? tint : scheme.outlineVariant,
               ),
-            ],
+            ),
           ),
         ),
       ),
     );
 
-    List<Widget> lead() => [
-      if (widget.sdConvert != null) ...[
-        _denseIcon(
-          context,
-          Icons.autorenew,
-          color: scheme.tertiary,
-          tooltip: context.l10n.sdWeightConvertShort,
-          onTap: widget.sdConvert!,
+    Widget readout() {
+      final Color fg = !on
+          ? scheme.outlineVariant
+          : tok.tagMult > 1.0001
+          ? pal.weightUp
+          : tok.tagMult < 0.9999
+          ? pal.weightDown
+          : scheme.onSurfaceVariant;
+      return SizedBox(
+        height: _kCompactH,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onLongPress: inGroup
+              ? () {
+                  Haptics.selection();
+                  hintSnack(
+                    context,
+                    context.l10n.weightGroupInfo(
+                      fmtMult(tok.groupMult),
+                      fmtMult(tok.effMult),
+                    ),
+                    icon: Icons.layers_outlined,
+                  );
+                }
+              : null,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (inGroup) ...[
+                      Icon(
+                        Icons.layers_outlined,
+                        size: 12,
+                        color: on ? scheme.primary : scheme.outlineVariant,
+                      ),
+                      const SizedBox(width: 2),
+                    ],
+                    Text(
+                      '×${fmtMult(tok.tagMult)}',
+                      style: mono(
+                        context,
+                        size: 13.5,
+                        weight: weighted ? FontWeight.w700 : FontWeight.w500,
+                        color: fg,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
-        const SizedBox(width: _kGap),
-      ],
-    ];
+      );
+    }
 
-    List<Widget> weightGroup() => [
-      _weightBtn(
-        context,
-        '[ ]',
-        pal.weightDown,
-        scheme.onError,
-        enabled: on,
-        onTap: () => widget.onWrap(false),
-        width: _kWrapW,
-        height: _kWrapH,
-        fontSize: 12, // 3 × 12 = 36,卡在 38 的键里
+    Widget iconSeg({
+      required IconData icon,
+      required String tooltip,
+      required VoidCallback onTap,
+      Color? bg,
+      Color? fg,
+      bool enabled = true,
+      double iconSize = 19,
+    }) => Tooltip(
+      message: tooltip,
+      child: Material(
+        color: bg ?? Colors.transparent,
+        child: InkWell(
+          onTap: enabled ? onTap : null,
+          child: SizedBox(
+            height: _kCompactH,
+            child: Center(
+              child: Icon(
+                icon,
+                size: iconSize,
+                color: enabled
+                    ? (fg ?? scheme.onSurfaceVariant)
+                    : scheme.outlineVariant,
+              ),
+            ),
+          ),
+        ),
       ),
-      const SizedBox(width: _kGap),
-      RepeatBtn(
-        icon: Icons.remove,
-        enabled: on,
-        size: _kStepW,
-        step: () => widget.onSetMult(tok.numWeight - widget.weightStep),
-      ),
-      const SizedBox(width: _kGap),
-      readout(),
-      const SizedBox(width: _kGap),
-      RepeatBtn(
-        icon: Icons.add,
-        enabled: on,
-        size: _kStepW,
-        step: () => widget.onSetMult(tok.numWeight + widget.weightStep),
-      ),
-      const SizedBox(width: _kGap),
-      _weightBtn(
-        context,
-        '{ }',
-        pal.weightUp,
-        scheme.onError,
-        enabled: on,
-        onTap: () => widget.onWrap(true),
-        width: _kWrapW,
-        height: _kWrapH,
-        fontSize: 12,
-      ),
-      const SizedBox(width: _kGap),
-      _denseIcon(
-        context,
-        Icons.backspace_outlined,
-        tooltip: context.l10n.clearWeight,
-        enabled: canClear,
-        onTap: widget.onClear,
-      ),
-    ];
+    );
 
-    List<Widget> tagGroup() => [
-      _denseIcon(
-        context,
-        // 禁用是给这枚词套 `~ ~`,正文里它会被划掉。图标报的是**按下去会
-        // 变成什么**:禁着的时候给一只睁眼(点了就启用)。
-        tok.disabled ? Icons.visibility : Icons.visibility_off,
-        color: tok.disabled ? scheme.primary : null,
-        tooltip: tok.disabled ? context.l10n.enable : context.l10n.disableTag,
-        onTap: widget.onToggleDisabled,
-      ),
-      const SizedBox(width: _kGap),
-      _denseIcon(
-        context,
-        Icons.delete_outline,
-        color: scheme.error,
-        tooltip: context.l10n.delete,
-        onTap: widget.onDelete,
-      ),
-    ];
+    Widget buildCapsules({required bool scroll}) {
+      final weightCapsule = Material(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(_kCompactH / 2),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          height: _kCompactH,
+          child: Row(
+            mainAxisSize: scroll ? MainAxisSize.min : MainAxisSize.max,
+            children: [
+              slot(
+                wrapSeg('[ ]', pal.weightDown, up: false),
+                flex: 38,
+                minW: _kCompactWrapMinW,
+                scroll: scroll,
+              ),
+              sep(),
+              slot(
+                RepeatBtn(
+                  icon: Icons.remove,
+                  enabled: on,
+                  height: _kCompactH,
+                  bare: true,
+                  iconSize: 19,
+                  step: () =>
+                      widget.onSetMult(tok.numWeight - widget.weightStep),
+                ),
+                flex: 34,
+                minW: _kCompactStepMinW,
+                scroll: scroll,
+              ),
+              slot(
+                readout(),
+                flex: 50,
+                minW: _kCompactReadMinW,
+                scroll: scroll,
+              ),
+              slot(
+                RepeatBtn(
+                  icon: Icons.add,
+                  enabled: on,
+                  height: _kCompactH,
+                  bare: true,
+                  iconSize: 19,
+                  step: () =>
+                      widget.onSetMult(tok.numWeight + widget.weightStep),
+                ),
+                flex: 34,
+                minW: _kCompactStepMinW,
+                scroll: scroll,
+              ),
+              sep(),
+              slot(
+                wrapSeg('{ }', pal.weightUp, up: true),
+                flex: 38,
+                minW: _kCompactWrapMinW,
+                scroll: scroll,
+              ),
+            ],
+          ),
+        ),
+      );
+
+      final actionCapsule = Material(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(_kCompactH / 2),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          height: _kCompactH,
+          child: Row(
+            mainAxisSize: scroll ? MainAxisSize.min : MainAxisSize.max,
+            children: [
+              slot(
+                iconSeg(
+                  icon: Icons.restart_alt_rounded,
+                  tooltip: context.l10n.clearWeight,
+                  fg: scheme.onSurface,
+                  enabled: canClear,
+                  iconSize: 20,
+                  onTap: widget.onClear,
+                ),
+                flex: 1,
+                minW: _kCompactActMinW,
+                scroll: scroll,
+              ),
+              sep(),
+              slot(
+                iconSeg(
+                  icon: tok.disabled ? Icons.visibility : Icons.visibility_off,
+                  tooltip: tok.disabled
+                      ? context.l10n.enable
+                      : context.l10n.disableTag,
+                  bg: tok.disabled
+                      ? scheme.primary.withValues(alpha: .14)
+                      : Colors.transparent,
+                  fg: tok.disabled ? scheme.primary : scheme.onSurfaceVariant,
+                  onTap: widget.onToggleDisabled,
+                ),
+                flex: 1,
+                minW: _kCompactActMinW,
+                scroll: scroll,
+              ),
+              slot(
+                iconSeg(
+                  icon: Icons.delete_outline,
+                  tooltip: context.l10n.delete,
+                  bg: scheme.error.withValues(alpha: .10),
+                  fg: scheme.error,
+                  onTap: widget.onDelete,
+                ),
+                flex: 1,
+                minW: _kCompactActMinW,
+                scroll: scroll,
+              ),
+              sep(),
+              slot(
+                _compactMoreBtn(context, hasDot: hasDot, wc: wc),
+                flex: 1,
+                minW: _kCompactActMinW,
+                scroll: scroll,
+              ),
+            ],
+          ),
+        ),
+      );
+
+      if (scroll) {
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              weightCapsule,
+              const SizedBox(width: 8),
+              actionCapsule,
+            ],
+          ),
+        );
+      }
+      return Row(
+        children: [
+          Expanded(flex: 58, child: weightCapsule),
+          const SizedBox(width: _kCompactGap),
+          Expanded(flex: 42, child: actionCapsule),
+        ],
+      );
+    }
 
     return LayoutBuilder(
-      builder: (context, c) {
-        if (c.maxWidth < fixed) {
-          // 放不下:横向可滚,一个功能都不砍
-          return SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ...lead(),
-                ...weightGroup(),
-                const SizedBox(width: _kGap),
-                ...tagGroup(),
-              ],
+      builder: (context, c) =>
+          buildCapsules(scroll: c.maxWidth < _kCompactMinTotal),
+    );
+  }
+
+  void _runCompactMenu(_CompactMenuAction action) {
+    if (_moreCtrl.isShowing) _moreCtrl.hide();
+    final tok = widget.tok;
+    switch (action) {
+      case _CompactMenuAction.detail:
+        widget.onOpenDetail?.call();
+      case _CompactMenuAction.favorite:
+        Haptics.selection();
+        widget.onToggleFavorite?.call();
+      case _CompactMenuAction.copy:
+        Clipboard.setData(ClipboardData(text: tok.name));
+        hintSnack(context, context.l10n.tagCopied, icon: Icons.check);
+      case _CompactMenuAction.rename:
+        _startRename();
+      case _CompactMenuAction.selectGroup:
+        widget.onSelectGroup?.call();
+      case _CompactMenuAction.sdConvert:
+        widget.sdConvert?.call();
+      case _CompactMenuAction.close:
+        widget.onClose();
+    }
+  }
+
+  /// 精简栏「⋯」按钮:通过 [OverlayPortal] 在原路由上浮出菜单,不切换焦点、不收键盘。
+  Widget _compactMoreBtn(
+    BuildContext context, {
+    required bool hasDot,
+    required Color wc,
+  }) {
+    final scheme = context.scheme;
+    final dotColor = widget.sdConvert != null
+        ? scheme.tertiary
+        : scheme.primary;
+
+    return OverlayPortal(
+      controller: _moreCtrl,
+      overlayChildBuilder: (overlayCtx) => _compactMenuOverlay(overlayCtx, wc),
+      child: CompositedTransformTarget(
+        link: _moreLink,
+        child: Tooltip(
+          message: context.l10n.more,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: () => _moreCtrl.toggle(),
+              child: SizedBox(
+                height: _kCompactH,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Icon(
+                      Icons.more_horiz_rounded,
+                      size: 20,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    if (hasDot)
+                      Positioned(
+                        top: 7,
+                        right: 7,
+                        child: Container(
+                          width: 5,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: dotColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
-          );
-        }
-        return Row(
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 「⋯」浮层菜单本体:用 [ExcludeFocus] 与 [TapRegion] 保住正文输入框焦点与键盘。
+  Widget _compactMenuOverlay(BuildContext context, Color wc) {
+    final scheme = context.scheme;
+    final tok = widget.tok;
+    final hasTrans = tok.trans != null && tok.trans!.isNotEmpty;
+    final countText = widget.count != null ? formatCount(widget.count!) : null;
+    final l10n = context.l10n;
+
+    Widget entry(
+      _CompactMenuAction action,
+      IconData icon,
+      String label, {
+      Color? color,
+    }) => InkWell(
+      onTap: () => _runCompactMenu(action),
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            ...lead(),
-            ...weightGroup(),
-            // 弹性空隙:宽屏上把两组分得开,窄屏上自己收到 0
-            const Spacer(),
-            ...tagGroup(),
+            Icon(icon, size: 18, color: color ?? scheme.onSurfaceVariant),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.texts.bodyMedium!.copyWith(
+                  color: color ?? scheme.onSurface,
+                ),
+              ),
+            ),
           ],
-        );
-      },
+        ),
+      ),
+    );
+
+    return ExcludeFocus(
+      child: TapRegion(
+        groupId: EditableText,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  if (_moreCtrl.isShowing) _moreCtrl.hide();
+                },
+              ),
+            ),
+            CompositedTransformFollower(
+              link: _moreLink,
+              showWhenUnlinked: false,
+              targetAnchor: Alignment.topRight,
+              followerAnchor: Alignment.bottomRight,
+              offset: const Offset(0, -8),
+              child: Material(
+                color: scheme.surfaceContainerLow,
+                elevation: 6,
+                shadowColor: Colors.black.withValues(alpha: .28),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: switch (context.skin.edge) {
+                    final edge? => BorderSide(color: edge),
+                    null => BorderSide(
+                      color: scheme.outlineVariant.withValues(alpha: .5),
+                    ),
+                  },
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: 184,
+                    maxWidth: 236,
+                  ),
+                  child: IntrinsicWidth(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                tok.name.isEmpty ? l10n.tagLabel : tok.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.texts.titleSmall!.copyWith(
+                                  color: wc,
+                                  fontWeight: FontWeight.w700,
+                                  decoration: tok.disabled
+                                      ? TextDecoration.lineThrough
+                                      : null,
+                                ),
+                              ),
+                              if (hasTrans || countText != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Row(
+                                    children: [
+                                      if (hasTrans)
+                                        Expanded(
+                                          child: Text(
+                                            tok.trans!,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: context.texts.labelSmall!
+                                                .copyWith(
+                                                  color:
+                                                      scheme.onSurfaceVariant,
+                                                ),
+                                          ),
+                                        ),
+                                      if (countText != null) ...[
+                                        if (hasTrans) const SizedBox(width: 8),
+                                        Text(
+                                          countText,
+                                          style: mono(
+                                            context,
+                                            size: 11,
+                                            color: scheme.outline,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        Divider(
+                          height: 1,
+                          thickness: 1,
+                          color: scheme.outlineVariant.withValues(alpha: .4),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (tok.name.isNotEmpty &&
+                                  widget.onOpenDetail != null)
+                                entry(
+                                  _CompactMenuAction.detail,
+                                  Icons.info_outline_rounded,
+                                  l10n.naiStatusDetails,
+                                ),
+                              if (tok.name.isNotEmpty &&
+                                  widget.onToggleFavorite != null)
+                                entry(
+                                  _CompactMenuAction.favorite,
+                                  widget.favorited
+                                      ? Icons.star_rounded
+                                      : Icons.star_outline_rounded,
+                                  widget.favorited
+                                      ? l10n.unfavorite
+                                      : l10n.favoriteAction,
+                                  color: widget.favorited
+                                      ? scheme.primary
+                                      : null,
+                                ),
+                              if (tok.name.isNotEmpty)
+                                entry(
+                                  _CompactMenuAction.copy,
+                                  Icons.content_copy,
+                                  l10n.copy,
+                                ),
+                              if (widget.onRename != null)
+                                entry(
+                                  _CompactMenuAction.rename,
+                                  Icons.edit_outlined,
+                                  l10n.rename,
+                                ),
+                              if (tok.inGroup && widget.onSelectGroup != null)
+                                entry(
+                                  _CompactMenuAction.selectGroup,
+                                  Icons.layers_outlined,
+                                  '${l10n.selectWholeGroup} (×${fmtMult(tok.groupMult)})',
+                                  color: scheme.primary,
+                                ),
+                              if (widget.sdConvert != null)
+                                entry(
+                                  _CompactMenuAction.sdConvert,
+                                  Icons.autorenew,
+                                  l10n.sdWeightConvertShort,
+                                  color: scheme.tertiary,
+                                ),
+                              entry(
+                                _CompactMenuAction.close,
+                                Icons.close,
+                                l10n.close,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1068,6 +1502,7 @@ Widget _circleIcon(
   String? tooltip,
   Color? color,
   double size = 18,
+  double diameter = _kPanelBtnH,
 }) {
   final scheme = context.scheme;
   final btn = Material(
@@ -1077,47 +1512,13 @@ Widget _circleIcon(
     child: InkWell(
       onTap: onTap,
       child: SizedBox(
-        width: _kPanelBtnH,
-        height: _kPanelBtnH,
+        width: diameter,
+        height: diameter,
         child: Icon(icon, size: size, color: color ?? scheme.onSurfaceVariant),
       ),
     ),
   );
   return tooltip == null ? btn : Tooltip(message: tooltip, child: btn);
-}
-
-/// 精简词条栏里的圆钮([_kTailW])。置灰时不可点,颜色跟着语义走。
-Widget _denseIcon(
-  BuildContext context,
-  IconData icon, {
-  required VoidCallback onTap,
-  required String tooltip,
-  Color? color,
-  bool enabled = true,
-}) {
-  final scheme = context.scheme;
-  return Tooltip(
-    message: tooltip,
-    child: Material(
-      color: scheme.surfaceContainerHighest,
-      shape: const CircleBorder(),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: enabled ? onTap : null,
-        child: SizedBox(
-          width: _kTailW,
-          height: _kTailW,
-          child: Icon(
-            icon,
-            size: 19,
-            color: enabled
-                ? (color ?? scheme.onSurfaceVariant)
-                : scheme.outlineVariant,
-          ),
-        ),
-      ),
-    ),
-  );
 }
 
 /// 多选批量面板 —— **划词多选与多选模式共用同一张**:已选数 + 整体权重
@@ -1482,14 +1883,24 @@ class RepeatBtn extends StatefulWidget {
     required this.enabled,
     required this.step,
     this.size = 38,
+    this.width,
+    this.height,
+    this.iconSize,
+    this.bare = false,
   });
 
   final IconData icon;
   final bool enabled;
   final VoidCallback step;
 
-  /// 圆钮直径。精简版收到 32(图标跟着缩)。
+  /// 圆钮直径(未传 [width]/[height] 时共用此尺寸)。
   final double size;
+  final double? width;
+  final double? height;
+  final double? iconSize;
+
+  /// true 时不自绘圆底,用于嵌入外层胶囊容器内。
+  final bool bare;
 
   @override
   State<RepeatBtn> createState() => _RepeatBtnState();
@@ -1537,6 +1948,17 @@ class _RepeatBtnState extends State<RepeatBtn> {
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
+    final h = widget.height ?? widget.size;
+    final glyph = Icon(
+      widget.icon,
+      size: widget.iconSize ?? (widget.bare ? 18 : (widget.size >= 38 ? 20 : 18)),
+      color: widget.enabled ? scheme.onSurface : scheme.outlineVariant,
+    );
+    final box = SizedBox(
+      width: widget.bare ? widget.width : (widget.width ?? widget.size),
+      height: h,
+      child: Center(child: glyph),
+    );
     return Listener(
       onPointerDown: (_) {
         if (!widget.enabled) return;
@@ -1544,24 +1966,24 @@ class _RepeatBtnState extends State<RepeatBtn> {
       },
       onPointerUp: (_) => _stop(),
       onPointerCancel: (_) => _stop(),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.enabled ? widget.step : null,
-        child: Material(
-          color: scheme.surfaceContainerHighest,
-          shape: const CircleBorder(),
-          clipBehavior: Clip.antiAlias,
-          child: SizedBox(
-            width: widget.size,
-            height: widget.size,
-            child: Icon(
-              widget.icon,
-              size: widget.size >= 38 ? 20 : 18,
-              color: widget.enabled ? scheme.onSurface : scheme.outlineVariant,
+      child: widget.bare
+          ? Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: widget.enabled ? widget.step : null,
+                child: box,
+              ),
+            )
+          : GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.enabled ? widget.step : null,
+              child: Material(
+                color: scheme.surfaceContainerHighest,
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: box,
+              ),
             ),
-          ),
-        ),
-      ),
     );
   }
 }

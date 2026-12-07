@@ -49,6 +49,7 @@ Future<({Uint8List png, int width, int height})> upscaleNai(
           mode: 'nai5',
           model: kNaiV5UpscaleModel,
           declaredBlurSigma: 0,
+          abort: abort,
         );
     final img = r.image;
     if (!r.success || img == null || img.isEmpty) {
@@ -75,7 +76,7 @@ Future<({Uint8List png, int width, int height})> upscaleNai(
       }
       return ref
           .read(naiClientProvider(base))
-          .upscaleV5(token: token, imageBase64: b64);
+          .upscaleV5(token: token, imageBase64: b64, abort: abort);
     });
     onStage?.call(l10nNow.receivingResult);
     // 本机记账(bot 模式由服务端记):按**源图**像素查表 1–4 点。

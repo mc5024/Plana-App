@@ -9,6 +9,8 @@ import '../../../core/ui/app_modals.dart';
 import '../../../core/store/storage_stats.dart' show fmtBytes;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/param_input.dart';
+import '../../../core/util/friendly_error.dart';
+import '../../../core/util/webp_to_png.dart' show isWebp;
 import '../../generate/widgets/common.dart' show hintSnack;
 import '../gallery_state.dart';
 import '../save_pipeline.dart';
@@ -48,51 +50,171 @@ class _SaveSheetState extends ConsumerState<_SaveSheet> {
   late SaveSettings _s;
   final _customCtl = TextEditingController();
   Timer? _debounce;
-  int _seq = 0;
   int? _size;
   bool _saving = false;
+
+  SaveSettings? _cachedSettings;
+  Uint8List? _cachedOut;
+  bool _estimating = false;
+  SaveSettings? _pendingSettings;
+  SaveSettings? _inFlightSettings;
+  Completer<Uint8List?>? _inFlight;
 
   @override
   void initState() {
     super.initState();
     _s = ref.read(saveSettingsProvider).value ?? const SaveSettings();
     _customCtl.text = _s.customPrompt;
-    _estimate();
+    _scheduleEstimate(initial: true);
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
+    _pendingSettings = null;
+    _cachedOut = null;
+    _cachedSettings = null;
     _customCtl.dispose();
     super.dispose();
   }
 
   SaveSettings get _current => _s.copyWith(customPrompt: _customCtl.text);
 
-  void _set(SaveSettings next) {
-    setState(() => _s = next);
-    _estimate();
+  bool _isPassthroughPng(SaveSettings s) =>
+      s.format == SaveFormat.png &&
+      s.meta == SaveMeta.original &&
+      !isWebp(widget.bytes);
+
+  int? _tryEstimateLength(Uint8List bytes, SaveFormat format) {
+    try {
+      return estimatePhoneCaptureDateLength(
+        bytes,
+        DateTime.now().millisecondsSinceEpoch,
+        format,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
-  /// 预估 = 真实处理一遍取长度(节流,JPG 拖质量时不狂算)。
-  void _estimate() {
-    final seq = ++_seq;
+  void _set(SaveSettings next) {
+    setState(() => _s = next);
+    _scheduleEstimate();
+  }
+
+  /// 预估大小：PNG 原样直出直接算头部增量；需重编码的选项防抖后单飞串行计算并缓存结果。
+  void _scheduleEstimate({bool initial = false}) {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 250), () async {
-      try {
-        final settings = _current;
-        final out = await processForSave(widget.bytes, settings);
-        final dated = withPhoneCaptureDate(
-          out,
-          DateTime.now().millisecondsSinceEpoch,
-          settings.format,
-        );
-        if (mounted && seq == _seq) setState(() => _size = dated.length);
-      } catch (_) {
-        if (mounted && seq == _seq) setState(() => _size = null);
+    final settings = _current;
+    if (_isPassthroughPng(settings)) {
+      _pendingSettings = null;
+      _cachedOut = null;
+      _cachedSettings = null;
+      final size = _tryEstimateLength(widget.bytes, SaveFormat.png);
+      if (initial) {
+        _size = size;
+      } else {
+        setState(() => _size = size);
       }
+      return;
+    }
+    if (_cachedSettings == settings && _cachedOut != null) {
+      final size = _tryEstimateLength(_cachedOut!, settings.format);
+      if (initial) {
+        _size = size;
+      } else {
+        setState(() => _size = size);
+      }
+      return;
+    }
+    if (!initial) {
+      setState(() => _size = null);
+    }
+    _debounce = Timer(const Duration(milliseconds: 250), () {
+      if (!mounted) return;
+      _enqueueEstimate(_current);
     });
-    setState(() => _size = null);
+  }
+
+  void _enqueueEstimate(SaveSettings settings) {
+    if (_isPassthroughPng(settings)) return;
+    if (_estimating) {
+      _pendingSettings = settings;
+      return;
+    }
+    unawaited(_runEstimateLoop(settings));
+  }
+
+  Future<void> _runEstimateLoop(SaveSettings first) async {
+    _estimating = true;
+    SaveSettings? next = first;
+    try {
+      while (mounted && next != null) {
+        final target = next;
+        next = null;
+        if (_isPassthroughPng(target)) continue;
+        final done = Completer<Uint8List?>();
+        _inFlight = done;
+        _inFlightSettings = target;
+        Uint8List? out;
+        try {
+          out = await processForSave(widget.bytes, target);
+          if (mounted) {
+            _cachedSettings = target;
+            _cachedOut = out;
+          }
+        } catch (_) {
+          out = null;
+        } finally {
+          if (!done.isCompleted) done.complete(out);
+          if (identical(_inFlight, done)) {
+            _inFlight = null;
+            _inFlightSettings = null;
+          }
+        }
+        if (!mounted) return;
+        if (_current == target) {
+          final size = out == null
+              ? null
+              : _tryEstimateLength(out, target.format);
+          setState(() => _size = size);
+        }
+        final pending = _pendingSettings;
+        _pendingSettings = null;
+        if (pending != null && pending != target) {
+          next = pending;
+        }
+      }
+    } finally {
+      _estimating = false;
+      if (!mounted) {
+        _cachedOut = null;
+        _cachedSettings = null;
+      }
+    }
+  }
+
+  Future<Uint8List> _resolveProcessed(SaveSettings settings) async {
+    if (_isPassthroughPng(settings)) return widget.bytes;
+    if (_cachedSettings == settings && _cachedOut != null) {
+      return _cachedOut!;
+    }
+    _debounce?.cancel();
+    _pendingSettings = null;
+    if (_inFlight case final running?) {
+      final matches = _inFlightSettings == settings;
+      final res = await running.future;
+      if (matches && res != null) return res;
+    }
+    if (_cachedSettings == settings && _cachedOut != null) {
+      return _cachedOut!;
+    }
+    final out = await processForSave(widget.bytes, settings);
+    if (mounted) {
+      _cachedSettings = settings;
+      _cachedOut = out;
+    }
+    return out;
   }
 
   Future<void> _saveOnce() async {
@@ -114,7 +236,7 @@ class _SaveSheetState extends ConsumerState<_SaveSheet> {
       }
       // 保存走手机相册管线:它保留生成日期(EXIF),并给这张图打上「已保存」
       // 标。iOS 的无后缀文件名问题在 saveProcessedImageToPhone 里统一兜住。
-      final out = await processForSave(widget.bytes, settings);
+      final out = await _resolveProcessed(settings);
       final savedSize = await saveProcessedImageToPhone(
         out,
         image: widget.image,
@@ -132,7 +254,7 @@ class _SaveSheetState extends ConsumerState<_SaveSheet> {
       if (mounted) {
         hintSnack(
           context,
-          context.l10n.saveFailedSpace('$e'),
+          context.l10n.saveFailedSpace(friendlyError(e)),
           icon: Icons.error_outline,
         );
       }
@@ -298,7 +420,7 @@ class _SaveSheetState extends ConsumerState<_SaveSheet> {
                     minLines: 2,
                     maxLines: 4,
                     style: mono(context, size: 12, weight: FontWeight.w400),
-                    onChanged: (_) => _estimate(),
+                    onChanged: (_) => _scheduleEstimate(),
                     decoration: InputDecoration(
                       filled: true,
                       fillColor: scheme.surfaceContainerHigh,

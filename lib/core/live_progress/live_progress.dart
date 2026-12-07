@@ -115,8 +115,8 @@ class LiveProgress {
     String text = '',
     String short = '',
   }) {
-    // 出图已收尾、通知交还给了 AI 助手 / 备份:迟到的进度帧不再覆盖
-    if (!_gen && (_assistant || _backup)) return Future.value();
+    // 出图已收尾:迟到的进度帧不再覆盖或取消停留定时器
+    if (!_gen) return Future.value();
     return _quiet('update', {
       'cur': step,
       'total': total,
@@ -139,6 +139,7 @@ class LiveProgress {
     String? short,
     bool keep = true,
   }) {
+    if (!_gen) return Future.value();
     _gen = false;
     return _quiet('finish', {
       'title': title ?? l10nNow.lpGenDone,
@@ -177,7 +178,6 @@ class LiveProgress {
         'short': _assistantShort,
       }),
     );
-    unawaited(_showAssistant());
   }
 
   String? _channelLang;

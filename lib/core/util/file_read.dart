@@ -8,6 +8,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -23,15 +24,29 @@ Future<Object?> readJsonStream(Stream<List<int>> src) async {
   }
 }
 
-/// 读选中文件里的 JSON。有本地路径(移动端/桌面端都有)走流式;
-/// 只有内存字节时(web)退回一次性解析。
+/// 在后台 isolate 流式解析本地 JSON 文件,避免大文件阻塞 UI 线程。
+Future<Object?> readJsonFile(String path) async {
+  try {
+    return await Isolate.run(
+      () => File(path).openRead().transform(utf8.decoder).transform(json.decoder).first,
+    );
+  } on FormatException {
+    throw FormatException(l10nNow.notValidJson);
+  }
+}
+
+/// 读选中文件里的 JSON。有本地路径时在后台 isolate 流式解析;
+/// 只有内存字节时(web)在后台 isolate 解码。
 Future<Object?> readPickedJson(PlatformFile f) async {
   final path = f.path;
-  if (path != null) return readJsonStream(File(path).openRead());
+  if (path != null) return readJsonFile(path);
   final bytes = f.bytes;
   if (bytes == null) throw FormatException(l10nNow.fileReadFailed);
   try {
-    return jsonDecode(utf8.decode(bytes));
+    final ttd = TransferableTypedData.fromList([bytes]);
+    return await Isolate.run(
+      () => jsonDecode(utf8.decode(ttd.materialize().asUint8List())),
+    );
   } on FormatException {
     throw FormatException(l10nNow.notValidJson);
   }

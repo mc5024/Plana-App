@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/editor_theme.dart';
+import '../data/suggestions.dart' show transCacheRev;
 import '../editor_models.dart';
 import '../prompt_blacklist.dart';
 
@@ -28,10 +30,18 @@ const TextStyle kEditorBaseStyle = TextStyle(
 /// 注音字号(与 _FuriganaPainter 的 _transSize 一致,宽度测量用)。
 const TextStyle kTransMeasureStyle = TextStyle(fontSize: 9.5, height: 1);
 
-final _widthCache = <String, double>{};
+final _widthCache = <Object, double>{};
 
 double _textWidth(String s, TextStyle style, TextScaler scaler) {
-  final key = '${style.fontSize}|${scaler.scale(100)}|$s';
+  final fontSize = style.fontSize ?? 14.0;
+  final key = (
+    fontSize,
+    scaler.scale(fontSize),
+    style.fontWeight,
+    style.fontFamily,
+    style.letterSpacing,
+    s,
+  );
   final hit = _widthCache[key];
   if (hit != null) return hit;
   final tp = TextPainter(
@@ -45,17 +55,14 @@ double _textWidth(String s, TextStyle style, TextScaler scaler) {
   return _widthCache[key] = w;
 }
 
-/// 需要补偿的字符下标(**词段最后一个字符**)→ 额外 letterSpacing。
-/// 附着词尾字符:词内不可断行,断行器把「词+译文预算」当整体处理——
-/// 行尾放不下就整词(带译文)折到下一行,译文永不出屏。
-/// [base] 必须与 TextField 实际渲染样式同字号,否则补偿量对不上。
-Map<int, double> tagExtraSpacing(
+Map<int, double> tagExtraSpacingFromToks(
   String text,
+  List<Tok> toks,
   TextScaler scaler, {
   TextStyle base = kEditorBaseStyle,
 }) {
   final out = <int, double>{};
-  for (final t in parseToks(text)) {
+  for (final t in toks) {
     final tr = t.trans;
     if (tr == null || tr.isEmpty || t.segEnd <= t.segStart) continue;
     final segW = _textWidth(text.substring(t.segStart, t.segEnd), base, scaler);
@@ -66,13 +73,22 @@ Map<int, double> tagExtraSpacing(
   return out;
 }
 
-/// 布局同构 span(注音/圈框/排序层测量用):基准样式 + 同款间距。
-TextSpan measureSpan(
+/// 需要补偿的字符下标(**词段最后一个字符**)→ 额外 letterSpacing。
+/// 附着词尾字符:词内不可断行,断行器把「词+译文预算」当整体处理——
+/// 行尾放不下就整词(带译文)折到下一行,译文永不出屏。
+/// [base] 必须与 TextField 实际渲染样式同字号,否则补偿量对不上。
+Map<int, double> tagExtraSpacing(
   String text,
   TextScaler scaler, {
   TextStyle base = kEditorBaseStyle,
+}) => tagExtraSpacingFromToks(text, parseToks(text), scaler, base: base);
+
+/// 布局同构 span(注音/圈框/排序层测量用):基准样式 + 已有间距表。
+TextSpan measureSpanFromSpacing(
+  String text,
+  Map<int, double> spacing, {
+  TextStyle base = kEditorBaseStyle,
 }) {
-  final spacing = tagExtraSpacing(text, scaler, base: base);
   if (spacing.isEmpty) {
     return TextSpan(text: text, style: base);
   }
@@ -91,6 +107,17 @@ TextSpan measureSpan(
   if (start < text.length) children.add(TextSpan(text: text.substring(start)));
   return TextSpan(style: base, children: children);
 }
+
+/// 布局同构 span(注音/圈框/排序层测量用):基准样式 + 同款间距。
+TextSpan measureSpan(
+  String text,
+  TextScaler scaler, {
+  TextStyle base = kEditorBaseStyle,
+}) => measureSpanFromSpacing(
+  text,
+  tagExtraSpacing(text, scaler, base: base),
+  base: base,
+);
 
 /// 光标驱动编辑器的文本控制器:文本含**原样权重语法**(`N::tag::`/`{}`/`[]`)
 /// 与折叠占位符 `<#名字>`,[buildTextSpan] 现算 token 做文字着色:禁用灰+
@@ -112,8 +139,88 @@ class RichTagController extends TextEditingController {
   List<String> promptBlacklist = const [];
   bool highlightPromptBlacklist = false;
 
+  int _refreshTick = 0;
+
+  /// 外部显式调用 [refresh] 的递增序号,供叠层区分内容刷新与光标移动。
+  int get refreshTick => _refreshTick;
+
+  String? _parsedText;
+  int _parsedRev = -1;
+  List<Tok> _cachedToks = const [];
+  List<WeightSpan> _cachedSpans = const [];
+
+  String? _refsText;
+  Map<String, String> _refsBodies = const {};
+  List<FoldRef> _cachedRefs = const [];
+
+  String? _spacingText;
+  int _spacingRev = -1;
+  Object? _spacingStyleKey;
+  TextScaler? _spacingScaler;
+  Map<int, double> _cachedSpacing = const {};
+
+  /// 按当前文本与翻译缓存版本复用 token / 权重区间解析结果。
+  (List<Tok>, List<WeightSpan>) parsedFor(String t) {
+    final rev = transCacheRev;
+    if (_parsedText == t && _parsedRev == rev) {
+      return (_cachedToks, _cachedSpans);
+    }
+    final spans = <WeightSpan>[];
+    final toks = parseToks(t, weightSpans: spans);
+    _parsedText = t;
+    _parsedRev = rev;
+    _cachedToks = toks;
+    _cachedSpans = spans;
+    return (toks, spans);
+  }
+
+  /// 按当前文本与折叠表复用折叠占位符解析结果。
+  List<FoldRef> foldRefsFor(String t) {
+    final bodies = foldBodies;
+    if (_refsText == t && mapEquals(_refsBodies, bodies)) {
+      return _cachedRefs;
+    }
+    final refs = parseFoldRefs(t, bodies);
+    _refsText = t;
+    _refsBodies = bodies.isEmpty ? const {} : Map<String, String>.of(bodies);
+    _cachedRefs = refs;
+    return refs;
+  }
+
+  static Object _layoutStyleKey(TextStyle s) =>
+      (s.fontSize, s.fontWeight, s.fontFamily, s.letterSpacing, s.height);
+
+  /// 按当前文本、字号与缩放因子复用译文宽度补偿表。
+  Map<int, double> spacingFor(
+    String t,
+    TextScaler scaler, {
+    required TextStyle base,
+    required bool enabled,
+  }) {
+    if (!enabled) return const <int, double>{};
+    final rev = transCacheRev;
+    final styleKey = _layoutStyleKey(base);
+    if (_spacingText == t &&
+        _spacingRev == rev &&
+        _spacingStyleKey == styleKey &&
+        _spacingScaler == scaler) {
+      return _cachedSpacing;
+    }
+    final (toks, _) = parsedFor(t);
+    final spacing = tagExtraSpacingFromToks(t, toks, scaler, base: base);
+    _spacingText = t;
+    _spacingRev = rev;
+    _spacingStyleKey = styleKey;
+    _spacingScaler = scaler;
+    _cachedSpacing = spacing;
+    return spacing;
+  }
+
   /// 文本没变但外部数据到了(翻译缓存灌注完成)时手动触发重建/重绘。
-  void refresh() => notifyListeners();
+  void refresh() {
+    _refreshTick++;
+    notifyListeners();
+  }
 
   @override
   TextSpan buildTextSpan({
@@ -125,9 +232,8 @@ class RichTagController extends TextEditingController {
     final scheme = context.scheme;
     final pal = context.editor;
     final t = text;
-    final spans = <WeightSpan>[];
-    final toks = parseToks(t, weightSpans: spans);
-    final refs = parseFoldRefs(t, foldBodies);
+    final (toks, spans) = parsedFor(t);
+    final refs = foldRefsFor(t);
     final blacklistedRanges = !highlightPromptBlacklist
         ? const <(int, int)>{}
         : {
@@ -138,9 +244,12 @@ class RichTagController extends TextEditingController {
             ))
               (tok.segStart, tok.segEnd),
           };
-    final spacing = showTrans
-        ? tagExtraSpacing(t, MediaQuery.textScalerOf(context), base: base)
-        : const <int, double>{};
+    final spacing = spacingFor(
+      t,
+      MediaQuery.textScalerOf(context),
+      base: base,
+      enabled: showTrans,
+    );
 
     // 组权重记号(词条之外的 `1.2::`/`::`/`{`/`}`):按组方向着色,
     // 不再混同于逗号的灰。取覆盖该字符的最内层权重区间定方向。
@@ -168,23 +277,13 @@ class RichTagController extends TextEditingController {
       return best.mult > 1 ? pal.weightUp : pal.weightDown;
     }
 
-    // 折叠占位符 `<#名字>`:`#名字` 全彩 primary 当标题读,两侧尖括号淡一档。
-    // 占位符是货真价实的正文字符,只着色、零布局技巧。
-    Color? foldColor(int k) {
-      for (final r in refs) {
-        if (k < r.start || k >= r.end) continue;
-        final edge = k == r.start || k == r.end - 1;
-        return edge ? scheme.primary.withValues(alpha: .40) : scheme.primary;
-      }
-      return null;
-    }
-
     // 逐字符着色:token 内=正文色(记号淡一档),token 外=分隔色
     final children = <InlineSpan>[];
     final buf = StringBuffer();
     Color? curColor;
     var curStrike = false;
     var ti = 0;
+    var fi = 0;
 
     void flush() {
       if (buf.isEmpty) return;
@@ -207,11 +306,19 @@ class RichTagController extends TextEditingController {
       while (ti < toks.length && toks[ti].segEnd <= k) {
         ti++;
       }
+      while (fi < refs.length && refs[fi].end <= k) {
+        fi++;
+      }
       final inTok =
           ti < toks.length && k >= toks[ti].segStart && k < toks[ti].segEnd;
       Color c;
       var strike = false;
-      final fc = foldColor(k);
+      Color? fc;
+      if (fi < refs.length && k >= refs[fi].start && k < refs[fi].end) {
+        final r = refs[fi];
+        final edge = k == r.start || k == r.end - 1;
+        fc = edge ? scheme.primary.withValues(alpha: .40) : scheme.primary;
+      }
       if (fc != null) {
         c = fc;
       } else if (!inTok) {

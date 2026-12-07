@@ -52,6 +52,16 @@ class CredentialStore extends FlutterSecureStorage {
     return v;
   }
 
+  static bool _isKeystoreBrokenError(Object e) {
+    final s = e.toString().toLowerCase();
+    return s.contains('badpaddingexception') ||
+        s.contains('aeadbadtagexception') ||
+        s.contains('keystoreexception') ||
+        s.contains('invalidkeyexception') ||
+        s.contains('keypermanentlyinvalidatedexception') ||
+        s.contains('unrecoverablekeyexception');
+  }
+
   /// 必须在 [PrefsStore.open] 之后:判定要用到它刚从加密存储迁出来的接入方式。
   /// 任何一步出意外都照旧用加密存储,不挡启动。
   ///
@@ -67,23 +77,38 @@ class CredentialStore extends FlutterSecureStorage {
       final file = File('${dir.path}/$fileName');
       if (apple ?? Platform.isIOS) return await _openApple(prefs, secure, file);
       if (prefs.get(backendKey) == 'file') {
-        return CredentialStore._(secure, await PrefsStore.openFile(file));
+        return CredentialStore._(
+          secure,
+          await PrefsStore.openFile(file, throwOnWriteError: true),
+        );
       }
       final mark = prefs.get(canaryKey);
       String? seen;
       var unreadable = false;
+      var keyBroken = false;
       try {
         seen = await secure.read(key: canaryKey);
-      } catch (_) {
+      } catch (e) {
         unreadable = true;
+        keyBroken = _isKeystoreBrokenError(e);
       }
-      final wiped = mark != null
-          ? unreadable || seen != mark
+      final confirmedWipe = mark != null
+          ? (!unreadable ? seen != mark : keyBroken)
           : notifyPrimedIn(prefs) && prefs.get(kAuthModeKey) == null;
-      if (!wiped && await _plant(prefs, secure, mark)) {
+      final transientReadError = mark != null && unreadable && !keyBroken;
+      if (!confirmedWipe &&
+          !transientReadError &&
+          await _plant(prefs, secure, mark)) {
         return CredentialStore._(secure, null);
       }
-      return await _fallBack(prefs, secure, file, wiped: wiped);
+      return await _fallBack(
+        prefs,
+        secure,
+        file,
+        mark: mark,
+        wiped: confirmedWipe || transientReadError,
+        confirmedBroken: confirmedWipe || mark == null,
+      );
     } catch (e) {
       logi('[cred] 启动检查失败,照旧用加密存储: ${e.runtimeType}');
       return CredentialStore._(secure, null);
@@ -180,32 +205,70 @@ class CredentialStore extends FlutterSecureStorage {
     PrefsStore prefs,
     FlutterSecureStorage secure,
     File file, {
+    required String? mark,
     required bool wiped,
+    required bool confirmedBroken,
   }) async {
-    final store = await PrefsStore.openFile(file);
-    // 读得出来的先搬过来:暗号对不上也可能只是种暗号那次进程被杀(加密存储的
-    // 落盘慢半拍),那时数据其实都还在,不该让用户重填。
-    var rescued = 0;
+    Map<String, String>? all;
     try {
-      for (final e in (await secure.readAll()).entries) {
+      all = await secure.readAll();
+    } catch (_) {
+      all = null;
+    }
+
+    if (!confirmedBroken && all != null && mark != null && all[canaryKey] == mark) {
+      return CredentialStore._(secure, null);
+    }
+
+    final toRescue = <MapEntry<String, String>>[];
+    String? rescuedAuthMode;
+    if (all != null) {
+      for (final e in all.entries) {
         if (e.key == canaryKey) continue;
         if (e.key == kAuthModeKey) {
-          // 没能迁进 settings.json 的接入方式,归位到它该在的地方
-          if (prefs.get(kAuthModeKey) == null) {
-            await prefs.write(key: kAuthModeKey, value: e.value);
-          }
+          rescuedAuthMode = e.value;
           continue;
         }
-        // 还没迁走的老设置项归 PrefsStore 管,它每次启动自己会再试
         if (PrefsStore.migrateKeys.contains(e.key)) continue;
-        await store.write(key: e.key, value: e.value);
-        rescued++;
+        toRescue.add(e);
       }
-    } catch (_) {}
+    }
+
+    if (!confirmedBroken && toRescue.isEmpty) {
+      logi('[cred] 加密存储瞬态读取异常且无待迁凭据,保留加密存储');
+      return CredentialStore._(secure, null);
+    }
+
+    final store = await PrefsStore.openFile(file, throwOnWriteError: true);
+    if (store.loadFailed) {
+      logi('[cred] 凭据文件解析失败,保留加密存储');
+      return CredentialStore._(secure, null);
+    }
+
+    if (rescuedAuthMode != null && prefs.get(kAuthModeKey) == null) {
+      await prefs.write(key: kAuthModeKey, value: rescuedAuthMode);
+    }
+    for (final e in toRescue) {
+      await store.write(key: e.key, value: e.value);
+    }
+    if (toRescue.isEmpty && store.snapshot().isEmpty) {
+      await store.clear();
+    }
     await prefs.write(key: backendKey, value: 'file');
+
+    for (final e in toRescue) {
+      try {
+        await secure.delete(key: e.key);
+      } catch (_) {}
+    }
+    if (rescuedAuthMode != null) {
+      try {
+        await secure.delete(key: kAuthModeKey);
+      } catch (_) {}
+    }
+
+    final rescued = toRescue.length;
     final primed = notifyPrimedIn(prefs);
-    // 走完过引导的人,接入方式也跟着没了:按直连补上,免得再走一遍引导。
-    // Bot 用户去「账号与接入」切回去即可。
     if (primed && prefs.get(kAuthModeKey) == null) {
       await prefs.write(key: kAuthModeKey, value: AuthMode.token.name);
     }
@@ -251,7 +314,17 @@ class CredentialStore extends FlutterSecureStorage {
     WebOptions? webOptions,
     AppleOptions? mOptions,
     WindowsOptions? wOptions,
-  }) => _file?.delete(key: key) ?? _secure.delete(key: key);
+  }) async {
+    final f = _file;
+    if (f != null) {
+      await f.delete(key: key);
+      try {
+        await _secure.delete(key: key);
+      } catch (_) {}
+      return;
+    }
+    await _secure.delete(key: key);
+  }
 
   @override
   Future<bool> containsKey({
@@ -293,7 +366,23 @@ class CredentialStore extends FlutterSecureStorage {
     WindowsOptions? wOptions,
   }) async {
     final f = _file;
-    if (f != null) return f.clear();
+    if (f != null) {
+      final localKeys = f.snapshot().keys.toList();
+      await f.clear();
+      Set<String> keysToDelete;
+      try {
+        keysToDelete = {...localKeys, ...(await _secure.readAll()).keys};
+      } catch (_) {
+        keysToDelete = {...localKeys};
+      }
+      for (final k in keysToDelete) {
+        if (k == canaryKey) continue;
+        try {
+          await _secure.delete(key: k);
+        } catch (_) {}
+      }
+      return;
+    }
     for (final k in [...(await _secure.readAll()).keys]) {
       if (k != canaryKey) await _secure.delete(key: k);
     }

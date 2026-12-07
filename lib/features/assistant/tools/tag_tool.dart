@@ -44,14 +44,31 @@ class LookupTagTool extends AgentTool {
   Future<ToolOutcome> call(ToolContext ctx, Map<String, dynamic> args) async {
     final query = '${args['query'] ?? ''}'.trim();
     if (query.isEmpty) return const ToolOutcome([]);
-    final category = _categories['${args['category'] ?? ''}'.trim()];
+    final category =
+        _categories['${args['category'] ?? ''}'.trim().toLowerCase()];
     final limit = intArg(args['limit'], 10).clamp(1, 20);
     final offline = ctx.offline;
     final wiki = ctx.online;
 
     final List<TagRecord> found;
+    var fellBackToWiki = false;
     if (offline != null) {
-      found = await offline.tags(query, category: category, limit: limit);
+      final local = await offline.tags(query, category: category, limit: limit);
+      if (local.isNotEmpty) {
+        found = local;
+      } else if (wiki != null) {
+        found = [
+          (
+            tag: query.toLowerCase().replaceAll(' ', '_'),
+            zh: '',
+            count: 0,
+            category: -1,
+          ),
+        ];
+        fellBackToWiki = true;
+      } else {
+        found = const [];
+      }
     } else if (wiki != null) {
       // 没有离线词库可查:把原话当成 tag 直接问 Wiki
       found = [
@@ -75,6 +92,9 @@ class LookupTagTool extends AgentTool {
                   .catchError((Object _) => null),
           ])
         : const <String?>[];
+    if (fellBackToWiki && (wikis.isEmpty || (wikis.first ?? '').trim().isEmpty)) {
+      return const ToolOutcome([]);
+    }
     return ToolOutcome([
       for (final (i, r) in found.indexed)
         {

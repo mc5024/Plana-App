@@ -44,10 +44,13 @@ class SearchOcTool extends AgentTool {
   Future<ToolBlock?> prefetch(ToolContext ctx) async {
     final placeholders = ctx.settings.ocPlaceholders;
     if (placeholders) {
-      // 库里的 OC 都进映射:模型写了哪个占位符都认得出来
+      // 库里的 OC 都进映射:优先记中文名,避免本地 OC 折成内部随机 ID
       for (final oc in ctx.ocs) {
-        ctx.ocPlan.add(oc.enName, oc.tagGroup);
         if (oc.zhName.isNotEmpty) ctx.ocPlan.add(oc.zhName, oc.tagGroup);
+        if (oc.enName.isNotEmpty &&
+            (oc.zhName.isEmpty || !isInternalOcId(oc.enName))) {
+          ctx.ocPlan.add(oc.enName, oc.tagGroup);
+        }
       }
       for (final e in (ctx.remembered['oc'] ?? const {}).entries) {
         ctx.ocPlan.add(e.key, e.value);
@@ -57,8 +60,8 @@ class SearchOcTool extends AgentTool {
     final shown = placeholders && hits.isEmpty
         ? [
             for (final e in (ctx.remembered['oc'] ?? const {}).entries)
-              (e.key, e.value),
-          ]
+              if (e.key.isNotEmpty && e.value.isNotEmpty) (e.key, e.value),
+          ].take(kBlockMax).toList()
         : hits;
     final lines = [
       for (final (name, tags) in shown)

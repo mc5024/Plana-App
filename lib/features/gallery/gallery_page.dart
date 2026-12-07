@@ -393,15 +393,17 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
           right: 0,
           bottom: 22,
           child: Center(
-            child: AnimatedSwitcher(
-              duration: Motion.medium,
-              switchInCurve: Motion.emphasized,
-              switchOutCurve: Motion.standard,
-              transitionBuilder: FadeRise.transition(dy: .5),
-              // 切看历史图时胶囊让位(进度看占位卡),不挡图
-              child: showGen
-                  ? const _FollowedPill(key: ValueKey('pill'))
-                  : const SizedBox.shrink(key: ValueKey('nopill')),
+            child: RepaintBoundary(
+              child: AnimatedSwitcher(
+                duration: Motion.medium,
+                switchInCurve: Motion.emphasized,
+                switchOutCurve: Motion.standard,
+                transitionBuilder: FadeRise.transition(dy: .5),
+                // 切看历史图时胶囊让位(进度看占位卡),不挡图
+                child: showGen
+                    ? const _FollowedPill(key: ValueKey('pill'))
+                    : const SizedBox.shrink(key: ValueKey('nopill')),
+              ),
             ),
           ),
         ),

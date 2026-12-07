@@ -133,7 +133,13 @@ class MetadataDetailPage extends StatelessWidget {
       children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(12),
-          child: Image.memory(bytes, width: 88, height: 88, fit: BoxFit.cover),
+          child: Image.memory(
+            bytes,
+            width: 88,
+            height: 88,
+            fit: BoxFit.cover,
+            cacheWidth: (88 * MediaQuery.devicePixelRatioOf(context)).round(),
+          ),
         ),
         const SizedBox(width: 13),
         Expanded(
@@ -216,7 +222,9 @@ class MetadataDetailPage extends StatelessWidget {
     ColorScheme scheme,
     String text, {
     String? copyText,
+    String Function()? copyBuilder,
   }) {
+    final canCopy = copyText != null || copyBuilder != null;
     return Row(
       children: [
         Text(
@@ -229,9 +237,9 @@ class MetadataDetailPage extends StatelessWidget {
           ),
         ),
         const Spacer(),
-        if (copyText != null)
+        if (canCopy)
           InkWell(
-            onTap: () => _copy(context, copyText),
+            onTap: () => _copy(context, copyText ?? copyBuilder!()),
             borderRadius: BorderRadius.circular(6),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
@@ -543,11 +551,16 @@ class MetadataDetailPage extends StatelessWidget {
   }
 
   Widget _rawBlock(BuildContext context, ColorScheme scheme) {
-    final text = _prettyRaw();
+    final text = _prettyRaw(sanitize: true);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _sectionLabel(context, scheme, context.l10n.rawData, copyText: text),
+        _sectionLabel(
+          context,
+          scheme,
+          context.l10n.rawData,
+          copyBuilder: _prettyRaw,
+        ),
         const SizedBox(height: 8),
         Container(
           width: double.infinity,
@@ -569,11 +582,31 @@ class MetadataDetailPage extends StatelessWidget {
     );
   }
 
-  String _prettyRaw() {
+  /// 预览展示时截断超长无空白数据串（如内嵌 Base64 图 / Vibe），复制仍输出完整内容。
+  static Object? _sanitizeRawForDisplay(Object? v) {
+    if (v is Map) {
+      return {
+        for (final e in v.entries) e.key: _sanitizeRawForDisplay(e.value),
+      };
+    }
+    if (v is List) {
+      return [for (final e in v) _sanitizeRawForDisplay(e)];
+    }
+    if (v is String && v.length > 512) {
+      final isBlob = !v.contains(' ') && !v.contains('\n');
+      if (isBlob || v.length > 8192) {
+        return '${v.substring(0, 128)}… <${v.length} chars>';
+      }
+    }
+    return v;
+  }
+
+  String _prettyRaw({bool sanitize = false}) {
+    final data = sanitize ? _sanitizeRawForDisplay(meta.raw) : meta.raw;
     try {
-      return const JsonEncoder.withIndent('  ').convert(meta.raw);
+      return const JsonEncoder.withIndent('  ').convert(data);
     } catch (_) {
-      return meta.raw.toString();
+      return data.toString();
     }
   }
 

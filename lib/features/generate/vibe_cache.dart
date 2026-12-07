@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/store/atomic_file.dart';
 import '../vibe_library/naiv4vibe_codec.dart' show jsNum, kModelToEncodingKey;
 
 /// 持久化的 Vibe 编码缓存(目录制):每条编码一个文件,
@@ -58,9 +59,10 @@ class VibeEncodeCache {
               if (parts.length != 3) continue;
               final ie = double.tryParse(parts[2]);
               if (ie == null) continue;
-              await File(
-                '${dir.path}/${fileNameOf(parts[0], parts[1], ie)}',
-              ).writeAsString(v);
+              await writeStringAtomic(
+                File('${dir.path}/${fileNameOf(parts[0], parts[1], ie)}'),
+                v,
+              );
             }
           }
           await legacy.delete();
@@ -78,6 +80,12 @@ class VibeEncodeCache {
       // 目录不可用按空缓存起步(只影响命中率,不影响生成)
     }
     return VibeEncodeCache._(dir ?? Directory('vibe_encodings'), names);
+  }
+
+  /// 仅查内存索引判断缓存是否存在，不触发磁盘读取。
+  bool contains(String imageHash, String model, double ie) {
+    final n = fileNameOf(imageHash, model, ie);
+    return _mem.containsKey(n) || _names.contains(n);
   }
 
   Future<String?> get(String imageHash, String model, double ie) async {
@@ -114,7 +122,7 @@ class VibeEncodeCache {
   ) async {
     final n = fileNameOf(imageHash, model, ie);
     try {
-      await File('${_dir.path}/$n').writeAsString(encoding);
+      await writeStringAtomic(File('${_dir.path}/$n'), encoding);
       _names.add(n);
       _mem.remove(n);
     } catch (_) {

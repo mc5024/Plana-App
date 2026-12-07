@@ -27,15 +27,18 @@ class AgentToolResult extends AgentEvent {
 /// 模型正在写这一跳的回复。
 ///
 /// 带的是**到此刻为止的全量**,不是增量:`</Think>` 收尾、换一跳重写时正文会整段
-/// 挪位,拿到就整块替换。
+/// 挪位,拿到就整块替换。[reset] 为 true 表示开始新一轮重试,需同步清空工具轨迹。
 class AgentDelta extends AgentEvent {
-  const AgentDelta({this.text = '', this.reasoning = ''});
+  const AgentDelta({this.text = '', this.reasoning = '', this.reset = false});
 
   /// 能直接摆进气泡的正文:`<Think>` 段与 ```tool_call / ```nai_draw 围栏已剔掉。
   final String text;
 
   /// 思考过程:模型原生的 reasoning 字段 + 正文里的 `<Think>` 段。
   final String reasoning;
+
+  /// 是否重置本轮已累积的流式文本与工具轨迹。
+  final bool reset;
 }
 
 /// 终态。拿到它这一轮就结束了。

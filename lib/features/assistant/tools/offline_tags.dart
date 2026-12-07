@@ -5,6 +5,7 @@
 /// 一般 tag 中文名,第一次用到时扫一遍缓存住。
 library;
 
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -60,78 +61,118 @@ String _key(String s) => s.toLowerCase().replaceAll(_punctOrSpace, '');
 bool _isCjk(int r) => r >= 0x4E00 && r <= 0x9FFF;
 bool _hasCjk(String s) => s.runes.any(_isCjk);
 
-typedef _RoleRow = ({String tag, String zh, List<int> key, int count});
+typedef _RoleRow = ({
+  String tag,
+  String zh,
+  List<int> key,
+  String fullKey,
+  int cjkPrefixLen,
+  int count,
+});
 
-/// 按热度降序扫一遍,每 [_chunk] 行让出一次。
-Stream<TagRowView> _scan(TagIndex ix) async* {
-  var n = 0;
+typedef _RoleIndex = ({Map<int, List<_RoleRow>> byPrefix2, Set<String> common});
+
+int _bigramKey(int a, int b) => (a << 21) | b;
+
+/// 在后台 isolate 扫描一次全库,构建双码点前缀倒排索引与通用中文词集合。
+_RoleIndex _buildRoleIndex(TransferableTypedData ttd) {
+  final ix = TagIndex(ttd.materialize().asByteData());
+  final byPrefix2 = <int, List<_RoleRow>>{};
+  final common = <String>{};
   for (final r in ix.rows) {
-    if (++n % _chunk == 0) await Future<void>.delayed(Duration.zero);
-    yield r;
+    final cat = r.category;
+    if (cat == 4) {
+      if (r.count < kRoleAbsFloor) continue;
+      final zh = r.zh;
+      final fullKey = _key(zh);
+      final key = fullKey.runes.toList();
+      if (key.length < _minAlias) continue;
+      var cjkLen = 0;
+      while (cjkLen < key.length && _isCjk(key[cjkLen])) {
+        cjkLen++;
+      }
+      final k2 = _bigramKey(key[0], key[1]);
+      (byPrefix2[k2] ??= []).add((
+        tag: r.tag,
+        zh: zh,
+        key: key,
+        fullKey: fullKey,
+        cjkPrefixLen: cjkLen,
+        count: r.count,
+      ));
+    } else if (cat == 0) {
+      final zh = r.zh;
+      if (zh.isEmpty) continue;
+      final key = _key(zh);
+      final len = key.runes.length;
+      if (len >= _minPrefix && len <= 6) common.add(key);
+    }
   }
+  return (byPrefix2: byPrefix2, common: common);
 }
+
+Future<_RoleIndex> _buildRoleIndexInIsolate(TransferableTypedData ttd) =>
+    Isolate.run(() => _buildRoleIndex(ttd));
 
 class OfflineTags implements TagLookup {
   OfflineTags(this._index);
 
   final Future<TagIndex?> _index;
 
-  Future<({List<_RoleRow> roles, Set<String> common})?>? _cache;
+  Future<_RoleIndex?>? _cache;
 
   /// 角色行(热度够 [kRoleAbsFloor]、有中文名)和一般 tag 的中文名(只用来否决缩写前缀)。
-  Future<({List<_RoleRow> roles, Set<String> common})?> _roleCache() =>
-      _cache ??= () async {
+  Future<_RoleIndex?> _roleCache() {
+    final hit = _cache;
+    if (hit != null) return hit;
+    late final Future<_RoleIndex?> fut;
+    fut = () async {
+      try {
         final ix = await _index;
         if (ix == null) return null;
-        final roles = <_RoleRow>[];
-        final common = <String>{};
-        await for (final r in _scan(ix)) {
-          final cat = r.category;
-          if (cat == 4) {
-            if (r.count < kRoleAbsFloor) continue;
-            final zh = r.zh;
-            final key = _key(zh).runes.toList();
-            if (key.length < _minAlias) continue;
-            roles.add((tag: r.tag, zh: zh, key: key, count: r.count));
-          } else if (cat == 0) {
-            final zh = r.zh;
-            if (zh.isEmpty) continue;
-            final key = _key(zh);
-            final len = key.runes.length;
-            if (len >= _minPrefix && len <= 6) common.add(key);
-          }
-        }
-        return (roles: roles, common: common);
-      }();
+        final ttd = TransferableTypedData.fromList([ix.rawBytes]);
+        return await _buildRoleIndexInIsolate(ttd);
+      } catch (_) {
+        if (identical(_cache, fut)) _cache = null;
+        rethrow;
+      }
+    }();
+    _cache = fut;
+    return fut;
+  }
 
   @override
   Future<List<TagRecord>> roleCandidates(String text, {int limit = 5}) async {
     final cache = await _roleCache();
     final msg = normalizeName(text);
     if (cache == null || msg.isEmpty) return const [];
+    final runes = msg.runes.toList();
+    if (runes.length < _minPrefix) return const [];
+
+    final seenBigram = <int>{};
     final hits = <_RoleRow>[];
-    for (final r in cache.roles) {
-      // 完整命中和各级缩写都以前两个字开头,这两个字不在句子里就整条跳过
-      if (!msg.contains(String.fromCharCodes(r.key.take(_minPrefix)))) {
-        continue;
-      }
-      final full = String.fromCharCodes(r.key);
-      if (msg.contains(full)) {
-        if (!_stopwords.contains(full)) hits.add(r);
-        continue;
-      }
-      // 缩写(芙兰朵露 → 芙兰)只认全汉字前缀,且前缀本身不能是通用词
-      for (var cut = r.key.length - 1; cut >= _minPrefix; cut--) {
-        final head = r.key.take(cut);
-        final prefix = String.fromCharCodes(head);
-        if (!msg.contains(prefix) ||
-            !head.every(_isCjk) ||
-            cache.common.contains(prefix) ||
-            _stopwords.contains(prefix)) {
+    for (var i = 0; i + 1 < runes.length; i++) {
+      final k2 = _bigramKey(runes[i], runes[i + 1]);
+      if (!seenBigram.add(k2)) continue;
+      final bucket = cache.byPrefix2[k2];
+      if (bucket == null) continue;
+      for (final r in bucket) {
+        if (msg.contains(r.fullKey)) {
+          if (!_stopwords.contains(r.fullKey)) hits.add(r);
           continue;
         }
-        hits.add(r);
-        break;
+        // 缩写(芙兰朵露 → 芙兰)只认全汉字前缀,且前缀本身不能是通用词
+        final maxCut = min(r.key.length - 1, r.cjkPrefixLen);
+        for (var cut = maxCut; cut >= _minPrefix; cut--) {
+          final prefix = String.fromCharCodes(r.key, 0, cut);
+          if (!msg.contains(prefix) ||
+              cache.common.contains(prefix) ||
+              _stopwords.contains(prefix)) {
+            continue;
+          }
+          hits.add(r);
+          break;
+        }
       }
     }
     if (hits.isEmpty) return const [];
@@ -171,7 +212,9 @@ class OfflineTags implements TagLookup {
       // 只给出处:列这个作品下的角色,只认 tag 带「_(作品)」的,按热度
       if (works.isEmpty) return const [];
       final out = <TagRecord>[];
-      await for (final r in _scan(ix)) {
+      var n = 0;
+      for (final r in ix.rows) {
+        if (++n % _chunk == 0) await Future<void>.delayed(Duration.zero);
         if (r.category != 4) continue;
         final tag = r.tag;
         if (!inWork(tag)) continue;
@@ -184,7 +227,9 @@ class OfflineTags implements TagLookup {
     final scored = <(int, TagRecord)>[];
     if (_hasCjk(q)) {
       // 中文:比中文名。开头就对上的算强命中,出处对上的再往前提
-      await for (final r in _scan(ix)) {
+      var n = 0;
+      for (final r in ix.rows) {
+        if (++n % _chunk == 0) await Future<void>.delayed(Duration.zero);
         if (r.category != 4) continue;
         final zh = r.zh;
         if (zh.isEmpty) continue;
@@ -198,8 +243,9 @@ class OfflineTags implements TagLookup {
         if (scored.length >= 200) break;
       }
     } else {
-      // 英文:比标签名和别名,口径同编辑页补全
-      for (final h in ix.search(query, limit: 60)) {
+      // 英文:比标签名和别名,加大候选池提升角色类目召回率
+      final scanLimit = max(300, limit * 10);
+      for (final h in ix.search(query, limit: scanLimit)) {
         if (h.category != 4) continue;
         scored.add((
           inWork(h.tag) ? 1 : 0,
@@ -221,14 +267,19 @@ class OfflineTags implements TagLookup {
     if (ix == null || q.isEmpty) return const [];
     bool wanted(int c) => c != 1 && (category == null || c == category);
     if (!_hasCjk(q)) {
+      final scanLimit = category != null
+          ? max(300, limit * 10)
+          : max(60, limit * 4);
       return [
-        for (final h in ix.search(query, limit: 60))
+        for (final h in ix.search(query, limit: scanLimit))
           if (wanted(h.category))
             (tag: h.tag, zh: h.zh ?? '', count: h.count, category: h.category),
       ].take(limit).toList();
     }
     final scored = <(int, TagRecord)>[];
-    await for (final r in _scan(ix)) {
+    var n = 0;
+    for (final r in ix.rows) {
+      if (++n % _chunk == 0) await Future<void>.delayed(Duration.zero);
       final c = r.category;
       if (!wanted(c)) continue;
       final zh = r.zh;
@@ -247,7 +298,9 @@ class OfflineTags implements TagLookup {
   /// 出处 → 作品 tag(按中文名或英文名认),热度最高的三个。
   Future<List<String>> _works(TagIndex ix, String origin) async {
     final out = <String>[];
-    await for (final r in _scan(ix)) {
+    var n = 0;
+    for (final r in ix.rows) {
+      if (++n % _chunk == 0) await Future<void>.delayed(Duration.zero);
       if (r.category != 3) continue;
       final tag = r.tag;
       if (_key(r.zh).contains(origin) || _key(tag).contains(origin)) {

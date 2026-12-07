@@ -27,22 +27,51 @@ class MaskGrid {
       gh = (imgH / 8).ceil(),
       cells = Uint8List((imgW / 8).ceil() * (imgH / 8).ceil());
 
-  MaskGrid._(this.imgW, this.imgH, this.gw, this.gh, this.cells);
+  MaskGrid._(
+    this.imgW,
+    this.imgH,
+    this.gw,
+    this.gh,
+    this.cells,
+    this._nonEmptyCount,
+  );
 
   final int imgW, imgH;
   final int gw, gh;
   final Uint8List cells;
+  int _nonEmptyCount = 0;
 
-  bool get isEmpty {
-    for (final c in cells) {
-      if (c != 0) return false;
+  bool get isEmpty => _nonEmptyCount == 0;
+
+  int _recount() {
+    var n = 0;
+    for (var i = 0; i < cells.length; i++) {
+      if (cells[i] != 0) {
+        cells[i] = 1;
+        n++;
+      }
     }
+    return _nonEmptyCount = n;
+  }
+
+  /// 设置单格状态并维护非空格计数;状态实际变化时返回 true。
+  bool setCell(int index, int value) {
+    final next = value == 0 ? 0 : 1;
+    final prevOccupied = cells[index] != 0;
+    final nextOccupied = next != 0;
+    cells[index] = next;
+    if (prevOccupied == nextOccupied) return false;
+    _nonEmptyCount += nextOccupied ? 1 : -1;
     return true;
   }
 
-  MaskGrid copy() => MaskGrid._(imgW, imgH, gw, gh, Uint8List.fromList(cells));
+  MaskGrid copy() =>
+      MaskGrid._(imgW, imgH, gw, gh, Uint8List.fromList(cells), _nonEmptyCount);
 
-  void restore(Uint8List snapshot) => cells.setAll(0, snapshot);
+  void restore(Uint8List snapshot) {
+    cells.setAll(0, snapshot);
+    _recount();
+  }
 
   /// 落盘格式:`[imgW:u32BE][imgH:u32BE][cells…]`。
   ///
@@ -65,10 +94,14 @@ class MaskGrid {
     if (bd.getUint32(0) != imgW || bd.getUint32(4) != imgH) return false;
     if (data.length - 8 != cells.length) return false;
     cells.setRange(0, cells.length, data, 8);
+    _recount();
     return true;
   }
 
-  void clear() => cells.fillRange(0, cells.length, 0);
+  void clear() {
+    cells.fillRange(0, cells.length, 0);
+    _nonEmptyCount = 0;
+  }
 
   /// 方形笔刷落格(对齐 web 桌面端 drawBrush 方块模式):
   /// 以所在格为中心、round(brush/8) 个格的正方形块,网格锚定。
@@ -81,8 +114,15 @@ class MaskGrid {
     final gx1 = math.min(gw, sx + gridCount);
     final gy1 = math.min(gh, sy + gridCount);
     for (var gy = math.max(0, sy); gy < gy1; gy++) {
+      final row = gy * gw;
       for (var gx = math.max(0, sx); gx < gx1; gx++) {
-        cells[gy * gw + gx] = v;
+        final i = row + gx;
+        final prevOccupied = cells[i] != 0;
+        final nextOccupied = v != 0;
+        cells[i] = v;
+        if (prevOccupied != nextOccupied) {
+          _nonEmptyCount += nextOccupied ? 1 : -1;
+        }
       }
     }
   }
@@ -481,11 +521,15 @@ Future<Uint8List> maskToPng(
     }
   }
   final picture = recorder.endRecording();
-  final img = await picture.toImage(w, h);
-  final data = await img.toByteData(format: ui.ImageByteFormat.png);
-  img.dispose();
-  picture.dispose();
-  return data!.buffer.asUint8List();
+  ui.Image? img;
+  try {
+    img = await picture.toImage(w, h);
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    return data!.buffer.asUint8List();
+  } finally {
+    img?.dispose();
+    picture.dispose();
+  }
 }
 
 /// 从 PNG 裁出子区,输出 PNG。默认像素精确;给了 [outW] / [outH] 就缩放到该尺寸。
@@ -496,29 +540,36 @@ Future<Uint8List> cropPng(
   int? outH,
 }) async {
   final codec = await ui.instantiateImageCodec(src);
-  final frame = await codec.getNextFrame();
-  final img = frame.image;
-  final w = outW ?? rect.w;
-  final h = outH ?? rect.h;
+  ui.Image? img;
+  ui.Picture? picture;
+  ui.Image? out;
+  try {
+    final frame = await codec.getNextFrame();
+    img = frame.image;
+    final w = outW ?? rect.w;
+    final h = outH ?? rect.h;
 
-  final recorder = ui.PictureRecorder();
-  final canvas = ui.Canvas(recorder, ui.Rect.fromLTWH(0, 0, w * 1.0, h * 1.0));
-  canvas.drawImageRect(
-    img,
-    ui.Rect.fromLTWH(rect.x * 1.0, rect.y * 1.0, rect.w * 1.0, rect.h * 1.0),
-    ui.Rect.fromLTWH(0, 0, w * 1.0, h * 1.0),
-    ui.Paint()
-      ..filterQuality = w == rect.w && h == rect.h
-          ? ui.FilterQuality.none
-          : ui.FilterQuality.high,
-  );
-  final picture = recorder.endRecording();
-  final out = await picture.toImage(w, h);
-  final data = await out.toByteData(format: ui.ImageByteFormat.png);
-  img.dispose();
-  out.dispose();
-  picture.dispose();
-  return data!.buffer.asUint8List();
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder, ui.Rect.fromLTWH(0, 0, w * 1.0, h * 1.0));
+    canvas.drawImageRect(
+      img,
+      ui.Rect.fromLTWH(rect.x * 1.0, rect.y * 1.0, rect.w * 1.0, rect.h * 1.0),
+      ui.Rect.fromLTWH(0, 0, w * 1.0, h * 1.0),
+      ui.Paint()
+        ..filterQuality = w == rect.w && h == rect.h
+            ? ui.FilterQuality.none
+            : ui.FilterQuality.high,
+    );
+    picture = recorder.endRecording();
+    out = await picture.toImage(w, h);
+    final data = await out.toByteData(format: ui.ImageByteFormat.png);
+    return data!.buffer.asUint8List();
+  } finally {
+    out?.dispose();
+    picture?.dispose();
+    img?.dispose();
+    codec.dispose();
+  }
 }
 
 /// 扩图发送底图(对齐 web 桌面端 handleGenerate 扩图分支):
@@ -531,24 +582,31 @@ Future<Uint8List> buildExpandImage(
   required int padB,
 }) async {
   final codec = await ui.instantiateImageCodec(src);
-  final img = (await codec.getNextFrame()).image;
-  final w = img.width + padL + padR;
-  final h = img.height + padT + padB;
+  ui.Image? img;
+  ui.Picture? picture;
+  ui.Image? out;
+  try {
+    img = (await codec.getNextFrame()).image;
+    final w = img.width + padL + padR;
+    final h = img.height + padT + padB;
 
-  final recorder = ui.PictureRecorder();
-  final canvas = ui.Canvas(recorder, ui.Rect.fromLTWH(0, 0, w * 1.0, h * 1.0));
-  canvas.drawRect(
-    ui.Rect.fromLTWH(0, 0, w * 1.0, h * 1.0),
-    ui.Paint()..color = const ui.Color(0xFFFFFFFF),
-  );
-  canvas.drawImage(img, ui.Offset(padL * 1.0, padT * 1.0), ui.Paint());
-  final picture = recorder.endRecording();
-  final out = await picture.toImage(w, h);
-  final data = await out.toByteData(format: ui.ImageByteFormat.png);
-  img.dispose();
-  out.dispose();
-  picture.dispose();
-  return data!.buffer.asUint8List();
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder, ui.Rect.fromLTWH(0, 0, w * 1.0, h * 1.0));
+    canvas.drawRect(
+      ui.Rect.fromLTWH(0, 0, w * 1.0, h * 1.0),
+      ui.Paint()..color = const ui.Color(0xFFFFFFFF),
+    );
+    canvas.drawImage(img, ui.Offset(padL * 1.0, padT * 1.0), ui.Paint());
+    picture = recorder.endRecording();
+    out = await picture.toImage(w, h);
+    final data = await out.toByteData(format: ui.ImageByteFormat.png);
+    return data!.buffer.asUint8List();
+  } finally {
+    out?.dispose();
+    picture?.dispose();
+    img?.dispose();
+    codec.dispose();
+  }
 }
 
 /// 扩图 mask:全白(新增区=重绘),原图覆盖区黑(保留)。
@@ -575,11 +633,15 @@ Future<Uint8List> buildExpandMask({
     ui.Paint()..color = const ui.Color(0xFF000000),
   );
   final picture = recorder.endRecording();
-  final out = await picture.toImage(w, h);
-  final data = await out.toByteData(format: ui.ImageByteFormat.png);
-  out.dispose();
-  picture.dispose();
-  return data!.buffer.asUint8List();
+  ui.Image? out;
+  try {
+    out = await picture.toImage(w, h);
+    final data = await out.toByteData(format: ui.ImageByteFormat.png);
+    return data!.buffer.asUint8List();
+  } finally {
+    out?.dispose();
+    picture.dispose();
+  }
 }
 
 /// 混合遮罩外扩的格数(8px 一格)与模糊半径、遍数,与官方一致。
@@ -671,8 +733,14 @@ Future<({Uint8List png, int width, int height})> blendInpaintResult({
   int? regionW,
   int? regionH,
 }) async {
-  Future<ui.Image> decode(Uint8List b) async =>
-      (await (await ui.instantiateImageCodec(b)).getNextFrame()).image;
+  Future<ui.Image> decode(Uint8List b) async {
+    final codec = await ui.instantiateImageCodec(b);
+    try {
+      return (await codec.getNextFrame()).image;
+    } finally {
+      codec.dispose();
+    }
+  }
   final baseImg = await decode(base);
   final patchImg = await decode(patch);
   final maskImg = await decode(mask);
@@ -751,15 +819,19 @@ Future<({Uint8List png, int width, int height})> blendInpaintResult({
     );
     canvas.restore();
     final picture = recorder.endRecording();
-    final out = await picture.toImage(bw, bh);
-    final data = await out.toByteData(format: ui.ImageByteFormat.png);
-    out.dispose();
-    picture.dispose();
-    return (
-      png: withPngTextFrom(data!.buffer.asUint8List(), patch),
-      width: bw,
-      height: bh,
-    );
+    ui.Image? out;
+    try {
+      out = await picture.toImage(bw, bh);
+      final data = await out.toByteData(format: ui.ImageByteFormat.png);
+      return (
+        png: withPngTextFrom(data!.buffer.asUint8List(), patch),
+        width: bw,
+        height: bh,
+      );
+    } finally {
+      out?.dispose();
+      picture.dispose();
+    }
   } finally {
     baseImg.dispose();
     patchImg.dispose();

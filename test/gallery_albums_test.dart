@@ -212,4 +212,51 @@ void main() {
     await expectLater(store.update((_) => fixture()), throwsStateError);
     expect(await file.readAsString(), 'broken');
   });
+
+  test('大相册分组:增删改序、归组与移出、老档兼容与孤儿归属清理', () {
+    final g1 = const AlbumGroup(id: 'grp_1', name: '角色合集', createdAt: 10);
+    final g2 = const AlbumGroup(id: 'grp_2', name: '画风试验', createdAt: 20);
+    final base = fixture().copyWith(groups: [g1, g2]);
+    expect(base.albumsInGroup(null).map((a) => a.id), ['a', 'b', 'c']);
+    expect(base.albumsInGroup('grp_1'), isEmpty);
+
+    // 批量归组 + 无变化返回自身
+    final grouped = base.setAlbumsGroup({'a', 'c'}, 'grp_1');
+    expect(grouped.albumsInGroup('grp_1').map((a) => a.id), ['a', 'c']);
+    expect(grouped.albumsInGroup(null).map((a) => a.id), ['b']);
+    expect(identical(grouped.setAlbumsGroup({'a'}, 'grp_1'), grouped), isTrue);
+
+    // JSON 往返
+    final back = AlbumsData.fromJson(jsonDecode(jsonEncode(grouped.toJson())));
+    expect(back.groups.map((g) => g.id), ['grp_1', 'grp_2']);
+    expect(back.albumsInGroup('grp_1').map((a) => a.id), ['a', 'c']);
+    expect(back.albumsInGroup(null).map((a) => a.id), ['b']);
+
+    // 分组排序
+    final reordered = back.reorderGroups(['grp_2', 'grp_1']);
+    expect(reordered.groups.map((g) => g.id), ['grp_2', 'grp_1']);
+    expect(
+      identical(reordered.reorderGroups(['grp_2', 'grp_1']), reordered),
+      isTrue,
+    );
+
+    // 解散分组:只删分组,组内相册退回未分组,图片归属不变
+    final dissolved = reordered.deleteGroup('grp_1');
+    expect(dissolved.groups.map((g) => g.id), ['grp_2']);
+    expect(dissolved.albums.map((a) => a.id), ['a', 'b', 'c']);
+    expect(dissolved.albumsInGroup(null).map((a) => a.id), ['a', 'b', 'c']);
+    expect(dissolved.ofImage('one'), {'a', 'c'});
+
+    // 兼容无 groups 字段的旧版 JSON 及指向不存在分组的孤儿 groupId
+    final legacyJson = <String, Object?>{
+      'v': 1,
+      'albums': [
+        {'id': 'a', 'name': 'A', 'createdAt': 1, 'groupId': 'grp_missing'},
+      ],
+      'memberships': {'one': ['a']},
+    };
+    final legacy = AlbumsData.fromJson(legacyJson);
+    expect(legacy.groups, isEmpty);
+    expect(legacy.album('a')?.groupId, isNull);
+  });
 }

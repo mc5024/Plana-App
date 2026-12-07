@@ -126,6 +126,7 @@ class GenQueueNotifier extends Notifier<GenQueueState> {
   static const cap = 20;
 
   int _seq = 0;
+  bool _pausedOnAmbiguous = false;
 
   @override
   GenQueueState build() => const GenQueueState();
@@ -136,6 +137,7 @@ class GenQueueNotifier extends Notifier<GenQueueState> {
   /// 当前编辑器状态快照入队;满则拒绝。
   bool enqueue() {
     if (_poolCount >= cap) return false;
+    _pausedOnAmbiguous = false;
     // 与手动生成同语义:入队即按模块配置剥离,消费时不再看配置
     final snap = stripHiddenModules(
       ref.read(generateProvider),
@@ -172,15 +174,16 @@ class GenQueueNotifier extends Notifier<GenQueueState> {
       state.items.length + ref.read(generationProvider).jobs.length;
 
   void remove(int id) {
-    state = state.copyWith(
-      items: [
-        for (final t in state.items)
-          if (t.id != id) t,
-      ],
-    );
+    final next = [
+      for (final t in state.items)
+        if (t.id != id) t,
+    ];
+    if (next.isEmpty) _pausedOnAmbiguous = false;
+    state = state.copyWith(items: next);
   }
 
   void clear() {
+    _pausedOnAmbiguous = false;
     state = state.copyWith(items: const []);
   }
 
@@ -195,8 +198,10 @@ class GenQueueNotifier extends Notifier<GenQueueState> {
   }
 
   void reorder(int oldIndex, int newIndex) {
-    if (oldIndex < 0 || newIndex < 0 ||
-        oldIndex >= state.items.length || newIndex >= state.items.length) {
+    if (oldIndex < 0 ||
+        newIndex < 0 ||
+        oldIndex >= state.items.length ||
+        newIndex >= state.items.length) {
       return;
     }
     final items = [...state.items];
@@ -206,8 +211,14 @@ class GenQueueNotifier extends Notifier<GenQueueState> {
 
   void removeHistory(int id) {
     state = state.copyWith(
-      completed: [for (final e in state.completed) if (e.task.id != id) e],
-      failed: [for (final e in state.failed) if (e.task.id != id) e],
+      completed: [
+        for (final e in state.completed)
+          if (e.task.id != id) e,
+      ],
+      failed: [
+        for (final e in state.failed)
+          if (e.task.id != id) e,
+      ],
     );
   }
 
@@ -249,10 +260,13 @@ class GenQueueNotifier extends Notifier<GenQueueState> {
   }
 
   /// 有排队任务时开始消费;循环中让位,由对方收尾时再拉起。
-  /// 手动生成中不再让位:并行之后手动那条只是池子里的一员,不挡队列。
-  Future<void> maybeStart() async {
+  /// [manual] 为 true 时允许用户显式恢复因疑似扣点而暂停的队列;
+  /// 自动续跑(`manual == false`)在疑似扣点暂停期间不再静默重跑。
+  Future<void> maybeStart({bool manual = false}) async {
     if (state.active || state.items.isEmpty) return;
+    if (_pausedOnAmbiguous && !manual) return;
     if (ref.read(loopStatusProvider).active) return;
+    _pausedOnAmbiguous = false;
     await _drain();
   }
 
@@ -333,6 +347,8 @@ class GenQueueNotifier extends Notifier<GenQueueState> {
             continue;
           }
           failed = true;
+          // 疑似已扣点:暂停后不再自动续跑,等用户手动继续(见 maybeStart)
+          if (outcome == GenOutcome.maybeCharged) _pausedOnAmbiguous = true;
           state = state.copyWith(
             items: [task, ...state.items],
             failed: history,
@@ -353,6 +369,8 @@ class GenQueueNotifier extends Notifier<GenQueueState> {
       }
     }
 
+    var done = 0;
+    var left = state.items.length;
     try {
       final workers = await gen.concurrency();
       await Future.wait([for (var i = 0; i < workers; i++) worker()]);
@@ -363,28 +381,31 @@ class GenQueueNotifier extends Notifier<GenQueueState> {
         title: state.items.isEmpty ? l.queueDone : l.queuePaused,
         detail: l.bgImagesDone(state.done),
       );
+      done = state.done;
+      left = state.items.length;
+      state = GenQueueState(
+        items: state.items,
+        completed: state.completed,
+        failed: state.failed,
+        failureMode: state.failureMode,
+      );
     }
 
-    final done = state.done;
-    final left = state.items.length;
-    state = GenQueueState(
-      items: state.items,
-      completed: state.completed,
-      failed: state.failed,
-      failureMode: state.failureMode,
-    );
-
-    // 与循环同款收尾:岛上先显示完成态;前台不留通知,后台留一条汇总可点回应用
-    final all = left == 0;
-    final l = l10nNow;
-    await LiveProgress.instance.finish(
-      title: all ? l.queueDone : l.queuePaused,
-      text: _appForeground
-          ? ''
-          : (all ? l.queueDoneText(done) : l.queueLeftText(left)),
-      short: all ? l.shortDone : l.shortPaused,
-      keep: !_appForeground,
-    );
+    // 与循环同款收尾:仅在无其余并行生成且通知由出图持有时落地完成态;
+    // 前台不留通知,后台留一条汇总可点回应用
+    if (LiveProgress.instance.active &&
+        ref.read(generationProvider).jobs.isEmpty) {
+      final all = left == 0;
+      final l = l10nNow;
+      await LiveProgress.instance.finish(
+        title: all ? l.queueDone : l.queuePaused,
+        text: _appForeground
+            ? ''
+            : (all ? l.queueDoneText(done) : l.queueLeftText(left)),
+        short: all ? l.shortDone : l.shortPaused,
+        keep: !_appForeground,
+      );
+    }
   }
 
   static List<QueueHistoryEntry> _appendHistory(

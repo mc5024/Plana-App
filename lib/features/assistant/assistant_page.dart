@@ -66,6 +66,24 @@ import '../../l10n/l10n.dart';
 /// 对话列表里「正在跑」那一条的 key。消息 id 是时间戳拼的,撞不上。
 const _kLiveKey = '__live';
 
+/// 按 hash 缓存对话附图字节,避免父节点重建时重复读盘并击穿 ImageCache。
+final _assistantBlobProvider = FutureProvider.autoDispose
+    .family<Uint8List?, String>(
+      (ref, hash) => ref.read(appStoresProvider).assistant.image(hash),
+    );
+
+/// 四行思考预览框最多保留的尾部字符数(超出部分在不可滚视口外不可见)。
+const _kThinkTailChars = 800;
+
+String _tailSlice(String s, int maxChars) {
+  if (s.length <= maxChars) return s;
+  var start = s.length - maxChars;
+  if (start < s.length && (s.codeUnitAt(start) & 0xFC00) == 0xDC00) {
+    start++;
+  }
+  return s.substring(start);
+}
+
 /// 开场白。`canvas` = 这句话离了创作页那串词就没意义,点它等于顺手替用户勾上
 /// 「引用创作页」;创作页是空的时候这类开场白整条不出(点了也只能得到一句「你还没写」)。
 List<({String text, bool canvas})> _suggests(AppLocalizations l) => [
@@ -86,7 +104,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
     with AutomaticKeepAliveClientMixin {
   final _input = TextEditingController();
   final _inputFocus = FocusNode();
-  final _scroll = ScrollController();
+  int _scrollToken = 0;
 
   /// 这一条要不要把创作页的提示词带上。**纯一次性:每发一次回到关**,和带图一样。
   ///
@@ -100,7 +118,6 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
   void dispose() {
     _input.dispose();
     _inputFocus.dispose();
-    _scroll.dispose();
     super.dispose();
   }
 
@@ -108,11 +125,9 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
   @override
   bool get wantKeepAlive => true;
 
-  /// 回到底部。列表是**倒着**的(见 [_list]),所以底 = offset 0,一个常数 ——
-  /// 不必去问 `maxScrollExtent`(懒加载列表那个值是估的,本来就够不着真底)。
+  /// 回到底部。列表是**倒着**的(见 [_list]),所以底 = offset 0。
   void _toBottom() {
-    if (!_scroll.hasClients) return;
-    _scroll.animateTo(0, duration: Motion.fast, curve: Motion.standard);
+    if (mounted) setState(() => _scrollToken++);
   }
 
   /// [canvas] 给开场白用:那几句自带「要不要引用创作页」的答案,不必先让用户
@@ -128,6 +143,11 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
       await n.resumeQueue();
       return;
     }
+    final imgBytes = [for (final i in imgs) i.bytes];
+    if (!n.canEnqueue(images: imgBytes)) {
+      hintSnack(context, context.l10n.assistantQueueFull, icon: Icons.schedule);
+      return;
+    }
     final withCanvas = canvas ?? _withCanvas;
     final queued = ref.read(assistantProvider).running;
     _input.clear();
@@ -136,11 +156,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
     // 排队时留着键盘,接着写下一句
     if (!queued) _inputFocus.unfocus();
     _toBottom();
-    await n.submit(
-      text,
-      images: [for (final i in imgs) i.bytes],
-      withCanvas: withCanvas,
-    );
+    await n.submit(text, images: imgBytes, withCanvas: withCanvas);
     _toBottom();
   }
 
@@ -156,11 +172,22 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
     if (room <= 0) return full();
     final source = await showAttachSourceDialog(context);
     if (source == null || !mounted) return;
-    final picked = source == AttachSource.gallery
-        ? await pickGalleryImages(context, ref, max: room)
-        : await pickImageFiles(context);
+    final List<PickedImage> picked;
+    if (source == AttachSource.gallery) {
+      picked = await pickGalleryImages(context, ref, max: room);
+    } else if (room == 1) {
+      final one = await pickImageFile(context);
+      picked = one == null ? const [] : [one];
+    } else {
+      picked = await pickImageFiles(context, max: room);
+    }
     if (picked.isEmpty || !mounted) return;
-    if (drafts.add(picked) < picked.length) full();
+    final currentRoom = kMaxAttach - ref.read(draftImagesProvider).length;
+    if (currentRoom <= 0) return full();
+    final limited = picked.length > currentRoom
+        ? picked.sublist(0, currentRoom)
+        : picked;
+    if (drafts.add(limited) < picked.length) full();
   }
 
   /// 「新对话」。**不弹回执** —— 这个动作本来就没有后果:上一段原样躺在
@@ -220,7 +247,11 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
                     key: const ValueKey('empty'),
                     child: _empty(scheme),
                   )
-                : KeyedSubtree(key: const ValueKey('list'), child: _list(st)),
+                : _MessageList(
+                    key: const ValueKey('list'),
+                    scrollToken: _scrollToken,
+                    builder: (scroll) => _list(st, scroll),
+                  ),
           ),
         ),
         if (supported && usable) _inputBar(scheme, st),
@@ -316,50 +347,53 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
   );
 
   /// 空对话:不写产品介绍,四句能点的开场铺在输入框上方,第一句就是最常用的诉求。
-  Widget _empty(ColorScheme scheme) => Align(
-    alignment: Alignment.bottomCenter,
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
-            child: Text(
-              context.l10n.askAnything,
-              style: context.texts.titleSmall!.copyWith(
-                color: scheme.onSurfaceVariant,
+  Widget _empty(ColorScheme scheme) {
+    final hasCanvas = _canvasHasContent();
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+              child: Text(
+                context.l10n.askAnything,
+                style: context.texts.titleSmall!.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
             ),
-          ),
-          for (final s in _suggests(context.l10n))
-            if (!s.canvas || _canvasHasContent())
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Lifted(
-                  radius: BorderRadius.circular(12),
-                  child: Material(
-                    color: scheme.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(12),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () => _send(preset: s.text, canvas: s.canvas),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 13,
+            for (final s in _suggests(context.l10n))
+              if (!s.canvas || hasCanvas)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Lifted(
+                    radius: BorderRadius.circular(12),
+                    child: Material(
+                      color: scheme.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(12),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => _send(preset: s.text, canvas: s.canvas),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 13,
+                          ),
+                          child: Text(s.text, style: context.texts.bodyMedium),
                         ),
-                        child: Text(s.text, style: context.texts.bodyMedium),
                       ),
                     ),
                   ),
                 ),
-              ),
-        ],
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   /// 消息列表**倒序渲染**(`reverse: true`)。
   ///
@@ -375,7 +409,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
   ///
   /// 顺带修好了「往回翻历史时被新消息拽回去」——倒序列表在用户滚上去之后,
   /// 新消息插在下面不动他的位置。
-  Widget _list(AssistantState st) {
+  Widget _list(AssistantState st, ScrollController scroll) {
     // 只有**最后一份提议**的气泡里带处置按钮;更早的按钮在弹层里。
     // 「最后一份」不等于「最后一条消息」—— 中间夹几轮纯聊天很常见,那时候
     // 还没处置的仍是上面那份,把它的按钮收起来等于把用户正要按的东西藏了。
@@ -397,7 +431,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
         ref.watch(assistantSettingsProvider.select((s) => s.value?.fontSize)) ??
         AssistantSettings.fontSizeDefault;
     return ListView.builder(
-      controller: _scroll,
+      controller: scroll,
       reverse: true,
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
       itemCount: nq + live + st.msgs.length,
@@ -436,11 +470,18 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
           );
         }
         if (running && i == nq) {
+          int? since;
+          for (final m in st.msgs.reversed) {
+            if (m.role == MsgRole.user) {
+              since = m.at;
+              break;
+            }
+          }
           return _Enter(
             key: const ValueKey(_kLiveKey),
             animate: true,
             grow: true,
-            child: _LiveTurn(state: st, fontSize: fontSize),
+            child: _LiveTurn(since: since, fontSize: fontSize),
           );
         }
         final at = st.msgs.length - 1 - (i - nq - live);
@@ -547,10 +588,14 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
           dropFocusSoon(); // 不改了:同样别让焦点还回输入框
           return;
         }
-        final t = n.truncateFrom(m.id);
-        if (t == null) return;
-        _input.text = t;
-        _input.selection = TextSelection.collapsed(offset: t.length);
+        final draft = await n.truncateForEdit(m.id);
+        if (draft == null || !mounted) return;
+        _input.text = draft.text;
+        _input.selection = TextSelection.collapsed(offset: draft.text.length);
+        ref.read(draftImagesProvider.notifier).set([
+          for (final b in draft.images) PickedImage('image', b),
+        ]);
+        setState(() => _withCanvas = draft.withCanvas);
         // 长按的那条多半在上面,改完要发的地方在最下面
         _toBottom();
         // 放到下一帧再要焦点:菜单关掉的这一帧里,InputFocusGuard 会把「又回到输入框」
@@ -934,16 +979,20 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
   }
 
   /// 创作页有没有能带给 AI 的内容。设成「隐藏」的提示词不算:只剩它们时引用也是白纸。
-  bool _canvasHasContent() => canvasHasContent(
-    ref.watch(generateProvider),
-    hidden: ref.watch(toolSettingsProvider).value?.hiddenFields ?? const {},
-  );
+  bool _canvasHasContent() {
+    final hidden = ref.watch(
+      toolSettingsProvider.select(
+        (s) => s.value?.hiddenFields ?? const {},
+      ),
+    );
+    return ref.watch(
+      generateProvider.select((g) => canvasHasContent(g, hidden: hidden)),
+    );
+  }
 
   Widget _inputBar(ColorScheme scheme, AssistantState st) {
     final running = st.running;
     final pending = ref.watch(draftImagesProvider);
-    final hasDraft = _input.text.trim().isNotEmpty || pending.isNotEmpty;
-    final canSend = hasDraft || (!running && st.queue.isNotEmpty);
     final hasCanvas = _canvasHasContent();
     // 画布清空了(比如去创作页按了重置)就把勾一起撤掉,不留一个带不出东西的勾。
     if (!hasCanvas && _withCanvas) {
@@ -1001,7 +1050,6 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
                       minLines: 1,
                       maxLines: 5,
                       textInputAction: TextInputAction.newline,
-                      onChanged: (_) => setState(() {}),
                       decoration: InputDecoration(
                         isDense: true,
                         hintText: context.l10n.inputHint,
@@ -1023,10 +1071,19 @@ class _AssistantPageState extends ConsumerState<AssistantPage>
                   ),
                   const SizedBox(width: 8),
                   // 跑着的时候:输入框空着是停止,写了东西是发送(排进队里)
-                  _SendStopButton(
-                    stop: running && !hasDraft,
-                    onSend: canSend ? () => _send() : null,
-                    onStop: _stop,
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _input,
+                    builder: (context, val, _) {
+                      final hasDraft =
+                          val.text.trim().isNotEmpty || pending.isNotEmpty;
+                      final canSend =
+                          hasDraft || (!running && st.queue.isNotEmpty);
+                      return _SendStopButton(
+                        stop: running && !hasDraft,
+                        onSend: canSend ? () => _send() : null,
+                        onStop: _stop,
+                      );
+                    },
                   ),
                 ],
               ),
@@ -1113,6 +1170,48 @@ class _SendStopButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 独立托管 [ScrollController] 的列表容器，确保 [AnimatedSwitcher] 过渡期间
+/// 新旧列表不共享同一个控制器。
+class _MessageList extends StatefulWidget {
+  const _MessageList({
+    super.key,
+    required this.scrollToken,
+    required this.builder,
+  });
+
+  final int scrollToken;
+  final Widget Function(ScrollController controller) builder;
+
+  @override
+  State<_MessageList> createState() => _MessageListState();
+}
+
+class _MessageListState extends State<_MessageList> {
+  final _scroll = ScrollController();
+
+  @override
+  void didUpdateWidget(_MessageList old) {
+    super.didUpdateWidget(old);
+    if (widget.scrollToken != old.scrollToken) {
+      _scrollToBottom();
+    }
+  }
+
+  void _scrollToBottom() {
+    if (_scroll.positions.length != 1) return;
+    _scroll.animateTo(0, duration: Motion.fast, curve: Motion.standard);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_scroll);
 }
 
 /// 图片模型不支持时的门禁。
@@ -1305,87 +1404,83 @@ class _MsgTile extends ConsumerWidget {
     );
   }
 
-  Widget _user(
-    BuildContext context,
-    WidgetRef ref,
-    ColorScheme scheme,
-  ) => Column(
-    crossAxisAlignment: CrossAxisAlignment.end,
-    children: [
-      if (queuedImages.isNotEmpty)
-        _fade(
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: _sentImages([
-              for (final b in queuedImages) _sentImage(b, queuedImages.length),
-            ]),
-          ),
-        )
-      else if (msg.imageHashes.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: _sentImages([
-            for (final h in msg.imageHashes)
-              FutureBuilder(
-                future: ref.read(appStoresProvider).assistant.image(h),
-                builder: (context, snap) => snap.data == null
-                    ? const SizedBox.shrink()
-                    : _sentImage(snap.data!, msg.imageHashes.length),
+  Widget _user(BuildContext context, WidgetRef ref, ColorScheme scheme) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (queuedImages.isNotEmpty)
+            _fade(
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: _sentImages([
+                  for (final b in queuedImages)
+                    _sentImage(context, b, queuedImages.length),
+                ]),
               ),
-          ]),
-        ),
-      GestureDetector(
-        onLongPress: onLongPress,
-        child: _fade(
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: MediaQuery.sizeOf(context).width * .8,
+            )
+          else if (msg.imageHashes.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: _sentImages([
+                for (final h in msg.imageHashes)
+                  _BlobSentImage(hash: h, count: msg.imageHashes.length),
+              ]),
             ),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: context.selectedFill,
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(16),
-                  topRight: Radius.circular(16),
-                  bottomLeft: Radius.circular(16),
-                  bottomRight: Radius.circular(4),
+          GestureDetector(
+            onLongPress: onLongPress,
+            child: _fade(
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.sizeOf(context).width * .8,
                 ),
-              ),
-              child: Text(
-                msg.text,
-                style: context.texts.bodyMedium!.copyWith(
-                  color: context.onSelectedFill,
-                  fontSize: fontSize,
-                  height: 1.5,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: context.selectedFill,
+                    borderRadius: const BorderRadius.only(
+                      topLeft: Radius.circular(16),
+                      topRight: Radius.circular(16),
+                      bottomLeft: Radius.circular(16),
+                      bottomRight: Radius.circular(4),
+                    ),
+                  ),
+                  child: Text(
+                    msg.text,
+                    style: context.texts.bodyMedium!.copyWith(
+                      color: context.onSelectedFill,
+                      fontSize: fontSize,
+                      height: 1.5,
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      ),
-      // 这一轮 AI 看没看见画布,事后光读回复分不出来 —— 留个记号,
-      // 「它怎么没按我的词改」才有答案。
-      if (queued || msg.withCanvas)
-        Padding(
-          padding: const EdgeInsets.only(top: 4, right: 2),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (queued)
-                ..._mark(context, Icons.schedule, context.l10n.queued),
-              if (queued && msg.withCanvas) const SizedBox(width: 10),
-              if (msg.withCanvas)
-                ..._mark(
-                  context,
-                  Icons.draw_outlined,
-                  context.l10n.quotedCreatePage,
-                ),
-            ],
-          ),
-        ),
-    ],
-  );
+          // 这一轮 AI 看没看见画布,事后光读回复分不出来 —— 留个记号,
+          // 「它怎么没按我的词改」才有答案。
+          if (queued || msg.withCanvas)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, right: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (queued)
+                    ..._mark(context, Icons.schedule, context.l10n.queued),
+                  if (queued && msg.withCanvas) const SizedBox(width: 10),
+                  if (msg.withCanvas)
+                    ..._mark(
+                      context,
+                      Icons.draw_outlined,
+                      context.l10n.quotedCreatePage,
+                    ),
+                ],
+              ),
+            ),
+        ],
+      );
 
   /// 一条消息带的几张图,靠右排,放不下折行。
   Widget _sentImages(List<Widget> images) => Wrap(
@@ -1396,11 +1491,18 @@ class _MsgTile extends ConsumerWidget {
   );
 
   /// 一张图:只有一张时大一些,几张时缩小排成一行。
-  Widget _sentImage(Uint8List bytes, int count) {
+  Widget _sentImage(BuildContext context, Uint8List bytes, int count) {
     final side = count > 1 ? 72.0 : 96.0;
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
-      child: Image.memory(bytes, width: side, height: side, fit: BoxFit.cover),
+      child: Image.memory(
+        bytes,
+        width: side,
+        height: side,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        cacheWidth: (side * MediaQuery.devicePixelRatioOf(context)).round(),
+      ),
     );
   }
 
@@ -1677,23 +1779,17 @@ class _EnterState extends State<_Enter> with SingleTickerProviderStateMixin {
 /// 占位做成和回复一样的气泡、一样的字号,带转圈、阶段文案和已经等了几秒:一轮要
 /// 20~40 秒,原先一颗 11 像素的小圈缩在轨迹底下,看着像没在动。跑完回复气泡就出在
 /// 这个位置上。
-class _LiveTurn extends StatelessWidget {
-  const _LiveTurn({required this.state, required this.fontSize});
+class _LiveTurn extends ConsumerWidget {
+  const _LiveTurn({required this.since, required this.fontSize});
 
-  final AssistantState state;
+  final int? since;
   final double fontSize;
 
   @override
-  Widget build(BuildContext context) {
-    // 从发出那一刻算:这一轮是跟那条提问一起开始的(见 AssistantController.send)
-    int? since;
-    for (final m in state.msgs.reversed) {
-      if (m.role == MsgRole.user) {
-        since = m.at;
-        break;
-      }
-    }
+  Widget build(BuildContext context, WidgetRef ref) {
+    final live = ref.watch(assistantLiveProvider);
     return Padding(
+      key: ValueKey('__live_${live.turnSeq}'),
       padding: const EdgeInsets.only(bottom: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1703,19 +1799,20 @@ class _LiveTurn extends StatelessWidget {
             duration: Motion.fast,
             curve: Motion.standard,
             alignment: Alignment.topLeft,
-            child: state.liveTools.isEmpty
+            child: live.liveTools.isEmpty
                 ? const SizedBox(width: double.infinity)
                 : Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: ToolTrail(tools: state.liveTools, running: true),
+                    child: ToolTrail(tools: live.liveTools, running: true),
                   ),
           ),
           _PendingBubble(
-            stage: state.stage,
+            key: ValueKey('__live_bubble_${live.turnSeq}'),
+            stage: live.stage,
             since: since,
             fontSize: fontSize,
-            text: state.liveText,
-            reasoning: state.liveReasoning,
+            text: live.liveText,
+            reasoning: live.liveReasoning,
           ),
         ],
       ),
@@ -1737,6 +1834,7 @@ const _kAiBubbleRadius = BorderRadius.only(
 /// [AgentDelta])。最终那条 AI 气泡长得跟这里一样,所以换过去时不跳版。
 class _PendingBubble extends StatefulWidget {
   const _PendingBubble({
+    super.key,
     required this.stage,
     required this.since,
     required this.fontSize,
@@ -1762,36 +1860,12 @@ class _PendingBubble extends StatefulWidget {
 }
 
 class _PendingBubbleState extends State<_PendingBubble> {
-  late final Timer _tick;
-
   /// 用户手动拨过的开合。null = 没拨过,按「还没开始写正文就摊开」走。
   bool? _thinkManual;
 
   @override
-  void initState() {
-    super.initState();
-    // 秒数每次按墙钟现算,不自己累加:列表滚远了这一条会被回收,重建回来还是对的
-    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _tick.cancel();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
-    final since = widget.since;
-    final secs = since == null
-        ? null
-        : ((DateTime.now().millisecondsSinceEpoch - since) ~/ 1000).clamp(
-            0,
-            9999,
-          );
     final style = context.texts.bodyMedium!.copyWith(
       fontSize: widget.fontSize,
       height: 1.6,
@@ -1828,7 +1902,7 @@ class _PendingBubbleState extends State<_PendingBubble> {
               child: pendingStatusRow(
                 context,
                 stage: widget.stage,
-                secs: secs,
+                liveSince: widget.since,
                 fontSize: widget.fontSize,
                 style: style,
                 trailing: hasThink
@@ -1875,7 +1949,7 @@ class _PendingBubbleState extends State<_PendingBubble> {
         reverse: true,
         physics: const NeverScrollableScrollPhysics(),
         child: Text(
-          widget.reasoning,
+          _tailSlice(widget.reasoning, _kThinkTailChars),
           style: context.texts.labelSmall!.copyWith(
             fontSize: widget.fontSize - 2,
             height: 1.5,
@@ -1979,12 +2053,17 @@ class _ThinkFoldState extends State<_ThinkFold> {
 Widget pendingStatusRow(
   BuildContext context, {
   required String stage,
-  required int? secs,
+  int? secs,
+  int? liveSince,
   required double fontSize,
   required TextStyle style,
   Widget? trailing,
 }) {
   final scheme = context.scheme;
+  final secsStyle = style.copyWith(
+    color: scheme.outline,
+    fontFeatures: const [FontFeature.tabularFigures()],
+  );
   return Row(
     mainAxisSize: MainAxisSize.min,
     children: [
@@ -2009,24 +2088,84 @@ Widget pendingStatusRow(
           style: style,
         ),
       ),
-      if (secs != null) ...[
+      if (liveSince != null) ...[
         const SizedBox(width: 8),
-        Text(
-          secs < 60
-              ? l10nNow.durSecs(secs)
-              : l10nNow.durMinSecs(
-                  secs ~/ 60,
-                  (secs % 60).toString().padLeft(2, '0'),
-                ),
-          style: style.copyWith(
-            color: scheme.outline,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
+        _ElapsedSecs(since: liveSince, style: secsStyle),
+      ] else if (secs != null) ...[
+        const SizedBox(width: 8),
+        Text(_formatSecs(secs), style: secsStyle),
       ],
       if (trailing != null) ...[const SizedBox(width: 4), trailing],
     ],
   );
+}
+
+String _formatSecs(int secs) => secs < 60
+    ? l10nNow.durSecs(secs)
+    : l10nNow.durMinSecs(secs ~/ 60, (secs % 60).toString().padLeft(2, '0'));
+
+/// 独立每秒刷新耗时文本,不牵连气泡正文与思考过程重排。
+class _ElapsedSecs extends StatefulWidget {
+  const _ElapsedSecs({required this.since, required this.style});
+
+  final int since;
+  final TextStyle style;
+
+  @override
+  State<_ElapsedSecs> createState() => _ElapsedSecsState();
+}
+
+class _ElapsedSecsState extends State<_ElapsedSecs> {
+  late final Timer _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final secs =
+        ((DateTime.now().millisecondsSinceEpoch - widget.since) ~/ 1000).clamp(
+          0,
+          9999,
+        );
+    return Text(_formatSecs(secs), style: widget.style);
+  }
+}
+
+class _BlobSentImage extends ConsumerWidget {
+  const _BlobSentImage({required this.hash, required this.count});
+
+  final String hash;
+  final int count;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final bytes = ref.watch(_assistantBlobProvider(hash)).value;
+    if (bytes == null) return const SizedBox.shrink();
+    final side = count > 1 ? 72.0 : 96.0;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: Image.memory(
+        bytes,
+        width: side,
+        height: side,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        cacheWidth: (side * MediaQuery.devicePixelRatioOf(context)).round(),
+      ),
+    );
+  }
 }
 
 /// 换场用的一层:出现时先摆成**相反**的姿态,下一帧再过渡到 [open] 那一头。
@@ -2093,6 +2232,8 @@ class _Thumb extends StatelessWidget {
               width: 64,
               height: 64,
               fit: BoxFit.cover,
+              gaplessPlayback: true,
+              cacheWidth: (64 * MediaQuery.devicePixelRatioOf(context)).round(),
             ),
           ),
         ),

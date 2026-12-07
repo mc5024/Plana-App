@@ -35,8 +35,8 @@ class SearchArtistTool extends AgentTool {
         ? hits
         : [
             for (final e in (ctx.remembered['artist'] ?? const {}).entries)
-              (e.key, e.value),
-          ];
+              if (e.key.isNotEmpty && e.value.isNotEmpty) (e.key, e.value),
+          ].take(kBlockMax).toList();
     final lines = [
       for (final (name, content) in shown)
         if (name.isNotEmpty && content.isNotEmpty)

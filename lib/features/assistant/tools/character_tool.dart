@@ -46,9 +46,14 @@ class SearchCharacterTool extends AgentTool {
     var rows = await offline.roleCandidates(ctx.userText);
     final online = ctx.online;
     if (rows.isNotEmpty && online != null) {
-      final kept = await online.filterRoles(ctx.userText, [
-        for (final r in rows) r.tag,
-      ]);
+      List<String>? kept;
+      try {
+        kept = await online.filterRoles(ctx.userText, [
+          for (final r in rows) r.tag,
+        ]);
+      } catch (_) {
+        kept = null;
+      }
       if (kept != null) {
         rows = [
           for (final r in rows)
@@ -79,9 +84,14 @@ class SearchCharacterTool extends AgentTool {
     final online = ctx.online;
     final offline = ctx.offline;
     // 只给出处是在列一个作品的角色,语义搜词按相关度只回十几条,做不了这个
-    final semantic = online != null && query.isNotEmpty
-        ? await online.characters('$origin $query'.trim())
-        : const <SemanticHit>[];
+    List<SemanticHit> semantic = const [];
+    if (online != null && query.isNotEmpty) {
+      try {
+        semantic = await online.characters('$origin $query'.trim());
+      } catch (_) {
+        semantic = const [];
+      }
+    }
     final local = offline != null
         ? await offline.characters(
             query: query,

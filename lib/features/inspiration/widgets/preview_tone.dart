@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../../core/net/remote_image.dart';
+import '../../../core/store/atomic_file.dart';
 
 /// 预览图底部、名字胶囊所在那块的平均亮度 0..1。取样区底部 22% 高;
 /// 胶囊居中时横向取 15%~85%,靠左([left])时取 0~65%。
@@ -86,7 +87,10 @@ abstract final class PreviewTone {
 
   static Future<void> _save() async {
     try {
-      await _file?.writeAsString(
+      final f = _file;
+      if (f == null) return;
+      await writeStringAtomic(
+        f,
         jsonEncode({
           for (final MapEntry(:key, :value) in _cache.entries)
             key: (value * 1000).round() / 1000,

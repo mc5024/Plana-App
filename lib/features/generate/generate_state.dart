@@ -24,8 +24,19 @@ final generateProvider = NotifierProvider<GenerateNotifier, GenerateState>(
 /// token 读数唯一的角色口径,规则见 [countedCharacters]:模块不可见
 /// (anima 等)时整组不计,免得计数自己变大。
 final countedCharactersProvider = Provider<List<CharacterPrompt>>((ref) {
-  final ms = ref.watch(genModulesProvider).value ?? const GenModuleSettings();
-  return countedCharacters(ref.watch(generateProvider), ms);
+  final (chars, model) = ref.watch(
+    generateProvider.select((s) => (s.characters, s.params.model)),
+  );
+  final visible = ref.watch(
+    genModulesProvider.select(
+      (a) => (a.value ?? const GenModuleSettings()).isVisibleFor(
+        GenModule.character,
+        model,
+      ),
+    ),
+  );
+  if (!visible) return const [];
+  return chars.where((c) => c.enabled).take(maxCharactersOf(model)).toList();
 });
 
 class GenerateNotifier extends Notifier<GenerateState> {
@@ -888,18 +899,20 @@ class GenerateNotifier extends Notifier<GenerateState> {
     );
   }
 
-  /// 读图导入、反推选「新建分区」:正负向成一格「分区 N」接在最后,原有的不动
-  /// (见 [importPromptsInto])。
+  /// 读图导入、反推选「新建分区」:正负向原样成一格「分区 N」接在最后,原有的不动。
   void addPromptSection({String positive = '', String negative = ''}) {
-    state = importPromptsInto(
-      state,
-      positive,
-      negative,
-      SectionImport.newSection,
-      newId: _newId,
-      sectionName: nextSectionName(
-        state.sections.isEmpty ? const [PromptSection.main()] : _rows,
-      ),
+    if (positive.trim().isEmpty && negative.trim().isEmpty) return;
+    final list = state.sections.isEmpty ? const [PromptSection.main()] : _rows;
+    state = state.copyWith(
+      sections: [
+        ...list,
+        PromptSection(
+          id: _newId(),
+          name: nextSectionName(list),
+          positive: positive,
+          negative: negative,
+        ),
+      ],
     );
   }
 

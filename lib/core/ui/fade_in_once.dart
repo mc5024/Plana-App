@@ -38,20 +38,27 @@ class _FadeInOnceState extends State<FadeInOnce> {
   /// 这张图出过帧了。
   bool _shown = false;
 
+  /// 首帧同步命中且未处于 hold 时直接透传原图，跳过 AnimatedOpacity。
+  bool _syncDirect = false;
+
   @override
   void didUpdateWidget(FadeInOnce old) {
     super.didUpdateWidget(old);
-    if (old.source != widget.source) _shown = false;
+    if (old.source != widget.source) {
+      _shown = false;
+      _syncDirect = false;
+    }
   }
 
   Widget _frame(BuildContext context, Widget child, int? frame, bool wasSync) {
     if (frame != null && !_shown) {
       _shown = true;
+      _syncDirect = wasSync && !widget.hold;
       if (widget.onShown case final cb?) {
         WidgetsBinding.instance.addPostFrameCallback((_) => cb());
       }
     }
-    // 同步命中时首帧就带着帧号,opacity 从 1 起步,不会有动画
+    if (_syncDirect && !widget.hold) return child;
     return AnimatedOpacity(
       opacity: _shown && !widget.hold ? 1 : 0,
       duration: Motion.medium,

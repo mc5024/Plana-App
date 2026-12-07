@@ -73,14 +73,21 @@ class CanvasHistoryStore {
 
   File _fileOf(String canvasId) => File('${_dir.path}/$canvasId.json');
 
-  /// 新的在前。
+  /// 新的在前。读盘瞬态异常时不把空列表写进缓存,避免后续写入覆写清空历史。
   Future<List<CanvasHistoryEntry>> load(String canvasId) async {
+    final loaded = await _loadInternal(canvasId);
+    return loaded ?? const <CanvasHistoryEntry>[];
+  }
+
+  Future<List<CanvasHistoryEntry>?> _loadInternal(String canvasId) async {
     final cached = _cache[canvasId];
     if (cached != null) return cached;
     final out = <CanvasHistoryEntry>[];
+    final f = _fileOf(canvasId);
+    var existed = false;
     try {
-      final f = _fileOf(canvasId);
-      if (await f.exists()) {
+      existed = await f.exists();
+      if (existed) {
         final j = jsonDecode(await f.readAsString());
         if (j is Map && j['entries'] is List) {
           for (final e in j['entries'] as List) {
@@ -108,6 +115,7 @@ class CanvasHistoryStore {
       }
     } catch (e) {
       logd('[history] 读取失败: $e');
+      if (existed) return null;
     }
     return _cache[canvasId] ??= out;
   }
@@ -127,7 +135,9 @@ class CanvasHistoryStore {
     try {
       final enc = await _workspace.encodeCanvas(content);
       final json = jsonDecode(jsonEncode(enc.json)) as Map<String, dynamic>;
-      final list = [...await load(canvasId)];
+      final loaded = await _loadInternal(canvasId);
+      if (loaded == null) return;
+      final list = [...loaded];
       final now = DateTime.now().millisecondsSinceEpoch;
       final head = list.firstOrNull;
       if (head != null && head.fingerprint == jsonEncode(json)) {

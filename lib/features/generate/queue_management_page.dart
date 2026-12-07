@@ -57,7 +57,7 @@ class _QueueManagementPageState extends ConsumerState<QueueManagementPage>
             IconButton(
               tooltip: '继续队列',
               icon: const Icon(Icons.play_arrow),
-              onPressed: () => ref.read(genQueueProvider.notifier).maybeStart(),
+              onPressed: () => ref.read(genQueueProvider.notifier).maybeStart(manual: true),
             ),
           if (queue.items.isNotEmpty || queue.completed.isNotEmpty || failedCount > 0)
             IconButton(
@@ -243,7 +243,7 @@ class _QueueManagementPageState extends ConsumerState<QueueManagementPage>
                       icon: Icons.playlist_add_check,
                     );
                     unawaited(
-                      ref.read(genQueueProvider.notifier).maybeStart(),
+                      ref.read(genQueueProvider.notifier).maybeStart(manual: true),
                     );
                   }
                 },

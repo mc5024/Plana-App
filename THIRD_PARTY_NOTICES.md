@@ -19,9 +19,9 @@ Plana 使用了下列第三方组件。相关许可要求在分发时保留版�
 
 | 许可 | 包 |
 |---|---|
-| BSD | `animations` · `crypto` · `flutter_secure_storage` · `gal` · `http` · `path_provider` · `share_plus` · `url_launcher` |
-| MIT | `archive` · `file_picker` · `flutter_riverpod` · `image` · `msgpack_dart` · `unorm_dart` |
-| Apache-2.0 | `cryptography` · `material_color_utilities` · `photo_manager` · `photo_manager_image_provider` |
+| BSD | `animations` · `crypto` · `cupertino_http` · `flutter_secure_storage` · `gal` · `google_sign_in` · `google_sign_in_platform_interface` · `http` · `http_parser` · `intl` · `markdown` · `path_provider` · `share_plus` · `url_launcher` |
+| MIT | `archive` · `file_picker` · `flutter_riverpod` · `image` · `msgpack_dart` · `unorm_dart` · `yaml` |
+| Apache-2.0 | `cryptography` · `material_color_utilities` · `material_symbols_icons` · `photo_manager` · `photo_manager_image_provider` |
 
 Flutter SDK 及其自带组件遵循 BSD 3-Clause(Copyright 2014 The Flutter Authors)。
 完整的依赖许可清单可由 `flutter build` 生成的 `LICENSE` 汇总文件获得,
@@ -80,7 +80,7 @@ SOFTWARE.
 
 | 文件 | 出处 | 许可 |
 |---|---|---|
-| `danbooru.tsv` | 标签表、热度、类目与中文译名取自 [zhulinyv/Auto-NovelAI-Refactor](https://github.com/zhulinyv/Auto-NovelAI-Refactor) 的 `assets/danbooru_tags_full_zh.csv`,上游已不收录的少量旧 tag 沿用其早先的 `danbooru_e621_merged_with_zh.csv`;标签体系与别名归 [Danbooru](https://danbooru.donmai.us/) | 上游项目为 **GPL-3.0**,与本项目同许可,再分发合规 |
+| `danbooru.tagidx` | 离线词库二进制索引(由 `assets/danbooru.tsv` 构建期编译);标签表、热度、类目与中文译名取自 [zhulinyv/Auto-NovelAI-Refactor](https://github.com/zhulinyv/Auto-NovelAI-Refactor) 的 `assets/danbooru_tags_full_zh.csv`,上游已不收录的少量旧 tag 沿用其早先的 `danbooru_e621_merged_with_zh.csv`;标签体系与别名归 [Danbooru](https://danbooru.donmai.us/) | 上游项目为 **GPL-3.0**,与本项目同许可,再分发合规 |
 | `danbooru_zh.tsv`(编进 `danbooru.tagidx`) | 中文联想用的同义叫法(「银发」→ white_hair),取自 [SAkizuki/DanbooruSearch](https://huggingface.co/spaces/SAkizuki/DanbooruSearch) 的 `origin_database/tags_enhanced.csv` 的 `cn_name` 列,由 `tool/import_zh_synonyms.dart` 导入 | 上游项目为 **GPL-3.0**,与本项目同许可,再分发合规 |
 | `zh_pinyin.tsv`(编进 `danbooru.tagidx`) | 拼音联想用的汉字常用读音,由 `tool/gen_zh_pinyin.py` 从 [pypinyin](https://github.com/mozillazg/python-pinyin) 的字音与词组数据统计生成 | **MIT** |
 | `t5_tokenizer.json` | NovelAI 的 T5 分词器词表,字节级原样拷贝 | 版权归 Anlatan;本项目仅为 token 计数而调用,不作他用 |

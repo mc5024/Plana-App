@@ -9,9 +9,11 @@ import 'package:flutter/foundation.dart' show setEquals, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
+import '../app_info.dart' show kAppVersion;
 import '../util/log.dart';
 import 'backend_config.dart';
 import 'backend_http.dart';
+import 'gen_abort.dart';
 import 'nai_client.dart' show NaiUsage, parseNaiUsage;
 
 /// 后端请求失败(网络/非 2xx/格式)。`message` 为可直接展示的人类可读文案。
@@ -1338,6 +1340,30 @@ class BackendClient {
 
   static final _b64 = RegExp(r'^[A-Za-z0-9+/]+={0,2}$');
 
+  static int _b64Sextet(int c) {
+    if (c >= 0x41 && c <= 0x5A) return c - 0x41; // A-Z
+    if (c >= 0x61 && c <= 0x7A) return c - 0x61 + 26; // a-z
+    if (c >= 0x30 && c <= 0x39) return c - 0x30 + 52; // 0-9
+    if (c == 0x2B) return 62; // +
+    if (c == 0x2F) return 63; // /
+    return -1;
+  }
+
+  /// 校验标准 Base64 尾部的未使用填充位是否为 0（等价于 encode(decode(v)) == v，无需整串重编码）。
+  static bool _isCanonicalBase64Tail(String v) {
+    final n = v.length;
+    if (n < 4) return false;
+    if (v.codeUnitAt(n - 1) != 0x3D) return true; // 无 '='
+    if (v.codeUnitAt(n - 2) == 0x3D) {
+      // '==' 结尾：前一个字符低 4 位须为 0
+      final s = _b64Sextet(v.codeUnitAt(n - 3));
+      return s >= 0 && (s & 0xF) == 0;
+    }
+    // '=' 结尾：前一个字符低 2 位须为 0
+    final s = _b64Sextet(v.codeUnitAt(n - 2));
+    return s >= 0 && (s & 0x3) == 0;
+  }
+
   /// 把 [v] 里的长 base64 串(图片、Vibe 编码)抽进 [parts],原处换成 `@part:名字`
   /// 或 `@cache:sha256`(命中 [knownHashes] 时省去重传)。同一串只抽一份。
   static Object? _extractParts(
@@ -1350,11 +1376,20 @@ class BackendClient {
     Set<String>? uploadedHashes,
   }) {
     if (v is String) {
-      if (v.length < 1024 || v.length % 4 != 0 || !_b64.hasMatch(v)) return v;
+      if (v.length < 1024 ||
+          v.length % 4 != 0 ||
+          !_isCanonicalBase64Tail(v) ||
+          !_b64.hasMatch(v)) {
+        return v;
+      }
       final hit = seen[v];
       if (hit != null) return hit;
-      final bytes = base64Decode(v);
-      if (base64Encode(bytes) != v) return v;
+      final Uint8List bytes;
+      try {
+        bytes = base64Decode(v);
+      } on FormatException {
+        return v;
+      }
       if (trackHash) {
         final hash = sha256.convert(bytes).toString();
         if (knownHashes.contains(hash)) {
@@ -2425,7 +2460,9 @@ class BackendClient {
     String mode = 'legacy',
     String? model,
     double? declaredBlurSigma,
+    GenAbort? abort,
   }) async {
+    if (abort?.aborted ?? false) throw BackendException('已取消');
     final sw = Stopwatch()..start();
     final fields = <String, dynamic>{
       'width': width,
@@ -2437,17 +2474,49 @@ class BackendClient {
     };
     final timeout = Duration(seconds: mode == 'nai5' ? 300 : 120);
     final binary = (await caps()).upscaleBinary;
+    if (abort?.aborted ?? false) throw BackendException('已取消');
     final ({bool success, Uint8List? image, String message}) r;
     if (binary) {
-      r = await _upscaleBinary(sessionId, image, fields, timeout);
+      r = await _upscaleBinary(sessionId, image, fields, timeout, abort: abort);
     } else {
-      // 原图与 4× 结果都是几到几十 MB,base64 编解码放后台 isolate
-      final j = await _postJson(
-        '/upscale',
-        {'image': await Isolate.run(() => base64Encode(image)), ...fields},
-        sessionId,
-        timeout,
-      );
+      final stop = Completer<void>();
+      void stopNow() {
+        if (!stop.isCompleted) stop.complete();
+      }
+
+      abort?.whenAbort(stopNow);
+      if (stop.isCompleted) throw BackendException('已取消');
+      // 原图与 4× 结果都是几到几十 MB,base64 与 JSON 编码放后台 isolate
+      final payload = await Isolate.run(() {
+        final b = _utf8Json.convert({'image': base64Encode(image), ...fields});
+        return b is Uint8List ? b : Uint8List.fromList(b);
+      });
+      final req =
+          http.AbortableRequest(
+              'POST',
+              _u('/upscale'),
+              abortTrigger: stop.future,
+            )
+            ..followRedirects = false
+            ..headers.addAll(_headers(sessionId))
+            ..bodyBytes = payload;
+      final Map<String, dynamic> j;
+      try {
+        j = await _handle(
+          () async {
+            try {
+              return await http.Response.fromStream(await _http.send(req));
+            } finally {
+              stopNow();
+            }
+          },
+          timeout: _sendTimeout(payload.length, timeout),
+        );
+      } catch (_) {
+        stopNow();
+        if (abort?.aborted ?? false) throw BackendException('已取消');
+        rethrow;
+      }
       final out = j['image'];
       r = (
         success: j['success'] == true,
@@ -2470,35 +2539,52 @@ class BackendClient {
     String sessionId,
     Uint8List image,
     Map<String, dynamic> fields,
-    Duration timeout,
-  ) async {
+    Duration timeout, {
+    GenAbort? abort,
+  }) async {
     if (baseUrl.isEmpty) throw BackendException('未配置后端地址');
-    final req = http.MultipartRequest('POST', _u('/upscale/binary'))
-      ..headers['Authorization'] = 'Bearer $sessionId'
-      ..files.add(
-        http.MultipartFile.fromBytes(
-          'request',
-          utf8.encode(jsonEncode(fields)),
-          filename: 'blob',
-          contentType: http.MediaType('application', 'json'),
-        ),
-      )
-      ..files.add(
-        http.MultipartFile.fromBytes(
-          'image',
-          image,
-          filename: 'blob',
-          contentType: http.MediaType('image', 'png'),
-        ),
-      );
+    final stop = Completer<void>();
+    void stopNow() {
+      if (!stop.isCompleted) stop.complete();
+    }
+
+    abort?.whenAbort(stopNow);
+    if (stop.isCompleted) throw BackendException('已取消');
+    final req =
+        http.AbortableMultipartRequest(
+            'POST',
+            _u('/upscale/binary'),
+            abortTrigger: stop.future,
+          )
+          ..followRedirects = false
+          ..headers['Authorization'] = 'Bearer $sessionId'
+          ..files.add(
+            http.MultipartFile.fromBytes(
+              'request',
+              utf8.encode(jsonEncode(fields)),
+              filename: 'blob',
+              contentType: http.MediaType('application', 'json'),
+            ),
+          )
+          ..files.add(
+            http.MultipartFile.fromBytes(
+              'image',
+              image,
+              filename: 'blob',
+              contentType: http.MediaType('image', 'png'),
+            ),
+          );
     final http.Response resp;
     try {
       resp = await http.Response.fromStream(
         await _http.send(req),
       ).timeout(_sendTimeout(image.length, timeout));
     } on TimeoutException {
+      stopNow();
       throw BackendException('连接后端超时,请检查地址与网络');
     } catch (_) {
+      stopNow();
+      if (abort?.aborted ?? false) throw BackendException('已取消');
       throw BackendException('无法连接后端,请检查地址与网络');
     }
     final type = resp.headers['content-type'] ?? '';
@@ -2933,7 +3019,9 @@ class BackendClient {
       return chunk;
     });
     final req = http.MultipartRequest('POST', _u('/lora/upload'))
+      ..followRedirects = false
       ..headers['Authorization'] = 'Bearer $sessionId'
+      ..headers[kAppVersionHeader] = kAppVersion
       ..fields['display_name'] = displayName
       ..fields['trigger_words'] = jsonEncode(triggerGroups)
       ..fields['lora_type'] = type

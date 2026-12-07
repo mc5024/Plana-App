@@ -41,6 +41,9 @@ class DocumentSaver(private val activity: Activity) {
         } catch (e: ActivityNotFoundException) {
             pending = null
             result.error("no_activity", "系统里没有能保存文件的界面", null)
+        } catch (e: Exception) {
+            pending = null
+            result.error("start_failed", e.message ?: e.javaClass.simpleName, null)
         }
     }
 
@@ -57,7 +60,9 @@ class DocumentSaver(private val activity: Activity) {
         val resolver = activity.applicationContext.contentResolver
         thread(name = "plana-document-save") {
             val outcome = runCatching {
-                val out = resolver.openOutputStream(uri) ?: throw IOException("打不开目标文件")
+                val out = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull()
+                    ?: resolver.openOutputStream(uri)
+                    ?: throw IOException("打不开目标文件")
                 out.use { o -> File(p.path).inputStream().use { it.copyTo(o, BUFFER) } }
             }
             // 写到一半失败(盘满、源文件没了):对话框那一刻文件已经建好了,

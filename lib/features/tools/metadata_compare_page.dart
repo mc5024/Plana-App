@@ -43,7 +43,7 @@ class _MetadataCompareViewState extends ConsumerState<MetadataCompareView> {
     if (source == null || !mounted) return;
     final picked = source == AttachSource.gallery
         ? await pickGalleryImages(context, ref, max: 2)
-        : await pickImageFiles(context);
+        : await pickImageFiles(context, max: 2);
     if (picked.isEmpty || !mounted) return;
     setState(() => _loading = true);
     final sides = <_Side>[];

@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -5,16 +6,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/auth_mode.dart';
 import '../../core/auth/bot_session_store.dart';
+import '../../core/net/anlas_provider.dart';
 import '../../core/net/backend_client.dart';
 import '../../core/net/backend_config.dart';
 import '../../core/net/bot_socket.dart';
 import '../../core/net/bot_stream.dart';
 import '../../core/net/nai_client.dart';
 import '../../core/net/nai_gate.dart';
+import '../../core/store/app_stores.dart';
 import '../../core/store/gen_settings.dart';
 import '../generate/bot_request.dart';
+import '../generate/cost.dart';
 import '../generate/models.dart';
 import '../generate/nai_request.dart';
+import '../stats/key_ledger.dart';
 import 'tag_models.dart';
 import '../../l10n/l10n.dart';
 
@@ -103,6 +108,8 @@ Future<Uint8List> generateTagPreview(
     params: const GenParams().copyWith(width: w, height: h),
   );
 
+  final anlasNotifier = ref.read(anlasProvider.notifier);
+
   if (ref.read(authModeProvider).value == AuthMode.bot) {
     final session = ref.read(botSessionProvider).value;
     if (session == null) throw BackendException('暂未开放');
@@ -131,17 +138,23 @@ Future<Uint8List> generateTagPreview(
       client: client,
       onProgress: (step, total, _, _) => onStep?.call(step, total),
     );
+    try {
+      unawaited(anlasNotifier.refresh().catchError((_) {}));
+    } catch (_) {}
     return out.first;
   }
 
-  // 同超分:预览也吃直连那条账号限额,得和生成抢同一个闸门,否则生成中开预览
-  // 两边一起 429。整段流都在槽里 —— 拿到首帧就放槽的话后半程仍在占着连接。
-  // paid:预览就是一张正经的图,该扣的点一分不少,所以没勾「参与点数生成」的 Key
-  // 不参与。用哪把由闸门定。
-  // 关了流式就跟创作页一样走一次性端点(自定义接口可能只有那一个),
-  // 那时没有逐步进度,onStep 一次都不响 —— 调用方本就按不确定进度渲染。
+  KeyLedgerStore? ledger;
+  try {
+    ledger = ref.read(appStoresProvider).ledger;
+  } catch (_) {}
+
+  final isOpus = ref.read(anlasProvider).asData?.value?.isOpus ?? false;
+  final v5Charged = ref.read(v5ChargedProvider);
+  final cost = estimateCost(s, isOpus: isOpus, v5Charged: v5Charged);
+
   final streaming = ref.read(genSettingsProvider).value?.streamGen ?? true;
-  final last = await ref.read(naiGateProvider).run(paid: true, (
+  final last = await ref.read(naiGateProvider).run(paid: cost > 0, (
     token,
     base,
   ) async {
@@ -173,5 +186,18 @@ Future<Uint8List> generateTagPreview(
     return got;
   });
   if (last == null) throw NaiException(l10nNow.noImageData);
+  try {
+    ledger?.recordGen(
+      pts: cost,
+      width: w,
+      height: h,
+      steps: s.params.naiSteps,
+      model: s.params.model,
+      v5: isNai5Model(s.params.model),
+    );
+  } catch (_) {}
+  try {
+    unawaited(anlasNotifier.refresh().catchError((_) {}));
+  } catch (_) {}
   return last;
 }

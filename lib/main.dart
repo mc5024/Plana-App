@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show LicenseEntryWithLineBreaks, LicenseRegistry;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -44,6 +46,9 @@ Future<void> main() async {
 Future<void> _boot() async {
   WidgetsFlutterBinding.ensureInitialized();
   registerPngPkgLicense();
+  _registerBundledLicenses();
+  // 离线词库索引与存档并行读:它不压缩存、引擎直接 mmap,几毫秒就好。装好后
+  // 注音 / 热度反查从第一帧起就是同步可用的,不再有开机「灌注」这一步。
   final tagDb = LocalTagDb();
   final tagDbReady = tagDb.install();
   // 启动装载持久化状态(工作台存档 + 图库索引 + 设置;失败按首启空档降级)。
@@ -79,6 +84,31 @@ Future<void> _boot() async {
     },
   );
   stores.postBootMaintenance(); // 选图器缓存清扫 + blob GC(延迟后台跑)
+}
+
+void _registerBundledLicenses() {
+  LicenseRegistry.addLicense(() async* {
+    yield const LicenseEntryWithLineBreaks(
+      ['anime_censor_detection (censor_n.mlpackage)'],
+      'MIT License\n\n'
+      'Source: https://huggingface.co/deepghs/anime_censor_detection (censor_detect_v1.0_n)\n'
+      'Converted to Core ML for local on-device inference only.',
+    );
+    yield const LicenseEntryWithLineBreaks(
+      ['Auto-NovelAI-Refactor (danbooru.tagidx)'],
+      'GNU General Public License v3.0\n\n'
+      'Source: https://github.com/zhulinyv/Auto-NovelAI-Refactor',
+    );
+    yield const LicenseEntryWithLineBreaks(
+      ['nai5-prompting (comic sections)'],
+      'GNU General Public License v3.0\n\n'
+      'Source: https://github.com/Miint-Sunny/nai5-prompting',
+    );
+    yield const LicenseEntryWithLineBreaks(
+      ['t5_tokenizer.json'],
+      'Copyright Anlatan. Bundled solely for client-side NovelAI token counting.',
+    );
+  });
 }
 
 class PlanaApp extends ConsumerStatefulWidget {
@@ -145,25 +175,51 @@ class _PlanaAppState extends ConsumerState<PlanaApp> {
     if (mounted && state != _dropState) setState(() => _dropState = state);
   }
 
+  Object? _themeKey;
+  (ThemeData, ThemeData)? _themes;
+
+  /// 两套主题按「种子 + 配色风格」缓存:切触感、版式这类偏好不必重算 ThemeData。
+  (ThemeData, ThemeData) _themesFor(Object key, ThemeSettings ts) {
+    if (_themeKey == key && _themes != null) return _themes!;
+    _themeKey = key;
+    return _themes = (
+      switch (ts.floatAccent) {
+        final a? => AppTheme.float(Brightness.light, a),
+        null => AppTheme.light(ts.seed.color, ts.variant),
+      },
+      switch (ts.floatAccent) {
+        final a? => AppTheme.float(Brightness.dark, a),
+        null => AppTheme.dark(ts.seed.color, ts.variant),
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final ts = ref.watch(themeSettingsProvider);
-    // 触感开关同步到全局出口:调用点在手势/绘制层,拿不到 ref,只能这样递。
-    Haptics.enabled = ts.haptics;
+    // 触感开关同步到全局出口(调用点在手势/绘制层,拿不到 ref,只能这样递)。
+    // 单独监听,切触感时不重建整个 MaterialApp。
+    Haptics.enabled = ref.read(themeSettingsProvider).haptics;
+    ref.listen<bool>(
+      themeSettingsProvider.select((s) => s.haptics),
+      (_, v) => Haptics.enabled = v,
+    );
+    final (mode, language, themeKey) = ref.watch(
+      themeSettingsProvider.select(
+        (s) => (s.mode, s.language, (s.seedKey, s.variant)),
+      ),
+    );
+    final (lightTheme, darkTheme) = _themesFor(
+      themeKey,
+      ref.read(themeSettingsProvider),
+    );
     return MaterialApp(
       navigatorKey: _navigatorKey,
       title: kAppName,
       debugShowCheckedModeBanner: false,
-      theme: switch (ts.floatAccent) {
-        final a? => AppTheme.float(Brightness.light, a),
-        null => AppTheme.light(ts.seed.color, ts.variant),
-      },
-      darkTheme: switch (ts.floatAccent) {
-        final a? => AppTheme.float(Brightness.dark, a),
-        null => AppTheme.dark(ts.seed.color, ts.variant),
-      },
-      themeMode: ts.mode,
-      locale: ts.locale,
+      theme: lightTheme,
+      darkTheme: darkTheme,
+      themeMode: mode,
+      locale: language.isEmpty ? null : Locale(language),
       supportedLocales: kSupportedLocales,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       navigatorObservers: [_inputFocusGuard],

@@ -14,6 +14,7 @@ import '../../features/local_gallery/local_gallery_store.dart';
 import '../../features/stats/key_ledger.dart';
 import '../net/remote_image.dart';
 import '../util/document_save.dart' show sweepLegacyExportCopies;
+import 'atomic_file.dart';
 import 'blob_store.dart';
 import 'cache_sweep.dart';
 import 'prefs_store.dart';
@@ -64,6 +65,9 @@ class AppStores {
 
   /// 中文在线语义搜索问回来的结果,见 [SemanticCacheStore]。
   final SemanticCacheStore semanticCache;
+
+  /// AI 助手规则预设独立文件(`<support>/assistant/rule_presets.json`),不与 settings.json 混存。
+  File get rulesFile => File('${_root.path}/assistant/rule_presets.json');
 
   /// 测试用空档:临时目录、不读盘;写入尽力而为。
   factory AppStores.ephemeral() {
@@ -169,6 +173,28 @@ class AppStores {
     semanticCache.flush();
   }
 
+  /// 核心索引是否存在启动损坏；为真时应跳过依赖引用全集的清理。
+  bool get hasCorruptCoreIndex => workspace.loadFailed || assistant.loadFailed;
+
+  /// 聚合工作台、图库、助手与画布历史的全部活 blob 引用。
+  Future<Set<String>> liveBlobRefs({bool waitIdle = true}) async {
+    if (waitIdle) {
+      flushNow();
+      await Future.wait([
+        workspace.idle,
+        gallery.idle,
+        assistant.idle,
+        history.idle,
+      ]);
+    }
+    return <String>{
+      ...await workspace.liveRefs(),
+      ...await gallery.liveRefs(),
+      ...await assistant.liveRefs(),
+      ...await history.liveRefs(),
+    };
+  }
+
   /// 启动后台维护(避开首帧,延迟几秒):清选图器缓存垃圾 + 远端图缓存裁剪
   /// + 清空图库的残留 + blob GC(隔 [_gcEvery] 才跑一次)。
   static Future<Directory> _cacheRootOr(Directory fallback) async {
@@ -199,20 +225,22 @@ class AppStores {
       await RemoteImageStore.trim();
       await clearRetiredRoleLexicon();
       await gallery.sweepCleared();
-      try {
-        final canvases = workspace.initialCanvases?.canvases ?? const [];
-        await history.removeOrphans({for (final c in canvases) c.id}, bootedAt);
-        if (!await _gcDue(bootedAt)) return;
-        final live = <String>{
-          ...await workspace.liveRefs(),
-          ...await gallery.liveRefs(),
-          ...await assistant.liveRefs(),
-          ...await history.liveRefs(),
-        };
-        await blobs.gc(live);
-        await _gcStamp.writeAsString('${bootedAt.millisecondsSinceEpoch}');
-      } catch (_) {}
+      await runBlobMaintenance(bootedAt: bootedAt);
     });
+  }
+
+  /// 清理孤儿画布历史与未引用 blob；核心索引损坏时直接跳过。
+  Future<void> runBlobMaintenance({DateTime? bootedAt}) async {
+    if (hasCorruptCoreIndex) return;
+    final now = bootedAt ?? DateTime.now();
+    try {
+      final canvases = workspace.initialCanvases?.canvases ?? const [];
+      await history.removeOrphans({for (final c in canvases) c.id}, now);
+      if (!await _gcDue(now)) return;
+      final live = await liveBlobRefs();
+      await blobs.gc(live);
+      await writeStringAtomic(_gcStamp, '${now.millisecondsSinceEpoch}');
+    } catch (_) {}
   }
 
   static const _gcEvery = Duration(days: 3);
