@@ -75,17 +75,66 @@ class _AnnotatedFieldState extends State<AnnotatedField> {
 
   late final _handles = _WatchedHandles(this);
 
-  /// 手柄上按住的那根指头起点,以及是否已经越过 slop 判成「在拖」。
+  /// 手柄上按住的那根指头起点、手柄类型,以及是否已经越过 slop 判成「在拖」。
   Offset? _fingerDown;
+  TextSelectionHandleType? _dragHandle;
+  TextSelectionHandleType? _lastDragHandle;
   bool _dragging = false;
+
+  /// 起拖时的滚动快照:拖动期间面板让出视口高度时,用来补最小底垫防止滚动位置被夹回。
+  ({double pixels, double viewport, double extentAfter})? _dragAnchor;
+
+  ScrollPosition? get _scrollPosition {
+    final c = widget.scrollController;
+    if (c != null) return c.hasClients ? c.position : null;
+    final ctx = _fieldKey.currentContext;
+    return ctx == null ? null : Scrollable.maybeOf(ctx)?.position;
+  }
+
+  /// 拖手柄期间面板退场把视口放高时,若底部剩余可滚距离不足视口增量,
+  /// 补上差值作为临时底垫,使 maxScrollExtent 不低于起拖位置,正文不平移。
+  double _dragBottomPad(double viewportHeight) {
+    final anchor = _dragAnchor;
+    if (!_dragging ||
+        anchor == null ||
+        anchor.pixels <= 0 ||
+        !viewportHeight.isFinite) {
+      return 0;
+    }
+    final deltaV = viewportHeight - anchor.viewport;
+    if (deltaV <= 0) return 0;
+    final need = deltaV - anchor.extentAfter;
+    return need > 0 ? need + 0.01 : 0;
+  }
 
   void _setDragging(bool v) {
     if (_dragging == v) return;
     _dragging = v;
+    if (v) {
+      _lastDragHandle = _dragHandle;
+      final pos = _scrollPosition;
+      _dragAnchor =
+          pos != null &&
+              pos.hasPixels &&
+              pos.hasViewportDimension &&
+              pos.hasContentDimensions
+          ? (
+              pixels: pos.pixels,
+              viewport: pos.viewportDimension,
+              extentAfter: pos.extentAfter,
+            )
+          : null;
+    } else {
+      _dragAnchor = null;
+    }
+    if (mounted) setState(() {});
     widget.onCursorDrag?.call(v);
   }
 
-  void _pointerDown(PointerDownEvent e) => _fingerDown = e.position;
+  void _pointerDown(PointerDownEvent e, TextSelectionHandleType type) {
+    _fingerDown = e.position;
+    _dragHandle = type;
+  }
 
   /// 按下不等于在拖:点手柄是弹工具栏,不该把词条栏也一起收走。走够
   /// [computePanSlop] 才算 —— 那正是框架那颗 pan 认账、光标开始跟着走的门槛。
@@ -98,6 +147,7 @@ class _AnnotatedFieldState extends State<AnnotatedField> {
 
   void _pointerUp() {
     _fingerDown = null;
+    _dragHandle = null;
     if (_dragging) {
       // 最后一下拖动排在帧尾的那次滚动可能松手后才跑:这一帧照样拦着,
       // 不然松手那一下会被拽去露选区末尾(见 [_HandleDragReveal])
@@ -221,18 +271,23 @@ class _AnnotatedFieldState extends State<AnnotatedField> {
     final sel = widget.controller.selection;
     if (sel == _lastSel) return;
     _lastSel = sel;
+    if (!_dragging && !_revealHold) _lastDragHandle = null;
     _keep.arm();
   }
 
-  /// 把光标那一行拉回视野,留边与框架露光标同一套([_revealPadding])。
+  /// 把光标或最近拖动的那一端拉回视野,留边与框架露光标同一套([_revealPadding])。
   void _revealCaret() {
     final sel = widget.controller.selection;
     final ed = widget.focusNode.context
         ?.findAncestorStateOfType<EditableTextState>()
         ?.renderEditable;
     if (!sel.isValid || ed == null || !ed.attached) return;
+    final pos =
+        !sel.isCollapsed && _lastDragHandle == TextSelectionHandleType.left
+        ? sel.base
+        : sel.extent;
     ed.showOnScreen(
-      rect: _revealPadding.inflateRect(ed.getLocalRectForCaret(sel.extent)),
+      rect: _revealPadding.inflateRect(ed.getLocalRectForCaret(pos)),
     );
   }
 
@@ -300,143 +355,149 @@ class _AnnotatedFieldState extends State<AnnotatedField> {
         if (_keep.update(n)) _revealCaret();
         return false;
       },
-      child: SingleChildScrollView(
-        controller: widget.scrollController,
-        // 一屏放得下也照样接拖动:编辑页滚动收起顶栏后,靠「顶上往下拽」
-        // 放出来(见 ChromeScrollTracker)
-        physics: const AlwaysScrollableScrollPhysics(),
-        // 顶部只留 2:第一行 2 倍行高自带约 6 的上半行距,再多就和顶栏隔得太开
-        padding: const EdgeInsets.fromLTRB(16, 2, 16, 24),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final maxWidth = constraints.maxWidth - _kCaretMargin;
-            return Stack(
-              children: [
-                // 折叠底纹层(最底):标题 `#名字` 一颗药丸,点它即解散。
-                // 不受权重高亮开关影响:折叠是结构,不是权重。
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: AnimatedBuilder(
-                      animation: _docRev,
-                      builder: (_, _) => CustomPaint(
-                        painter: _FoldPainter(
-                          snap: _snapshotFor(
+      child: LayoutBuilder(
+        builder: (context, viewport) {
+          final dragPad = _dragBottomPad(viewport.maxHeight);
+          return SingleChildScrollView(
+            controller: widget.scrollController,
+            // 一屏放得下也照样接拖动:编辑页滚动收起顶栏后,靠「顶上往下拽」
+            // 放出来(见 ChromeScrollTracker)
+            physics: const AlwaysScrollableScrollPhysics(),
+            // 顶部只留 2:第一行 2 倍行高自带约 6 的上半行距,再多就和顶栏隔得太开
+            padding: EdgeInsets.fromLTRB(16, 2, 16, 24 + dragPad),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final maxWidth = constraints.maxWidth - _kCaretMargin;
+                return Stack(
+                  children: [
+                    // 折叠底纹层(最底):标题 `#名字` 一颗药丸,点它即解散。
+                    // 不受权重高亮开关影响:折叠是结构,不是权重。
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: AnimatedBuilder(
+                          animation: _docRev,
+                          builder: (_, _) => CustomPaint(
+                            painter: _FoldPainter(
+                              snap: _snapshotFor(
+                                base: base,
+                                maxWidth: maxWidth,
+                                scaler: scaler,
+                              ),
+                              title: scheme.primary.withValues(alpha: .16),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    // 权重底色层:贴字形高度的圆角色带,范围含权重记号,
+                    // 组=开记号到闭记号整条;嵌套/叠加权重=多层半透明叠色。
+                    if (widget.showWeightWash)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: AnimatedBuilder(
+                            animation: _docRev,
+                            builder: (_, _) => CustomPaint(
+                              painter: _WeightWashPainter(
+                                snap: _snapshotFor(
+                                  base: base,
+                                  maxWidth: maxWidth,
+                                  scaler: scaler,
+                                ),
+                                pal: pal,
+                                sdWash: scheme.tertiary,
+                                disabledWash: scheme.onSurface,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (widget.showTrans)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: AnimatedBuilder(
+                            animation: _docRev,
+                            builder: (_, _) => CustomPaint(
+                              painter: _FuriganaPainter(
+                                snap: _snapshotFor(
+                                  base: base,
+                                  maxWidth: maxWidth,
+                                  scaler: scaler,
+                                ),
+                                color: scheme.onSurfaceVariant,
+                                pool: _furiganaPool,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    // EditableText 无 textHeightBehavior 直参,靠 DefaultTextHeightBehavior
+                    // 下发 even——与上面两个绘制层同款行距,底色/注音才与字严格对齐。
+                    _HandleDragReveal(
+                      dropAnimated: () => _dragging || _revealHold,
+                      inflate: () => _dragging,
+                      padding: _revealPadding,
+                      child: DefaultTextHeightBehavior(
+                        textHeightBehavior: _kEvenLeading,
+                        child: TextField(
+                          key: _fieldKey,
+                          controller: widget.controller,
+                          focusNode: widget.focusNode,
+                          style: base.copyWith(color: scheme.onSurface),
+                          maxLines: null,
+                          cursorColor: pal.cursor,
+                          cursorWidth: _kCursorWidth,
+                          selectionControls: _handles,
+                          keyboardType: TextInputType.multiline,
+                          textInputAction: TextInputAction.newline,
+                          decoration: InputDecoration(
+                            isDense: true,
+                            isCollapsed: true,
+                            contentPadding: EdgeInsets.zero,
+                            border: InputBorder.none,
+                            hintText: widget.hint,
+                            hintStyle: base.copyWith(color: scheme.outline),
+                          ),
+                        ),
+                      ),
+                    ),
+                    // 折叠标题点击层(最上):**只**覆盖 `#名字` 矩形,单击 = 一次性解散。
+                    // 独立热区而不是靠光标落点驱动 —— 光标移动/方向键/选择经过折叠时
+                    // 不再误触发;矩形之外没有 widget,点击照常穿透给 TextField 定位
+                    // 光标。同一 controller 布局,矩形与绘制层严格对齐。
+                    Positioned.fill(
+                      child: AnimatedBuilder(
+                        animation: _docRev,
+                        builder: (_, _) {
+                          final rects = _snapshotFor(
                             base: base,
                             maxWidth: maxWidth,
                             scaler: scaler,
-                          ),
-                          title: scheme.primary.withValues(alpha: .16),
-                        ),
+                          ).foldTitleRects;
+                          if (rects.isEmpty) return const SizedBox.shrink();
+                          return Stack(
+                            children: [
+                              for (final (name, r) in rects)
+                                Positioned(
+                                  left: r.left,
+                                  top: r.top,
+                                  width: r.width,
+                                  height: r.height,
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () => widget.onFoldTap?.call(name),
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
                       ),
                     ),
-                  ),
-                ),
-                // 权重底色层:贴字形高度的圆角色带,范围含权重记号,
-                // 组=开记号到闭记号整条;嵌套/叠加权重=多层半透明叠色。
-                if (widget.showWeightWash)
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: AnimatedBuilder(
-                        animation: _docRev,
-                        builder: (_, _) => CustomPaint(
-                          painter: _WeightWashPainter(
-                            snap: _snapshotFor(
-                              base: base,
-                              maxWidth: maxWidth,
-                              scaler: scaler,
-                            ),
-                            pal: pal,
-                            sdWash: scheme.tertiary,
-                            disabledWash: scheme.onSurface,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                if (widget.showTrans)
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: AnimatedBuilder(
-                        animation: _docRev,
-                        builder: (_, _) => CustomPaint(
-                          painter: _FuriganaPainter(
-                            snap: _snapshotFor(
-                              base: base,
-                              maxWidth: maxWidth,
-                              scaler: scaler,
-                            ),
-                            color: scheme.onSurfaceVariant,
-                            pool: _furiganaPool,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                // EditableText 无 textHeightBehavior 直参,靠 DefaultTextHeightBehavior
-                // 下发 even——与上面两个绘制层同款行距,底色/注音才与字严格对齐。
-                _HandleDragReveal(
-                  active: () => _dragging || _revealHold,
-                  padding: _revealPadding,
-                  child: DefaultTextHeightBehavior(
-                    textHeightBehavior: _kEvenLeading,
-                    child: TextField(
-                      key: _fieldKey,
-                      controller: widget.controller,
-                      focusNode: widget.focusNode,
-                      style: base.copyWith(color: scheme.onSurface),
-                      maxLines: null,
-                      cursorColor: pal.cursor,
-                      cursorWidth: _kCursorWidth,
-                      selectionControls: _handles,
-                      keyboardType: TextInputType.multiline,
-                      textInputAction: TextInputAction.newline,
-                      decoration: InputDecoration(
-                        isDense: true,
-                        isCollapsed: true,
-                        contentPadding: EdgeInsets.zero,
-                        border: InputBorder.none,
-                        hintText: widget.hint,
-                        hintStyle: base.copyWith(color: scheme.outline),
-                      ),
-                    ),
-                  ),
-                ),
-                // 折叠标题点击层(最上):**只**覆盖 `#名字` 矩形,单击 = 一次性解散。
-                // 独立热区而不是靠光标落点驱动 —— 光标移动/方向键/选择经过折叠时
-                // 不再误触发;矩形之外没有 widget,点击照常穿透给 TextField 定位
-                // 光标。同一 controller 布局,矩形与绘制层严格对齐。
-                Positioned.fill(
-                  child: AnimatedBuilder(
-                    animation: _docRev,
-                    builder: (_, _) {
-                      final rects = _snapshotFor(
-                        base: base,
-                        maxWidth: maxWidth,
-                        scaler: scaler,
-                      ).foldTitleRects;
-                      if (rects.isEmpty) return const SizedBox.shrink();
-                      return Stack(
-                        children: [
-                          for (final (name, r) in rects)
-                            Positioned(
-                              left: r.left,
-                              top: r.top,
-                              width: r.width,
-                              height: r.height,
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () => widget.onFoldTap?.call(name),
-                              ),
-                            ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
+                  ],
+                );
+              },
+            ),
+          );
+        },
       ),
     );
   }
@@ -454,18 +515,20 @@ class _AnnotatedFieldState extends State<AnnotatedField> {
 /// 光标,最后停的位置和原来一样。
 class _HandleDragReveal extends SingleChildRenderObjectWidget {
   const _HandleDragReveal({
-    required this.active,
+    required this.dropAnimated,
+    required this.inflate,
     required this.padding,
     super.child,
   });
 
   /// 现读,不等重建:拖动状态由手柄上的 [Listener] 同步改,框架的滚动请求紧跟着就到。
-  final bool Function() active;
+  final bool Function() dropAnimated;
+  final bool Function() inflate;
   final EdgeInsets padding;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderHandleDragReveal(active, padding);
+      _RenderHandleDragReveal(dropAnimated, inflate, padding);
 
   @override
   void updateRenderObject(
@@ -473,15 +536,17 @@ class _HandleDragReveal extends SingleChildRenderObjectWidget {
     _RenderHandleDragReveal renderObject,
   ) {
     renderObject
-      ..active = active
+      ..dropAnimated = dropAnimated
+      ..inflate = inflate
       ..padding = padding;
   }
 }
 
 class _RenderHandleDragReveal extends RenderProxyBox {
-  _RenderHandleDragReveal(this.active, this.padding);
+  _RenderHandleDragReveal(this.dropAnimated, this.inflate, this.padding);
 
-  bool Function() active;
+  bool Function() dropAnimated;
+  bool Function() inflate;
   EdgeInsets padding;
 
   @override
@@ -491,10 +556,8 @@ class _RenderHandleDragReveal extends RenderProxyBox {
     Duration duration = Duration.zero,
     Curve curve = Curves.ease,
   }) {
-    if (active()) {
-      if (duration > Duration.zero) return;
-      if (rect != null) rect = padding.inflateRect(rect);
-    }
+    if (dropAnimated() && duration > Duration.zero) return;
+    if (inflate() && rect != null) rect = padding.inflateRect(rect);
     super.showOnScreen(
       descendant: descendant,
       rect: rect,
@@ -541,7 +604,7 @@ class _WatchedHandles extends MaterialTextSelectionControls
   ]) {
     return Listener(
       behavior: HitTestBehavior.translucent,
-      onPointerDown: owner._pointerDown,
+      onPointerDown: (e) => owner._pointerDown(e, type),
       onPointerMove: owner._pointerMove,
       onPointerUp: (_) => owner._pointerUp(),
       onPointerCancel: (_) => owner._pointerUp(),

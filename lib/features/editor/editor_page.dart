@@ -1009,6 +1009,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
       _chipMult = 1.0;
       _panelTok = null;
       _multiRange = null;
+      _cursorDragging = false;
       _chromeHidden = false;
       _resetInput();
     });
@@ -1551,14 +1552,8 @@ class _EditorPageState extends ConsumerState<EditorPage>
     );
   }
 
-  /// 拖手柄挪光标期间把吸底面板淡掉:词条栏正好压在手指下方那一片,挡着
-  /// 看不见落点;而且光标每跨过一枚词它就换一副内容,一路闪。松手再淡回来 ——
-  /// 那时才知道最终停在哪枚词上。
-  ///
-  /// **只淡不摘**:把它从布局里摘掉会让正文可视区当场长高一截,滚动位置被
-  /// 夹回同样的量,整片正文在手指底下平移 —— 而框架起拖那一刻记下的
-  /// 「手指 → 文字」偏移是**固定的**,平移之后就一直错着，越往上拖越够不着,
-  /// 到顶只剩原地弹。
+  /// 拖手柄挪光标/扩选期间把吸底面板淡出并退出视口占位,把底部区域还给正文;
+  /// 面板内容保持冻结以免顶栏随选区切换跳动,松手再恢复占位与刷新。
   void _setCursorDragging(bool v) {
     if (_cursorDragging == v) return;
     setState(() {
@@ -1687,7 +1682,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
         curve: Motion.standard,
         alignment: Alignment.topCenter,
         heightFactor: _chromeHidden && _query.isEmpty ? 0 : 1,
-        // 拖光标期间只是**淡出**,位置照占:见 [_setCursorDragging]。
+        // 拖手柄期间面板淡出并浮盖在正文之上(不占正文视口高度),见 [_BodyLayout]。
         child: AnimatedOpacity(
           duration: Motion.quick,
           curve: Motion.standard,
@@ -1787,24 +1782,20 @@ class _EditorPageState extends ConsumerState<EditorPage>
                         delegate: _BodyLayout(
                           keyboard: MediaQuery.viewInsetsOf(context).bottom,
                           sheet: sheet,
+                          dockOverlaid: _cursorDragging,
                         ),
                         children: [
                           LayoutId(id: _BodySlot.content, child: content),
+                          LayoutId(id: _BodySlot.dock, child: dockSlot),
                           LayoutId(
-                            id: _BodySlot.bottom,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                dockSlot,
-                                EditorBottomBar(
-                                  onToggleMode: _toggleChipMode,
-                                  chipMode: settings.chipMode,
-                                  trayOpen: _trayOpen,
-                                  mergeTop: dock is CompletionBar,
-                                  onToggleTray: _toggleTray,
-                                  onInsertFavorite: _insertFavorite,
-                                ),
-                              ],
+                            id: _BodySlot.bottomBar,
+                            child: EditorBottomBar(
+                              onToggleMode: _toggleChipMode,
+                              chipMode: settings.chipMode,
+                              trayOpen: _trayOpen,
+                              mergeTop: dock is CompletionBar,
+                              onToggleTray: _toggleTray,
+                              onInsertFavorite: _insertFavorite,
                             ),
                           ),
                           LayoutId(
@@ -1921,8 +1912,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
   /// 上一次(非拖动态)算出来的 dock。拖动期间原样端出去 —— 见 [_dock]。
   Widget _lastDock = const SizedBox.shrink(key: ValueKey('dock-empty'));
 
-  /// 拖光标期间**冻住**:面板自己换形态(词条栏 ↔ 批量面板 ↔ 无)会改高度,
-  /// 一样会把正文顶得平移。外层只把它淡掉,位置照占。
+  /// 拖手柄期间冻结面板内容与形态,避免顶栏或面板在淡出途中跳动。
   Widget _dock() => _cursorDragging ? _lastDock : (_lastDock = _buildDock());
 
   Widget _buildDock() {
@@ -2031,28 +2021,40 @@ class _EditorPageState extends ConsumerState<EditorPage>
   }
 }
 
-enum _BodySlot { content, bottom, expandPill }
+enum _BodySlot { content, dock, bottomBar, expandPill }
 
-/// 正文 + 吸底那摞(dock、底栏)+ 浮在补全条顶边上方的展开药丸。
+/// 正文 + 吸底面板 + 底栏 + 浮在补全条顶边上方的展开药丸。
 ///
-/// 键盘:整摞抬到键盘上沿,正文让出键盘 + 整摞。补全展开层是浮层,吸底那摞
-/// 本来就压在它后面,不跟着抬;只有正文底边要让到它上沿。两者取高者 ——
-/// 正文视口变矮时光标那行由 [KeepInViewTracker] 拉回视野。
-/// 展开药丸只占自身宽高、贴在底栏组合上沿外侧,不裁短正文高度。
+/// 键盘:面板与底栏抬到键盘上沿,正文让出键盘 + 底部占位。补全展开层是浮层,
+/// 面板与底栏不跟着抬,正文底边让到两者较高处。拖手柄期间 [dockOverlaid] 为真,
+/// 面板在原位淡出浮盖、不再扣减正文视口高度。
 class _BodyLayout extends MultiChildLayoutDelegate {
-  _BodyLayout({required this.keyboard, required this.sheet});
+  _BodyLayout({
+    required this.keyboard,
+    required this.sheet,
+    required this.dockOverlaid,
+  });
 
   final double keyboard;
   final double sheet;
+  final bool dockOverlaid;
 
   @override
   void performLayout(Size size) {
     final w = size.width;
-    final bottom = layoutChild(
-      _BodySlot.bottom,
+    final bar = layoutChild(
+      _BodySlot.bottomBar,
       BoxConstraints(minWidth: w, maxWidth: w, maxHeight: size.height),
     ).height;
-    final floor = math.max(keyboard + bottom, sheet);
+    final dock = layoutChild(
+      _BodySlot.dock,
+      BoxConstraints(
+        minWidth: w,
+        maxWidth: w,
+        maxHeight: math.max(0.0, size.height - bar),
+      ),
+    ).height;
+    final floor = math.max(keyboard + bar + (dockOverlaid ? 0 : dock), sheet);
     layoutChild(
       _BodySlot.content,
       BoxConstraints.tightFor(
@@ -2065,20 +2067,26 @@ class _BodyLayout extends MultiChildLayoutDelegate {
       BoxConstraints.loose(size),
     );
     positionChild(_BodySlot.content, Offset.zero);
-    positionChild(_BodySlot.bottom, Offset(0, size.height - keyboard - bottom));
+    positionChild(
+      _BodySlot.dock,
+      Offset(0, size.height - keyboard - bar - dock),
+    );
+    positionChild(_BodySlot.bottomBar, Offset(0, size.height - keyboard - bar));
     positionChild(
       _BodySlot.expandPill,
       Offset(
         math.max(0.0, w - pill.width - 12),
         // 下压 1px 盖住补全条顶边发丝线,让耳片与补全条连为一体。
-        math.max(0.0, size.height - keyboard - bottom - pill.height + 1),
+        math.max(0.0, size.height - keyboard - bar - dock - pill.height + 1),
       ),
     );
   }
 
   @override
   bool shouldRelayout(_BodyLayout old) =>
-      old.keyboard != keyboard || old.sheet != sheet;
+      old.keyboard != keyboard ||
+      old.sheet != sheet ||
+      old.dockOverlaid != dockOverlaid;
 }
 
 /// 量出子树高度报给页面。布局期不能 setState,挪到帧后。
