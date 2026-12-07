@@ -286,6 +286,8 @@ class LocalAgentRuntime implements AgentRuntime {
       // 逐字显示要设置开着、模型也能边写边吐
       final live = req.stream && provider.capabilities.streaming;
       final attempts = req.retries + 1;
+      // 各次尝试的用量记在一起:断线重发的那次也花了钱
+      final usage = <TokenUsage?>[];
       bool stripOn(int attempt) =>
           req.retryStripImage &&
           imgs.isNotEmpty &&
@@ -326,6 +328,7 @@ class LocalAgentRuntime implements AgentRuntime {
               e.key: Map<String, String>.of(e.value),
           },
           hopTimeout: hopTimeout,
+          usage: usage,
           abort: abort,
         );
         try {
@@ -403,6 +406,7 @@ class _Turn {
     required this.remembered,
     required this.thisTurn,
     required this.hopTimeout,
+    required this.usage,
     this.abort,
   });
 
@@ -431,8 +435,8 @@ class _Turn {
   var rerolls = 0;
 
   /// 这一轮每次请求模型的用量,按先后,出错重发、拒绝重掷的那几次也算(钱一样花了)。
-  /// null = 那次接口没报。
-  final usage = <TokenUsage?>[];
+  /// null = 那次接口没报。每次尝试换一个 [_Turn],这份由外面传进来接着记。
+  final List<TokenUsage?> usage;
 
   /// 一次尝试:从 [base] 起一跳跳问模型,直到交出能用的回复。
   Stream<AgentEvent> attempt(List<LlmMessage> base) async* {
