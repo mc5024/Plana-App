@@ -41,11 +41,15 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const photos = MethodChannel('com.fluttercandies/photo_manager');
   const gal = MethodChannel('gal');
+  const codec = MethodChannel('plana/image_codec');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final writes = <Map<dynamic, dynamic>>[];
+  final writeBytes = <Uint8List>[];
   final legacyWrites = <Map<dynamic, dynamic>>[];
+  final legacyBytes = <Uint8List>[];
   var sdk = '36';
+  var sdkQueries = 0;
   Future<void> Function(int)? onWrite;
   Uint8List pixels(SaveFormat format) {
     final image = img.Image(width: 4, height: 4);
@@ -54,15 +58,35 @@ void main() {
         : img.encodeJpg(image);
   }
 
+  // widget 测试跑在 FakeAsync 中，交替推进真实磁盘 IO 与微任务队列。
+  Future<void> pumpUntil(WidgetTester tester, bool Function() done) async {
+    for (var i = 0; i < 80 && !done(); i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump();
+    }
+  }
+
   setUp(() {
+    resetPhoneGallerySaveForTest();
     writes.clear();
+    writeBytes.clear();
     legacyWrites.clear();
+    legacyBytes.clear();
     sdk = '36';
+    sdkQueries = 0;
     onWrite = null;
     messenger.setMockMethodCallHandler(photos, (call) async {
-      if (call.method == 'systemVersion') return sdk;
-      expect(call.method, 'saveImage');
-      writes.add(call.arguments as Map);
+      if (call.method == 'systemVersion') {
+        sdkQueries++;
+        return sdk;
+      }
+      expect(call.method, 'saveImageWithPath');
+      final args = Map<dynamic, dynamic>.from(call.arguments as Map);
+      final path = args['path'] as String;
+      writeBytes.add(File(path).readAsBytesSync());
+      writes.add(args);
       await onWrite?.call(writes.length);
       return {'id': '${writes.length}', 'type': 1, 'width': 64, 'height': 64};
     });
@@ -70,14 +94,19 @@ void main() {
       if (call.method == 'hasAccess' || call.method == 'requestAccess') {
         return true;
       }
-      expect(call.method, 'putImageBytes');
-      legacyWrites.add(call.arguments as Map);
+      expect(call.method, 'putImage');
+      final args = Map<dynamic, dynamic>.from(call.arguments as Map);
+      final path = args['path'] as String;
+      legacyBytes.add(File(path).readAsBytesSync());
+      legacyWrites.add(args);
       return null;
     });
+    messenger.setMockMethodCallHandler(codec, null);
   });
   tearDown(() {
     messenger.setMockMethodCallHandler(photos, null);
     messenger.setMockMethodCallHandler(gal, null);
+    messenger.setMockMethodCallHandler(codec, null);
   });
 
   test('按生成时间排序，不改历史顺序；同毫秒按入库序号，未知日期最后', () {
@@ -102,7 +131,7 @@ void main() {
   });
 
   for (final format in SaveFormat.values) {
-    test('Android $format 写入可扫描的保存时刻、文件名和手机相册', () async {
+    test('Android $format 通过临时文件路径写入保存时刻、文件名和手机相册并清理临时文件', () async {
       final image = picture('gen1', 0);
       final bytes = pixels(format);
       final before = DateTime.now().millisecondsSinceEpoch;
@@ -114,16 +143,13 @@ void main() {
       );
       final savedAt = writes.single['creationDate'] as int;
       expect(savedAt, greaterThanOrEqualTo(before));
+      expect(writeBytes.single, withPhoneCaptureDate(bytes, savedAt, format));
       expect(
-        writes.single['image'],
-        withPhoneCaptureDate(bytes, savedAt, format),
-      );
-      expect(
-        writes.single['filename'],
+        writes.single['title'],
         '${phoneGalleryImageName(image)}.${format.name}',
       );
-      expect(writes.single['title'], writes.single['filename']);
       expect(writes.single['relativePath'], 'Pictures/测试排序/');
+      expect(File(writes.single['path'] as String).existsSync(), isFalse);
       expect(legacyWrites, isEmpty);
     });
   }
@@ -135,11 +161,11 @@ void main() {
       format: SaveFormat.png,
     );
     expect(writes.single['creationDate'], greaterThan(0));
-    expect(writes.single['filename'], startsWith('plana_unknown_'));
+    expect(writes.single['title'], startsWith('plana_unknown_'));
     expect(writes.single['relativePath'], 'Pictures/');
   });
 
-  test('连续保存的拍摄时间严格递增', () async {
+  test('连续保存的拍摄时间严格递增且缓存 SDK 版本查询', () async {
     for (var i = 0; i < 5; i++) {
       await saveProcessedImageToPhone(
         pixels(SaveFormat.png),
@@ -151,22 +177,25 @@ void main() {
     for (var i = 1; i < times.length; i++) {
       expect(times[i], greaterThan(times[i - 1]));
     }
+    expect(sdkQueries, 1);
   });
 
-  test('旧 Android 继续使用原有相册路径和权限机制', () async {
+  test('旧 Android 通过临时文件路径走 Gal 写入并清理临时文件', () async {
     sdk = '28';
+    final bytes = pixels(SaveFormat.png);
     await saveProcessedImageToPhone(
-      pixels(SaveFormat.png),
+      bytes,
       image: picture('gen0', 0),
       format: SaveFormat.png,
       album: '相册',
     );
     expect(writes, isEmpty);
     expect(legacyWrites.single['album'], '相册');
-    expect(
-      legacyWrites.single['name'],
-      startsWith('plana_20260921_130000_000_'),
-    );
+    final path = legacyWrites.single['path'] as String;
+    expect(path, contains('plana_20260921_130000_000_'));
+    expect(path, endsWith('.png'));
+    expect(File(path).existsSync(), isFalse);
+    expect(legacyBytes.single.length, greaterThan(bytes.length));
   });
 
   for (final format in SaveFormat.values) {
@@ -218,7 +247,7 @@ void main() {
     });
   }
 
-  test('平台写入失败直接报告，不调用另一管线重复保存', () async {
+  test('平台写入失败直接报告并清理临时文件，不调用另一管线重复保存', () async {
     onWrite = (_) async => throw PlatformException(code: 'full');
     await expectLater(
       saveProcessedImageToPhone(
@@ -229,6 +258,7 @@ void main() {
       throwsA(isA<PlatformException>()),
     );
     expect(writes, hasLength(1));
+    expect(File(writes.single['path'] as String).existsSync(), isFalse);
     expect(legacyWrites, isEmpty);
   });
 
@@ -301,24 +331,20 @@ void main() {
       } else {
         await tester.tap(find.text('保存 (2)'));
       }
-      for (var i = 0; i < 12; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await pumpUntil(tester, () => writes.isNotEmpty);
       expect(writes, hasLength(1));
-      expect(writes.single['filename'], '${phoneGalleryImageName(old)}.png');
+      expect(writes.single['title'], '${phoneGalleryImageName(old)}.png');
       firstDone.complete();
       // 存完会给两张打「已保存」标记、排一次索引写。赶在防抖计时器于假时钟里
       // 触发前换到真实事件循环写掉 —— 假时钟里发起的 IO 永远等不到完成。
       final doneText = toAlbum ? '已保存 2 张到「测试排序」' : '已保存 2 张到相册';
-      for (var i = 0; i < 100 && find.text(doneText).evaluate().isEmpty; i++) {
-        await tester.pump();
-      }
+      await pumpUntil(tester, () => find.text(doneText).evaluate().isNotEmpty);
       await tester.runAsync(() async {
         stores.flushNow();
         await stores.gallery.idle;
       });
       await tester.pumpAndSettle();
-      expect(writes.map((w) => w['filename']), [
+      expect(writes.map((w) => w['title']), [
         '${phoneGalleryImageName(old)}.png',
         '${phoneGalleryImageName(newer)}.png',
       ]);
@@ -374,15 +400,77 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('${phoneGalleryImageName(image)}.png'), findsOneWidget);
     await tester.tap(find.text('单次保存'));
+    await pumpUntil(
+      tester,
+      () => writes.isNotEmpty && find.text('单次保存').evaluate().isEmpty,
+    );
     await tester.pumpAndSettle();
     expect(
-      writes.single['image'],
+      writeBytes.single,
       withPhoneCaptureDate(
         bytes,
         writes.single['creationDate'] as int,
         SaveFormat.png,
       ),
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('长按保存面板 JPG 预估结果由单次保存直接复用，不重复编码', (tester) async {
+    var nativeEncodeCalls = 0;
+    final sampleJpg = pixels(SaveFormat.jpg);
+    messenger.setMockMethodCallHandler(codec, (call) async {
+      expect(call.method, 'encodeJpg');
+      nativeEncodeCalls++;
+      File(call.arguments['outputPath'] as String).writeAsBytesSync(sampleJpg);
+      return null;
+    });
+
+    final stores = AppStores.ephemeral();
+    final container = ProviderContainer(
+      overrides: [appStoresProvider.overrideWithValue(stores)],
+    );
+    addTearDown(container.dispose);
+    final image = picture('gen3', 1);
+    final bytes = File('assets/app_icon.png').readAsBytesSync();
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () =>
+                    showSaveSheet(context, bytes: bytes, image: image),
+                child: const Text('设置'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('JPG 有损'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await pumpUntil(
+      tester,
+      () =>
+          nativeEncodeCalls == 1 &&
+          find.textContaining('计算中').evaluate().isEmpty,
+    );
+    expect(nativeEncodeCalls, 1);
+
+    await tester.tap(find.text('单次保存'));
+    await pumpUntil(
+      tester,
+      () => writes.isNotEmpty && find.text('单次保存').evaluate().isEmpty,
+    );
+    await tester.pumpAndSettle();
+    expect(nativeEncodeCalls, 1);
+    expect(writes, hasLength(1));
+    expect(writes.single['title'], '${phoneGalleryImageName(image)}.jpg');
     expect(tester.takeException(), isNull);
   });
 }

@@ -13,6 +13,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:msgpack_dart/msgpack_dart.dart' as msgpack;
 
+import '../util/friendly_error.dart';
 import '../util/log.dart';
 import '../util/webp_to_png.dart' show isWebp;
 import 'backend_config.dart' show kDefaultBackendBase;
@@ -38,10 +39,27 @@ final HttpClient _longIdleHttp = HttpClient()
 final HttpClient _shortIdleHttp = HttpClient()
   ..connectionTimeout = const Duration(seconds: 30)
   ..idleTimeout = const Duration(seconds: 4);
-final http.Client _longIdleIo = useUrlSession
-    ? sharedUrlSessionClient
-    : IOClient(_longIdleHttp);
-final _shortIdleIo = IOClient(_shortIdleHttp);
+final http.Client _longIdleIo = _NoRedirectNaiClient(
+  useUrlSession ? sharedUrlSessionClient : IOClient(_longIdleHttp),
+);
+final http.Client _shortIdleIo = _NoRedirectNaiClient(
+  IOClient(_shortIdleHttp),
+);
+class _NoRedirectNaiClient extends http.BaseClient {
+  _NoRedirectNaiClient(this._inner);
+
+  final http.Client _inner;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    request.followRedirects = false;
+    return _inner.send(request);
+  }
+}
+
+/// NAI 域共用的连接池客户端(供登录续期等辅助请求复用 TCP/TLS 连接)。
+http.Client naiHttpClient({required bool longIdle}) =>
+    longIdle ? _longIdleIo : _shortIdleIo;
 
 /// 直连请求体编码结果:附带本次复用的缓存键与新上传的缓存键。
 typedef EncodedNaiBody = ({
@@ -580,11 +598,15 @@ class NaiClient {
     var finished = false;
     abort?.whenAbort(() {
       req?.abort();
-      if (!finished) unawaited(chunks?.cancel());
+      if (!finished) {
+        final c = chunks;
+        if (c != null) unawaited(c.cancel().catchError((_) {}));
+      }
     });
 
     var received = 0; // 诊断:累计字节
     var parseFails = 0; // 诊断:解析失败帧数
+    var consecutiveParseFails = 0;
     String? firstParseErr;
     var yielded = 0;
 
@@ -595,6 +617,7 @@ class NaiClient {
         final payload = await _encodeBody(body, token: token);
         final r = req = await (_longIdle ? _longIdleHttp : _shortIdleHttp)
             .postUrl(uri);
+        r.followRedirects = false;
         if (abort?.aborted ?? false) throw NaiException(l10nNow.genCancelled);
         _streamHeaders(token).forEach(r.headers.set);
         r.headers.set('Content-Type', payload.contentType);
@@ -645,6 +668,9 @@ class NaiClient {
       while (await it.moveNext()) {
         final chunk = it.current;
         received += chunk.length;
+        if (received > _kMaxStreamBytes) {
+          throw NaiException(l10nNow.streamBadFrame('$received'));
+        }
         if (size + chunk.length > buf.length) {
           final grown = Uint8List(max(buf.length * 2, size + chunk.length));
           grown.setRange(0, size, buf);
@@ -666,14 +692,33 @@ class NaiClient {
           final msgBytes = buf.sublist(off + 4, off + 4 + len);
           off += 4 + len;
 
+          if (!isValidMsgpackFrame(msgBytes)) {
+            parseFails++;
+            consecutiveParseFails++;
+            firstParseErr ??= 'invalid msgpack frame';
+            if (consecutiveParseFails >= _kMaxConsecutiveParseFails) {
+              throw NaiException(
+                l10nNow.noImageFrameParse(received, parseFails, firstParseErr),
+              );
+            }
+            continue;
+          }
+
           dynamic msg;
           try {
             msg = msgpack.deserialize(msgBytes);
           } catch (e) {
             parseFails++;
+            consecutiveParseFails++;
             firstParseErr ??= '$e';
+            if (consecutiveParseFails >= _kMaxConsecutiveParseFails) {
+              throw NaiException(
+                l10nNow.noImageFrameParse(received, parseFails, firstParseErr),
+              );
+            }
             continue; // 与后端一致:坏帧跳过,不断流
           }
+          consecutiveParseFails = 0;
           if (msg is! Map) continue;
 
           final type = msg['event_type'];
@@ -695,7 +740,7 @@ class NaiClient {
             if (isFinal) {
               // 下游拿到成图就停止收流:剩下的响应交给后台读完,连接才能回池
               finished = true;
-              unawaited(_drain(it));
+              unawaited(_drain(it).catchError((_) {}));
             }
             yield (
               step: stepIx is int ? stepIx + 1 : null,
@@ -741,10 +786,14 @@ class NaiClient {
       // 没正常读完(出错、超时、取消、下游不再收)就拆掉这条连接,别放回池里
       if (!finished) {
         req?.abort();
-        unawaited(chunks?.cancel());
+        final c = chunks;
+        if (c != null) unawaited(c.cancel().catchError((_) {}));
       }
     }
   }
+
+  static const _kMaxStreamBytes = 128 << 20;
+  static const _kMaxConsecutiveParseFails = 64;
 
   /// 读完成图帧之后的剩余响应;15 秒内读不完就断开,不放回池。
   static Future<void> _drain(StreamIterator<List<int>> chunks) async {
@@ -756,7 +805,9 @@ class NaiClient {
         if (!await chunks.moveNext().timeout(left)) return;
       }
     } catch (_) {
-      await chunks.cancel();
+      try {
+        await chunks.cancel();
+      } catch (_) {}
     }
   }
 
@@ -785,6 +836,7 @@ class NaiClient {
       if (stop.isCompleted) throw NaiException(l10nNow.genCancelled);
       final payload = await _encodeBody(body, token: token);
       final req = http.AbortableRequest('POST', uri, abortTrigger: stop.future)
+        ..followRedirects = false
         ..headers.addAll(_genHeaders(token))
         ..headers['Content-Type'] = payload.contentType
         ..bodyBytes = payload.bytes;
@@ -832,36 +884,35 @@ class NaiClient {
     Map<String, dynamic> body,
     GenAbort? abort,
   ) async {
-    final payload = jsonEncode(naiChatBody(body));
+    final payload = await Isolate.run(() => jsonEncode(naiChatBody(body)));
     final client = http.Client();
     abort?.whenAbort(() {
       try {
         client.close();
       } catch (_) {}
     });
+    final req = http.Request('POST', Uri.parse(_host))
+      ..followRedirects = false
+      ..headers.addAll({
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      })
+      ..body = payload;
     final http.Response resp;
     try {
       resp = await client
-          .post(
-            Uri.parse(_host),
-            headers: {
-              'Authorization': 'Bearer $token',
-              'Content-Type': 'application/json',
-            },
-            body: payload,
-          )
+          .send(req)
+          .then(http.Response.fromStream)
           .timeout(const Duration(seconds: 120));
     } catch (e) {
-      throw NaiException(l10nNow.networkError('$e'));
+      throw NaiException(l10nNow.networkError(friendlyError(e)));
     } finally {
       client.close();
     }
     if (resp.statusCode != 200) {
+      final text = utf8.decode(resp.bodyBytes, allowMalformed: true);
       throw NaiException(
-        _errorTextRaw(
-          utf8.decode(resp.bodyBytes, allowMalformed: true),
-          resp.statusCode,
-        ),
+        _errorTextRaw(text, resp.statusCode),
         status: resp.statusCode,
       );
     }
@@ -895,74 +946,42 @@ class NaiClient {
   static Future<Uint8List> _jsonBytes(Map<String, Object?> body) =>
       Isolate.run(() => Uint8List.fromList(_utf8Json.convert(body)));
 
-  /// NAI 官方超分:POST https://api.novelai.net/ai/upscale → zip,解出 PNG。
-  /// ⚠️ 端点在 api. 子域(非 image.);仅支持 832×1216/1216×832/1024²,scale 固定 4,
-  /// 直接扣用户账户 Anlas。
-  Future<Uint8List> upscale({
-    required String token,
-    required String imageBase64,
-    required int width,
-    required int height,
-    int scale = 4,
-  }) async {
-    final uri = Uri.parse('https://api.novelai.net/ai/upscale');
-    final body = await _jsonBytes({
-      'image': imageBase64,
-      'width': width,
-      'height': height,
-      'scale': scale,
-    });
-    final http.Response resp;
-    try {
-      resp = await _longIdleIo
-          .post(
-            uri,
-            headers: {..._genHeaders(token), 'accept': 'application/zip'},
-            body: body,
-          )
-          .timeout(const Duration(seconds: 120));
-    } catch (e) {
-      throw NaiException(l10nNow.networkError('$e'));
-    }
-    if (resp.statusCode != 200) {
-      throw NaiException(_errorText(resp), status: resp.statusCode);
-    }
-    return _pngFromMaybeZip(resp.bodyBytes);
-  }
-
-  /// V5 扩散超分:POST image.novelai.net/ai/upscale。
+  /// V5 扩散超分:POST image.novelai.net/ai/upscale(固定 ×2、无尺寸白名单)。
   ///
-  /// ⚠ 和上面那个 [upscale] 是**两个并存的服务**,不是新旧版本关系
-  /// (2026-08-24 实测两个端点都活着,各认各的 schema):
-  ///  - `api` 子域  `{image,width,height,scale∈{2,4}}` 传统超分,输入尺寸有白名单
-  ///  - `image` 子域 `{image,model,declared_blur_sigma}` 扩散超分,固定 ×2、无白名单
-  ///
-  /// [model] 实测只有 nai-diffusion-5-full / -curated 支持 standalone upscaling,
-  /// 其余模型服务端直接报 "doesn't support standalone upscaling"。
-  /// [declaredBlurSigma] = 源图有多糊(官方默认 0),服务端据此调整去模糊力度。
+  /// [model] 仅 nai-diffusion-5-full / -curated 支持 standalone upscaling。
+  /// [declaredBlurSigma] = 源图模糊度(官方默认 0)。
   Future<Uint8List> upscaleV5({
     required String token,
     required String imageBase64,
     String model = kNaiV5UpscaleModel,
     double declaredBlurSigma = 0,
+    GenAbort? abort,
   }) async {
     if (_chat) throw NaiException(l10nNow.apiNoUpscale);
     final uri = Uri.parse('$_host/ai/upscale');
+    final stop = Completer<void>();
+    void stopNow() {
+      if (!stop.isCompleted) stop.complete();
+    }
+
+    abort?.whenAbort(stopNow);
+    if (stop.isCompleted) throw NaiException(l10nNow.genCancelled);
     final body = await _jsonBytes({
       'image': imageBase64,
       'model': model,
       'declared_blur_sigma': declaredBlurSigma,
     });
+    final req = http.AbortableRequest('POST', uri, abortTrigger: stop.future)
+      ..followRedirects = false
+      ..headers.addAll({..._genHeaders(token), 'accept': 'application/zip'})
+      ..bodyBytes = body;
     final http.Response resp;
     try {
-      resp = await _pool
-          .post(
-            uri,
-            headers: {..._genHeaders(token), 'accept': 'application/zip'},
-            body: body,
-          )
+      resp = await _pool.send(req).then(http.Response.fromStream)
           .timeout(const Duration(seconds: 300));
     } catch (e) {
+      stopNow();
+      if (abort?.aborted ?? false) throw NaiException(l10nNow.genCancelled);
       throw NaiException(l10nNow.networkError('$e'));
     }
     if (resp.statusCode != 200) {
@@ -983,7 +1002,7 @@ class NaiClient {
           .get(uri, headers: {'Authorization': 'Bearer $token'})
           .timeout(const Duration(seconds: 20));
     } catch (e) {
-      throw NaiException(l10nNow.networkError('$e'));
+      throw NaiException(l10nNow.networkError(friendlyError(e)));
     }
     if (resp.statusCode != 200) {
       throw NaiException(_errorText(resp), status: resp.statusCode);
@@ -1036,7 +1055,7 @@ class NaiClient {
           )
           .timeout(const Duration(seconds: 120));
     } catch (e) {
-      throw NaiException(l10nNow.vibeEncodeFailed('$e'));
+      throw NaiException(l10nNow.vibeEncodeFailed(friendlyError(e)));
     }
     if (resp.statusCode != 200) {
       throw NaiException(_errorText(resp), status: resp.statusCode);
@@ -1097,4 +1116,163 @@ final _utf8Json = JsonUtf8Encoder();
   } catch (e) {
     return (image: null, error: '$e');
   }
+}
+
+/// 线性预校验 msgpack 载荷边界与容器嵌套深度。
+@visibleForTesting
+bool isValidMsgpackFrame(Uint8List bytes, {int maxDepth = 16}) {
+  if (bytes.isEmpty) return false;
+  final bd = ByteData.sublistView(bytes);
+  final len = bytes.length;
+  var off = 0;
+  final stack = <int>[1];
+  var needed = 1;
+
+  bool skip(int n) {
+    if (n < 0 || n > (len - off) - needed) return false;
+    off += n;
+    return true;
+  }
+
+  while (stack.isNotEmpty) {
+    if (stack.last == 0) {
+      stack.removeLast();
+      continue;
+    }
+    if (off >= len) return false;
+    stack[stack.length - 1]--;
+    needed--;
+
+    final b = bytes[off++];
+    final rem = len - off;
+
+    if (b <= 0x7f || b >= 0xe0) {
+      continue;
+    } else if (b <= 0x8f) {
+      if (stack.length > maxDepth) return false;
+      final n = b & 0x0f;
+      if (n > 0) {
+        final items = n * 2;
+        if (items > rem - needed) return false;
+        stack.add(items);
+        needed += items;
+      }
+    } else if (b <= 0x9f) {
+      if (stack.length > maxDepth) return false;
+      final n = b & 0x0f;
+      if (n > 0) {
+        if (n > rem - needed) return false;
+        stack.add(n);
+        needed += n;
+      }
+    } else if (b <= 0xbf) {
+      if (!skip(b & 0x1f)) return false;
+    } else {
+      switch (b) {
+        case 0xc0:
+        case 0xc2:
+        case 0xc3:
+          break;
+        case 0xc1:
+          return false;
+        case 0xc4:
+        case 0xd9:
+          if (rem < 1) return false;
+          final n = bytes[off++];
+          if (!skip(n)) return false;
+        case 0xc5:
+        case 0xda:
+          if (rem < 2) return false;
+          final n = bd.getUint16(off);
+          off += 2;
+          if (!skip(n)) return false;
+        case 0xc6:
+        case 0xdb:
+          if (rem < 4) return false;
+          final n = bd.getUint32(off);
+          off += 4;
+          if (!skip(n)) return false;
+        case 0xc7:
+          if (rem < 2) return false;
+          final n = bytes[off++];
+          off++;
+          if (!skip(n)) return false;
+        case 0xc8:
+          if (rem < 3) return false;
+          final n = bd.getUint16(off);
+          off += 3;
+          if (!skip(n)) return false;
+        case 0xc9:
+          if (rem < 5) return false;
+          final n = bd.getUint32(off);
+          off += 5;
+          if (!skip(n)) return false;
+        case 0xca:
+        case 0xce:
+        case 0xd2:
+          if (!skip(4)) return false;
+        case 0xcb:
+        case 0xcf:
+        case 0xd3:
+          if (!skip(8)) return false;
+        case 0xcc:
+        case 0xd0:
+          if (!skip(1)) return false;
+        case 0xcd:
+        case 0xd1:
+          if (!skip(2)) return false;
+        case 0xd4:
+          if (!skip(2)) return false;
+        case 0xd5:
+          if (!skip(3)) return false;
+        case 0xd6:
+          if (!skip(5)) return false;
+        case 0xd7:
+          if (!skip(9)) return false;
+        case 0xd8:
+          if (!skip(17)) return false;
+        case 0xdc:
+          if (rem < 2 || stack.length > maxDepth) return false;
+          final n = bd.getUint16(off);
+          off += 2;
+          if (n > 0) {
+            if (n > (len - off) - needed) return false;
+            stack.add(n);
+            needed += n;
+          }
+        case 0xdd:
+          if (rem < 4 || stack.length > maxDepth) return false;
+          final n = bd.getUint32(off);
+          off += 4;
+          if (n > 0) {
+            if (n > (len - off) - needed) return false;
+            stack.add(n);
+            needed += n;
+          }
+        case 0xde:
+          if (rem < 2 || stack.length > maxDepth) return false;
+          final n = bd.getUint16(off);
+          off += 2;
+          if (n > 0) {
+            final items = n * 2;
+            if (items > (len - off) - needed) return false;
+            stack.add(items);
+            needed += items;
+          }
+        case 0xdf:
+          if (rem < 4 || stack.length > maxDepth) return false;
+          final n = bd.getUint32(off);
+          off += 4;
+          if (n > 0) {
+            if (n > ((len - off) - needed) ~/ 2) return false;
+            final items = n * 2;
+            stack.add(items);
+            needed += items;
+          }
+        default:
+          return false;
+      }
+    }
+  }
+  return true;
 }

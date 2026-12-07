@@ -66,7 +66,7 @@ Future<String> naiLoginWithKey(
 }) async {
   final http.Response resp;
   try {
-    resp = await http
+    resp = await naiHttpClient(longIdle: base.isEmpty)
         .post(
           Uri.parse('${naiBaseOf(base, proxy: proxy)}/user/login'),
           headers: {'Content-Type': 'application/json'},
@@ -171,6 +171,7 @@ final naiTokenAutoRefreshProvider = FutureProvider<void>((ref) async {
     for (final k in keys) {
       final accessKey = k.accessKey;
       if (accessKey == null) continue; // 手贴 JWT,没有续期凭证,只能到期重贴
+      if (k.endpoint.isNotEmpty) continue; // 第三方端点不自动续期
       final expiry = naiJwtExpiry(k.token);
       if (expiry == null) continue; // pst- 令牌不过期,无需续
       if (expiry.difference(DateTime.now().toUtc()) >
@@ -180,7 +181,7 @@ final naiTokenAutoRefreshProvider = FutureProvider<void>((ref) async {
       try {
         await store.replaceToken(
           k.id,
-          await naiLoginWithKey(accessKey, base: k.endpoint, proxy: proxy),
+          await naiLoginWithKey(accessKey, base: '', proxy: proxy),
         );
       } catch (_) {
         // 这把没续上,下次启动再试;继续看下一把。

@@ -13,6 +13,7 @@ import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 
 import '../../core/store/atomic_file.dart';
+import '../../core/store/cache_sweep.dart' show kShareCacheDir;
 import '../../core/store/storage_settings.dart';
 import '../../core/util/image_ops.dart';
 import '../generate/vibe_cache.dart';
@@ -53,6 +54,35 @@ Map<String, dynamic> readRawMergedSync(VibeRawSource s) {
 
 Future<Map<String, dynamic>> _readRawMergedIsolate(VibeRawSource s) =>
     Isolate.run(() => readRawMergedSync(s));
+
+Future<void> _writeVibeExportInIsolate(
+  String outPath,
+  List<VibeRawSource> sources,
+) => Isolate.run(() => _writeVibeExportSync(outPath, sources));
+
+/// 后台 isolate:单条写 .naiv4vibe,多条流式逐条写入 .naiv4vibebundle,内存峰值恒为单条。
+void _writeVibeExportSync(String outPath, List<VibeRawSource> sources) {
+  final raf = File(outPath).openSync(mode: FileMode.write);
+  try {
+    if (sources.length == 1) {
+      raf.writeFromSync(utf8.encode(jsonEncode(readRawMergedSync(sources.single))));
+      return;
+    }
+    raf.writeFromSync(
+      utf8.encode(
+        '{"identifier":"novelai-vibe-transfer-bundle","version":1,"vibes":[',
+      ),
+    );
+    for (var i = 0; i < sources.length; i++) {
+      if (i > 0) raf.writeByteSync(0x2C /* , */);
+      final raw = readRawMergedSync(sources[i]);
+      raf.writeFromSync(utf8.encode(jsonEncode(raw)));
+    }
+    raf.writeFromSync(utf8.encode(']}'));
+  } finally {
+    raf.closeSync();
+  }
+}
 
 /// 重建索引时扫出的一条,不带原图。[newEncodings] 是编码缓存里还没有的那些。
 typedef _ScannedVibe = ({
@@ -108,7 +138,7 @@ List<_ScannedVibe> _scanVibeFiles(_ScanDirs dirs) {
                   final t? => base64Decode(t.split(',').last),
                   null => null,
                 };
-          if (png != null) thumb.writeAsBytesSync(png);
+          if (png != null) writeBytesAtomicSync(thumb, png);
         } catch (_) {}
       }
       out.add((
@@ -185,9 +215,7 @@ List<_IngestedVibe> _ingestVibes(_IngestJob job) {
                 : 'enc_${job.stamp}_${job.base + k}');
       final fileName = '${VibeLibrary._safeName(id)}.naiv4vibe';
       final text = jsonEncode(p.raw);
-      final tmp = File('${job.files}/$fileName.tmp')
-        ..writeAsStringSync(text, flush: true);
-      tmp.renameSync('${job.files}/$fileName');
+      writeStringAtomicSync(File('${job.files}/$fileName'), text);
       final bytes = b64 == null ? null : base64Decode(b64);
       // 有原图时缩略图一律从原图现做(导入文件的 thumbnail 可能是截断伪图)
       try {
@@ -198,9 +226,10 @@ List<_IngestedVibe> _ingestVibes(_IngestJob job) {
                 null => null,
               };
         if (png != null) {
-          File(
-            '${job.thumbs}/${VibeLibrary._safeName(id)}.png',
-          ).writeAsBytesSync(png);
+          writeBytesAtomicSync(
+            File('${job.thumbs}/${VibeLibrary._safeName(id)}.png'),
+            png,
+          );
         }
       } catch (_) {}
       out.add((
@@ -259,8 +288,7 @@ int? _editVibeFile(_VibeEdit ed) {
       raw['importInfo'] = info;
     }
     final text = jsonEncode(raw);
-    final tmp = File('${ed.path}.tmp')..writeAsStringSync(text, flush: true);
-    tmp.renameSync(ed.path);
+    writeStringAtomicSync(File(ed.path), text);
     return text.length;
   } catch (_) {
     return null;
@@ -574,8 +602,13 @@ class VibeLibrary extends AsyncNotifier<List<VibeEntry>> {
           }
           unawaited(
             Future(() async {
-              await future;
-              await _adoptOrphans();
+              try {
+                await future;
+                if (!ref.mounted) return;
+                await _adoptOrphans();
+              } catch (e) {
+                logd('[vibe-lib] 回收孤儿文件失败: $e');
+              }
             }),
           );
           return [
@@ -638,9 +671,10 @@ class VibeLibrary extends AsyncNotifier<List<VibeEntry>> {
 
   Future<void> _writeThumb(String id, Uint8List pngBytes) async {
     try {
-      await File(
-        '${_thumbsDir.path}/${_safeName(id)}.png',
-      ).writeAsBytes(pngBytes);
+      await writeBytesAtomic(
+        File('${_thumbsDir.path}/${_safeName(id)}.png'),
+        pngBytes,
+      );
     } catch (_) {}
   }
 
@@ -806,7 +840,7 @@ class VibeLibrary extends AsyncNotifier<List<VibeEntry>> {
     );
     final fileName = '${_safeName(id)}.naiv4vibe';
     final text = jsonEncode(raw);
-    await File('${_filesDir.path}/$fileName').writeAsString(text);
+    await writeStringAtomic(File('${_filesDir.path}/$fileName'), text);
     await _writeThumb(id, thumb);
 
     final entry = VibeEntry(
@@ -830,12 +864,14 @@ class VibeLibrary extends AsyncNotifier<List<VibeEntry>> {
     String text, {
     String fallbackName = '',
     String? originFilename,
+    bool applyCap = true,
   }) async {
     final parsed = parseVibeFileText(text);
     return importVibeRaws(
       [for (final p in parsed) p.raw],
       fallbackName: fallbackName,
       originFilename: parsed.length == 1 ? originFilename : null,
+      applyCap: applyCap,
     );
   }
 
@@ -844,10 +880,12 @@ class VibeLibrary extends AsyncNotifier<List<VibeEntry>> {
     Object? j, {
     String fallbackName = '',
     void Function(int done, int total)? onProgress,
+    bool applyCap = true,
   }) => importVibeRaws(
     [for (final p in parseVibeJson(j)) p.raw],
     fallbackName: fallbackName,
     onProgress: onProgress,
+    applyCap: applyCap,
   );
 
   /// 批量导入原始 vibe JSON(每个 map = 一个 .naiv4vibe 文件的内容)。
@@ -860,16 +898,20 @@ class VibeLibrary extends AsyncNotifier<List<VibeEntry>> {
     String fallbackName = '',
     String? originFilename,
     void Function(int done, int total)? onProgress,
+    bool applyCap = true,
   }) => _ingest(
     raws,
     fallbackName: fallbackName,
     originFilename: originFilename,
     onProgress: onProgress,
+    applyCap: applyCap,
   );
 
   /// 批量导入 .naiv4vibe 文件字节(备份恢复用):解析也在后台做。
-  Future<List<VibeEntry>> importVibeFiles(List<Uint8List> files) =>
-      _ingest(files);
+  Future<List<VibeEntry>> importVibeFiles(
+    List<Uint8List> files, {
+    bool applyCap = true,
+  }) => _ingest(files, applyCap: applyCap);
 
   /// 每批这么多条交给一个后台 isolate。
   static const _ingestBatch = 10;
@@ -879,13 +921,11 @@ class VibeLibrary extends AsyncNotifier<List<VibeEntry>> {
     String fallbackName = '',
     String? originFilename,
     void Function(int done, int total)? onProgress,
+    bool applyCap = true,
   }) async {
     await future;
-    final kept = [..._entries]; // 库里原有的,按 id 就地覆盖
-    final keptAt = {for (var i = 0; i < kept.length; i++) kept[i].id: i};
-    final fresh = <VibeEntry>[]; // 本批新增的,最后整体插到最前
-    final freshAt = <String, int>{};
-    final out = <VibeEntry>[];
+    if (srcs.isEmpty) return const [];
+    final ingested = <_IngestedVibe>[];
     final stamp = DateTime.now().millisecondsSinceEpoch;
 
     for (var i = 0; i < srcs.length; i += _ingestBatch) {
@@ -897,33 +937,46 @@ class VibeLibrary extends AsyncNotifier<List<VibeEntry>> {
         thumbs: _thumbsDir.path,
       ));
       for (final g in got) {
-        final entry = _entryFromIngested(
-          g,
-          fallbackName: fallbackName,
-          originFilename: originFilename,
-          existing: switch ((keptAt[g.id], freshAt[g.id])) {
-            (final int i, _) => kept[i],
-            (_, final int i) => fresh[i],
-            _ => null,
-          },
-        );
-        await _seedEncodings(g.encodings, entry.imageHash);
-        if (keptAt[g.id] case final int i) {
-          kept[i] = entry;
-        } else if (freshAt[g.id] case final int i) {
-          fresh[i] = entry; // 同一批里重复的 id,后一条覆盖前一条
-        } else {
-          freshAt[g.id] = fresh.length;
-          fresh.add(entry);
-        }
-        out.add(entry);
+        await _seedEncodings(g.encodings, g.imageHash);
+        ingested.add(g);
       }
       onProgress?.call(math.min(i + _ingestBatch, srcs.length), srcs.length);
     }
 
+    if (!ref.mounted || ingested.isEmpty) return const [];
+
+    // 基于当前最新列表在单一同步临界区内合并写入。
+    final kept = [..._entries];
+    final keptAt = {for (var i = 0; i < kept.length; i++) kept[i].id: i};
+    final fresh = <VibeEntry>[];
+    final freshAt = <String, int>{};
+    final out = <VibeEntry>[];
+
+    for (final g in ingested) {
+      final entry = _entryFromIngested(
+        g,
+        fallbackName: fallbackName,
+        originFilename: originFilename,
+        existing: switch ((keptAt[g.id], freshAt[g.id])) {
+          (final int idx, _) => kept[idx],
+          (_, final int idx) => fresh[idx],
+          _ => null,
+        },
+      );
+      if (keptAt[g.id] case final int idx) {
+        kept[idx] = entry;
+      } else if (freshAt[g.id] case final int idx) {
+        fresh[idx] = entry;
+      } else {
+        freshAt[g.id] = fresh.length;
+        fresh.add(entry);
+      }
+      out.add(entry);
+    }
+
     // 与逐条 upsert 同序:新增的排在最前,后导入的更靠前
     await _setEntries([...fresh.reversed, ...kept]);
-    await enforceCap();
+    if (applyCap) await enforceCap();
     return out;
   }
 
@@ -942,6 +995,28 @@ class VibeLibrary extends AsyncNotifier<List<VibeEntry>> {
       raws.add(await _readRawMerged(e));
     }
     return buildBundleText(raws);
+  }
+
+  /// 后台 isolate 流式导出单条 .naiv4vibe 或多条 .naiv4vibebundle 到缓存临时文件,
+  /// 供原生流式保存通道写出,避免大包整份驻留内存。
+  Future<File> exportToTempFile(List<VibeEntry> entries) async {
+    final sources = [for (final e in entries) await rawSourceOf(e)];
+    final dir = Directory(
+      '${(await getTemporaryDirectory()).path}/$kShareCacheDir',
+    );
+    await dir.create(recursive: true);
+    final out = File(
+      '${dir.path}/vibe_export_${DateTime.now().microsecondsSinceEpoch}.tmp',
+    );
+    try {
+      await _writeVibeExportInIsolate(out.path, sources);
+      return out;
+    } catch (_) {
+      try {
+        await out.delete();
+      } catch (_) {}
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> _readRawMerged(VibeEntry e) async =>

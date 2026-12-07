@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../../../core/util/image_ops.dart' show styleRefResizeJpg;
+import '../domain/agent_event.dart' show AgentFailure;
 import 'llm_provider.dart';
 
 /// 按文件头认图片类型,认不出按 PNG。标签和字节对不上时有的接口整条拒收。
@@ -27,13 +28,18 @@ String imageMimeOf(Uint8List b) {
 const kLlmImageMaxBytes = 3500000;
 
 /// 附图 → 发给模型的那份。超过 [kLlmImageMaxBytes] 的按长边 2048 转 JPEG;
-/// 转不动(解不开的格式)就原样发,让接口自己判。
+/// 超限且无法解码时抛可读异常,避免静默发送超大图并误报 PNG。
 Future<LlmImage> prepareLlmImage(Uint8List bytes) async {
   if (bytes.length > kLlmImageMaxBytes) {
     try {
       final jpg = await styleRefResizeJpg(bytes, maxDim: 2048, quality: 90);
       return (mime: 'image/jpeg', data: base64Encode(jpg));
-    } catch (_) {}
+    } catch (e) {
+      throw AgentFailure(
+        '图片超过大小上限且无法解码压缩，请换用 PNG/JPEG/WebP 格式 ($e)',
+        retryable: false,
+      );
+    }
   }
   return (mime: imageMimeOf(bytes), data: base64Encode(bytes));
 }

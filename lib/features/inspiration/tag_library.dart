@@ -313,7 +313,7 @@ class TagLibrary extends AsyncNotifier<TagLibraryState> {
     final f = File(
       '${dir.path}/${safe}_${index}_${DateTime.now().millisecondsSinceEpoch}.jpg',
     );
-    await f.writeAsBytes(bytes);
+    await writeBytesAtomic(f, bytes);
     return f.path;
   }
 
@@ -726,41 +726,68 @@ class TagLibrary extends AsyncNotifier<TagLibraryState> {
   // ---- 云备份 ----
 
   /// 打包四类条目(web /api/user-tag-backup 的 categories 形状)。[refs] 见 [portablePreviews]。
-  Map<String, List<Map<String, dynamic>>> encodeBackup({
+  static Map<String, List<Map<String, dynamic>>> encodeBackupState(
+    TagLibraryState s, {
     Map<String, String> refs = const {},
   }) => {
     for (final d in kTagCategoryDefs)
-      d.webId: encodeCategory(d.key, refs: refs),
+      d.webId: encodeCategoryState(s, d.key, refs: refs),
   };
 
   /// 自定义类别那一块(云备份的 `custom`):定义、页签排列 + 各类条目。
-  Map<String, dynamic> encodeCustom({Map<String, String> refs = const {}}) => {
-    ..._s.layoutJson(),
+  static Map<String, dynamic> encodeCustomState(
+    TagLibraryState s, {
+    Map<String, String> refs = const {},
+  }) => {
+    ...s.layoutJson(),
     'items': {
-      for (final d in _s.customDefs) d.webId: encodeCategory(d.key, refs: refs),
+      for (final d in s.customDefs)
+        d.webId: encodeCategoryState(s, d.key, refs: refs),
     },
   };
+
+  /// 单分类条目打包。
+  static List<Map<String, dynamic>> encodeCategoryState(
+    TagLibraryState s,
+    TagCategory c, {
+    Map<String, String> refs = const {},
+  }) => [
+    for (final e in s.entries)
+      if (e.category == c) encodeBackupEntry(e, refs: refs),
+  ];
+
+  /// 各分类的标签池(云备份的 `pools`:webId → 标签)。
+  static Map<String, List<String>> encodePoolsState(TagLibraryState s) => {
+    for (final en in s.pools.entries) tagCategoryDef(en.key).webId: en.value,
+  };
+
+  /// 指定快照中用到的本机预览文件。
+  static Set<String> localPreviewFilesOf(TagLibraryState s) => {
+    for (final e in s.entries)
+      for (final p in e.previews)
+        if (!p.startsWith('http') && previewRefSha(p) == null) p,
+  };
+
+  /// 打包四类条目(web /api/user-tag-backup 的 categories 形状)。[refs] 见 [portablePreviews]。
+  Map<String, List<Map<String, dynamic>>> encodeBackup({
+    Map<String, String> refs = const {},
+  }) => encodeBackupState(_s, refs: refs);
+
+  /// 自定义类别那一块(云备份的 `custom`):定义、页签排列 + 各类条目。
+  Map<String, dynamic> encodeCustom({Map<String, String> refs = const {}}) =>
+      encodeCustomState(_s, refs: refs);
 
   /// 单分类条目打包(本地 JSON 导出用)。
   List<Map<String, dynamic>> encodeCategory(
     TagCategory c, {
     Map<String, String> refs = const {},
-  }) => [
-    for (final e in _s.entries)
-      if (e.category == c) encodeBackupEntry(e, refs: refs),
-  ];
+  }) => encodeCategoryState(_s, c, refs: refs);
 
   /// 各分类的标签池(云备份的 `pools`:webId → 标签)。
-  Map<String, List<String>> encodePools() => {
-    for (final en in _s.pools.entries) tagCategoryDef(en.key).webId: en.value,
-  };
+  Map<String, List<String>> encodePools() => encodePoolsState(_s);
 
   /// 用到的本机预览文件(备份前要上传的那些)。
-  Set<String> localPreviewFiles() => {
-    for (final e in _s.entries)
-      for (final p in e.previews)
-        if (!p.startsWith('http') && previewRefSha(p) == null) p,
-  };
+  Set<String> localPreviewFiles() => localPreviewFilesOf(_s);
 
   /// 四类 + 自定义类别的条目摊成一张 webId → 原始条目表。[categories] 里也可以
   /// 直接放自定义类别的键(单类 JSON 导入)。
@@ -828,37 +855,60 @@ class TagLibrary extends AsyncNotifier<TagLibraryState> {
     Map<String, dynamic>? pools,
     PreviewResolver? resolvePreview,
   }) async {
-    final byId = {for (final e in _s.entries) e.id: e};
-    final localIds = {...byId.keys};
-    final replaced = <String>[];
-    final stat = <TagCategory, ({int added, int updated})>{};
+    await future;
+    final incoming = <String, ({TagCategory cat, TagEntry entry})>{};
     for (final en in _flat(categories, custom).entries) {
       final cat = tagCategoryByWebId(en.key);
       if (cat == null) continue;
-      var added = 0, updated = 0;
       for (final item in en.value as List) {
         if (item is! Map<String, dynamic>) continue;
         final e = decodeBackupEntry(cat, item);
         if (e == null) continue;
-        localIds.contains(e.id) ? updated++ : added++;
-        final old = byId[e.id];
-        if (old != null) replaced.addAll(old.previews);
-        byId[e.id] = e.copyWith(
-          previews: await _restorePreviews(item, e.id, old, resolvePreview),
+        TagEntry? local = incoming[e.id]?.entry;
+        if (local == null) {
+          for (final cur in _s.entries) {
+            if (cur.id == e.id) {
+              local = cur;
+              break;
+            }
+          }
+        }
+        final previews = await _restorePreviews(
+          item,
+          e.id,
+          local,
+          resolvePreview,
         );
-      }
-      if (added + updated > 0) {
-        stat[cat] = (added: added, updated: updated);
+        incoming[e.id] = (cat: cat, entry: e.copyWith(previews: previews));
       }
     }
-    var next = _s.copyWith(entries: byId.values.toList());
+    if (!ref.mounted) return const {};
+
+    // 基于当前最新状态在单一同步临界区内合并。
+    final cur = _s;
+    final byId = {for (final e in cur.entries) e.id: e};
+    final localIds = {...byId.keys};
+    final replaced = <String>[];
+    final stat = <TagCategory, ({int added, int updated})>{};
+    for (final rec in incoming.values) {
+      final e = rec.entry;
+      final prevStat = stat[rec.cat] ?? (added: 0, updated: 0);
+      stat[rec.cat] = localIds.contains(e.id)
+          ? (added: prevStat.added, updated: prevStat.updated + 1)
+          : (added: prevStat.added + 1, updated: prevStat.updated);
+      final old = byId[e.id];
+      if (old != null) replaced.addAll(old.previews);
+      byId[e.id] = e;
+    }
+
+    var next = cur.copyWith(entries: byId.values.toList());
     if (custom != null) {
       final cloud = _defs(custom['defs']);
       final cloudIds = {for (final d in cloud) d.webId};
       next = next.copyWith(
         customDefs: [
           ...cloud,
-          for (final d in _s.customDefs)
+          for (final d in cur.customDefs)
             if (!cloudIds.contains(d.webId)) d,
         ],
         order: _strs(custom['order']),
@@ -867,7 +917,7 @@ class TagLibrary extends AsyncNotifier<TagLibraryState> {
       );
     }
     if (pools != null) {
-      final merged = {..._s.pools};
+      final merged = {...cur.pools};
       for (final en in pools.entries) {
         final cat = tagCategoryByWebId(en.key);
         if (cat == null) continue;
@@ -880,13 +930,16 @@ class TagLibrary extends AsyncNotifier<TagLibraryState> {
       }
       next = next.copyWith(pools: merged);
     }
-    await _set(next);
-    unawaited(
-      _gcPreviewFiles(
-        replaced,
-        keep: [for (final e in next.entries) ...e.previews],
-      ),
-    );
+    final write = _set(next);
+    await write;
+    if (ref.mounted) {
+      unawaited(
+        _gcPreviewFiles(
+          replaced,
+          keep: [for (final e in _s.entries) ...e.previews],
+        ),
+      );
+    }
     return stat;
   }
 

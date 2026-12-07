@@ -2,14 +2,19 @@ import 'dart:convert';
 
 import '../runtime/prompt_assets.dart';
 import '../tools/agent_tool.dart';
+import 'reply_parser.dart' show stripHiddenTags;
 import 'tool_protocol.dart';
 
 /// ```tool_call 围栏,块内一行 JSON `{"name": ..., "arguments": {...}}`。
 final toolFence = RegExp(
-  r'```[ \t]*tool_call[ \t]*\r?\n(.*?)```',
+  r'^[ \t]*```[ \t]*tool_call[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*\r?$',
+  multiLine: true,
   dotAll: true,
   caseSensitive: false,
 );
+
+/// 单跳最多处理的 tool_call 数量。
+const kMaxToolCallsPerHop = 12;
 
 /// 写坏的调用回灌时原文最多带这么多字。
 const _maxBrokenBody = 200;
@@ -42,9 +47,11 @@ class FencedToolProtocol implements ToolProtocol {
 
   @override
   ParsedToolCalls parse(String reply) {
+    final cleaned = stripHiddenTags(reply);
     final calls = <ToolCall>[];
     final broken = <BrokenToolCall>[];
-    for (final m in toolFence.allMatches(reply)) {
+    for (final m in toolFence.allMatches(cleaned)) {
+      if (calls.length + broken.length >= kMaxToolCallsPerHop) break;
       final body = m[1]!.trim();
       Object? j;
       try {

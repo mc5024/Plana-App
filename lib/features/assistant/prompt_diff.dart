@@ -72,22 +72,18 @@ bool _endsSentence(String s, int i) {
 ///     连着都是三个词以上的。合出来不到三个词的不算句子 ——
 ///     `2girls, manga, monochrome.` 的句号只是分隔。
 List<PromptUnit> promptUnits(String s) {
-  var prosey = false;
-  for (var i = 0; i < s.length && !prosey; i++) {
-    prosey = _endsSentence(s, i);
-  }
   final out = <PromptUnit>[];
   var from = 0;
   for (var i = 0; i < s.length; i++) {
     if (s[i] == '\n') {
-      _cut(s, from, i, prosey: prosey, stopped: false, out: out);
+      _cut(s, from, i, prosey: false, stopped: false, out: out);
       from = i + 1;
     } else if (_endsSentence(s, i)) {
-      _cut(s, from, i + 1, prosey: prosey, stopped: true, out: out);
+      _cut(s, from, i + 1, prosey: true, stopped: true, out: out);
       from = i + 1;
     }
   }
-  _cut(s, from, s.length, prosey: prosey, stopped: false, out: out);
+  _cut(s, from, s.length, prosey: false, stopped: false, out: out);
   return out;
 }
 
@@ -215,8 +211,12 @@ ChangedWords markChangedWords(PromptDiff d) {
     if (newWords[i].length < 3) continue;
     for (var j = 0; j < oldWords.length; j++) {
       if (oldWords[j].length < 3) continue;
+      final total = oldWords[j].length + newWords[i].length;
+      if (2 * math.min(oldWords[j].length, newWords[i].length) / total < .5) {
+        continue;
+      }
       final n = _lcs(oldWords[j], newWords[i]).length;
-      final sim = 2 * n / (oldWords[j].length + newWords[i].length);
+      final sim = 2 * n / total;
       if (sim >= .5) pairs.add((sim, i, j));
     }
   }
@@ -258,9 +258,14 @@ List<_Word> _tokens(PromptUnit u) => [
     ),
 ];
 
+/// 超过该词数退化为线性词频快比对,避免 O(n*m) 阻塞主线程。
+const _kLcsMaxWords = 240;
+
 /// 最长公共子序列,返回配上的下标对 (a 里的, b 里的)。
 List<(int, int)> _lcs(List<_Word> a, List<_Word> b) {
   final n = a.length, m = b.length;
+  if (n == 0 || m == 0) return const [];
+  if (n > _kLcsMaxWords || m > _kLcsMaxWords) return _fastMatch(a, b);
   final len = List.generate(n + 1, (_) => List.filled(m + 1, 0));
   for (var i = n - 1; i >= 0; i--) {
     for (var j = m - 1; j >= 0; j--) {
@@ -280,6 +285,27 @@ List<(int, int)> _lcs(List<_Word> a, List<_Word> b) {
       i++;
     } else {
       j++;
+    }
+  }
+  return out;
+}
+
+/// 超长段落的线性退化比对:按词频与出现次序一对一配对。
+List<(int, int)> _fastMatch(List<_Word> a, List<_Word> b) {
+  final positions = <String, List<int>>{};
+  for (var j = 0; j < b.length; j++) {
+    (positions[b[j].norm] ??= []).add(j);
+  }
+  final cursor = <String, int>{};
+  final out = <(int, int)>[];
+  for (var i = 0; i < a.length; i++) {
+    final norm = a[i].norm;
+    final list = positions[norm];
+    if (list == null) continue;
+    final idx = cursor[norm] ?? 0;
+    if (idx < list.length) {
+      out.add((i, list[idx]));
+      cursor[norm] = idx + 1;
     }
   }
   return out;

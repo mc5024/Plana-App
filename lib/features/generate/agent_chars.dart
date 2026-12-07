@@ -23,7 +23,13 @@ import 'models.dart';
 ///
 /// 返回的 `placed` 为真时要把 `use_coords` 打开,为假时关掉:坐标开关也跟着
 /// AI 这份走,不留画布上的旧值。开着而 AI 没摆位的话,发出去的是一堆默认空格。
-({List<CharacterPrompt> chars, bool placed}) buildAgentCharacters(
+/// 超出当前模型角色上限时返回模型上限与被截断的角色数。
+({int cap, int dropped}) agentCharacterTruncation(int count, String model) {
+  final cap = maxCharactersOf(model);
+  return (cap: cap, dropped: count > cap ? count - cap : 0);
+}
+
+({List<CharacterPrompt> chars, bool placed, int dropped}) buildAgentCharacters(
   List<({String name, String positive, String negative, String position})>
   items, {
   required String model,
@@ -53,5 +59,5 @@ import 'models.dart';
       ),
     );
   }
-  return (chars: out, placed: placed);
+  return (chars: out, placed: placed, dropped: items.length - out.length);
 }

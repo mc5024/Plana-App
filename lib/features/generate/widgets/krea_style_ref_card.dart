@@ -10,6 +10,7 @@ import '../../../core/util/image_pick.dart';
 import '../canvas_state.dart';
 import '../generate_state.dart';
 import '../models.dart';
+import '../../../l10n/l10n.dart';
 import 'common.dart';
 import 'section_card.dart';
 
@@ -36,7 +37,16 @@ class _KreaStyleRefCardState extends ConsumerState<KreaStyleRefCard> {
 
   Future<void> _onAdd() async {
     final canvasId = ref.read(canvasWorkspaceProvider).activeId;
-    final files = await pickImageFiles(context);
+    final room = kMaxKreaStyleRefs - ref.read(generateProvider).kreaStyleRefs.length;
+    if (room <= 0) {
+      hintSnack(
+        context,
+        context.l10n.imagesMax(kMaxKreaStyleRefs),
+        icon: Icons.info_outline,
+      );
+      return;
+    }
+    final files = await pickImageFiles(context, max: room);
     if (files.isEmpty || !mounted) return;
     final notifier = ref.read(generateProvider.notifier);
     String? lastId;

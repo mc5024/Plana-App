@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/net/google_drive.dart';
+import '../../core/util/friendly_error.dart';
+import '../../l10n/l10n.dart';
 import '../inspiration/codex/codex_favorites.dart';
 import '../inspiration/tag_cloud_backup.dart';
 import '../inspiration/tag_library.dart';
@@ -31,7 +33,8 @@ class DriveBackupPlan {
     required this.vibes,
     required this.vibesToSend,
     required this.free,
-    required this.tagCount,
+    required this.tagState,
+    required this.codexFavorites,
   });
 
   final DriveClient drive;
@@ -53,7 +56,13 @@ class DriveBackupPlan {
   /// 剩余空间;null = 不限。
   final int? free;
 
-  final int tagCount;
+  /// 比对时冻结的灵感库快照。
+  final TagLibraryState tagState;
+
+  /// 比对时冻结的法典收藏快照。
+  final List<Map<String, dynamic>> codexFavorites;
+
+  int get tagCount => tagState.entries.length;
 
   int get previewBytes => previewsToSend.values.fold(0, (a, p) => a + p.size);
 
@@ -140,7 +149,7 @@ class DriveBackup {
     final j = jsonDecode(utf8.decode(await drive.download(id)));
     if (j is! Map<String, dynamic> ||
         j['identifier'] != kLocalBackupIdentifier) {
-      throw const FormatException('云端硬盘里的备份损坏');
+      throw FormatException(l10nNow.driveBackupCorrupt);
     }
     return j;
   }
@@ -185,29 +194,36 @@ class DriveBackup {
   Future<DriveBackupPlan> plan({
     void Function(String label, int done, int total)? onProgress,
   }) async {
-    final state = await ref.read(tagLibraryProvider.future);
-    await ref.read(codexFavoritesProvider.future);
+    final loadedTag = await ref.read(tagLibraryProvider.future);
+    final loadedFavs = await ref.read(codexFavoritesProvider.future);
     final vibeList = await ref.read(vibeLibraryProvider.future);
     final drive = _open(interactive: true);
     try {
-      onProgress?.call('读取云端硬盘', 0, 0);
+      onProgress?.call(l10nNow.driveStageReading, 0, 0);
       final files = await drive.list();
       final free = await drive.free();
       final names = {for (final f in files) f.name};
 
-      final paths = ref
-          .read(tagLibraryProvider.notifier)
-          .localPreviewFiles()
-          .toList();
+      final tagState = ref.read(tagLibraryProvider).value ?? loadedTag;
+      final codexFavorites = [
+        for (final f in ref.read(codexFavoritesProvider).value ?? loadedFavs)
+          f.toJson(),
+      ];
+      final paths = TagLibrary.localPreviewFilesOf(tagState).toList();
       final hashes = await PreviewHashes.open();
       await hashes.prime(
         paths,
-        onProgress: (d, t) => onProgress?.call('整理预览', d, t),
+        onProgress: (d, t) =>
+            onProgress?.call(l10nNow.driveStagePrepPreviews, d, t),
       );
       final shaOf = <String, String>{};
       final toSend = <String, ({String path, int size})>{};
       for (var i = 0; i < paths.length; i++) {
-        onProgress?.call('比对', i + 1, paths.length + vibeList.length);
+        onProgress?.call(
+          l10nNow.driveStageCompare,
+          i + 1,
+          paths.length + vibeList.length,
+        );
         try {
           final sha = await hashes.shaOf(paths[i]);
           if (sha == null) continue;
@@ -223,7 +239,7 @@ class DriveBackup {
       final vibes = <({VibeEntry entry, String key})>[];
       for (var i = 0; i < vibeList.length; i++) {
         onProgress?.call(
-          '比对',
+          l10nNow.driveStageCompare,
           paths.length + i + 1,
           paths.length + vibeList.length,
         );
@@ -245,13 +261,19 @@ class DriveBackup {
             if (!names.contains('v_${v.key}')) v.key,
         },
         free: free,
-        tagCount: state.entries.length,
+        tagState: tagState,
+        codexFavorites: codexFavorites,
       );
     } catch (_) {
       drive.close();
       rethrow;
     }
   }
+
+  static bool _isQuotaFull(DriveException e) =>
+      e.quotaFull ||
+      e.status == 413 ||
+      (e.status == 403 && e.message.contains('空间不足'));
 
   /// 按 [plan] 备份。没选的那块沿用上一份清单里的。
   /// → (灵感库条数, 新传预览, 没传上的预览, 新传 Vibe, 没传上的 Vibe)
@@ -282,7 +304,7 @@ class DriveBackup {
         }
       }
 
-      // 预览:三张一起传;断网就整次停下,空间满了剩下的不再传
+      // 预览：三路并发上传；网络/5xx/403 限流中止覆写清单，空间满仍写清单并报告失败数。
       final failedShas = <String>{};
       var sentPreviews = 0;
       if (inspiration) {
@@ -291,9 +313,10 @@ class DriveBackup {
         final bytesTotal = plan.previewBytes;
         var done = 0, bytesDone = 0;
         final inFlight = <String, int>{};
-        Object? stop;
+        DriveException? abortError;
+        var quotaFull = false;
         void report() => onProgress?.call(
-          '上传预览',
+          l10nNow.driveStageUploadPreviews,
           done,
           total,
           bytesDone + inFlight.values.fold(0, (a, b) => a + b),
@@ -302,7 +325,7 @@ class DriveBackup {
         Future<void> worker() async {
           while (todo.isNotEmpty) {
             final MapEntry(key: sha, value: pic) = todo.removeLast();
-            if (stop != null) {
+            if (abortError != null || quotaFull) {
               failedShas.add(sha);
               continue;
             }
@@ -318,9 +341,18 @@ class DriveBackup {
               sentPreviews++;
             } on DriveException catch (e) {
               failedShas.add(sha);
-              if (e.status == null || e.status == 403) stop = e;
-            } catch (_) {
+              if (_isQuotaFull(e)) {
+                quotaFull = true;
+              } else {
+                abortError ??= e;
+              }
+            } on FileSystemException {
               failedShas.add(sha);
+            } catch (e) {
+              failedShas.add(sha);
+              abortError ??= DriveException(
+                l10nNow.previewUploadFailed(friendlyError(e)),
+              );
             }
             inFlight.remove(sha);
             bytesDone += pic.size;
@@ -331,7 +363,12 @@ class DriveBackup {
 
         report();
         await Future.wait([for (var i = 0; i < 3; i++) worker()]);
-        if (stop case final DriveException e when e.status == null) throw e;
+        if (abortError != null) {
+          throw DriveException(
+            l10nNow.previewUploadAborted(abortError!.message),
+            status: abortError!.status,
+          );
+        }
       }
 
       // Vibe:传缺的;没传上的沿用上一份清单里同 id 的那版
@@ -355,7 +392,8 @@ class DriveBackup {
             'bytes': entry.sizeBytes,
           };
           if (plan.vibesToSend.contains(key)) {
-            onProgress?.call('上传 Vibe', done, total, bytesDone, bytesTotal);
+            final vibeStage = l10nNow.driveStageUploadVibes;
+            onProgress?.call(vibeStage, done, total, bytesDone, bytesTotal);
             try {
               final bytes = utf8.encode(
                 jsonEncode(await lib.rawForUpload(entry)),
@@ -365,7 +403,7 @@ class DriveBackup {
                 bytes,
                 mime: 'application/json',
                 onSent: (n) => onProgress?.call(
-                  '上传 Vibe',
+                  vibeStage,
                   done,
                   total,
                   bytesDone + (n * entry.sizeBytes ~/ bytes.length),
@@ -383,14 +421,13 @@ class DriveBackup {
             }
             done++;
             bytesDone += entry.sizeBytes;
-            onProgress?.call('上传 Vibe', done, total, bytesDone, bytesTotal);
+            onProgress?.call(vibeStage, done, total, bytesDone, bytesTotal);
           }
           if (row.isNotEmpty) vibeRows.add(row);
         }
       }
 
-      onProgress?.call('写入清单', 0, 0, 0, 0);
-      final lib = ref.read(tagLibraryProvider.notifier);
+      onProgress?.call(l10nNow.driveStageWriteManifest, 0, 0, 0, 0);
       final refs = {
         for (final e in plan.shaOf.entries)
           if (!failedShas.contains(e.value)) e.key: previewRef(e.value),
@@ -406,12 +443,16 @@ class DriveBackup {
         'vibesAt': vibes ? ms : prev?['vibesAt'] ?? prevAt,
         'inspiration': inspiration
             ? {
-                'categories': lib.encodeBackup(refs: refs),
-                'custom': lib.encodeCustom(refs: refs),
-                'pools': lib.encodePools(),
-                'codex_favorites': ref
-                    .read(codexFavoritesProvider.notifier)
-                    .encodeBackup(),
+                'categories': TagLibrary.encodeBackupState(
+                  plan.tagState,
+                  refs: refs,
+                ),
+                'custom': TagLibrary.encodeCustomState(
+                  plan.tagState,
+                  refs: refs,
+                ),
+                'pools': TagLibrary.encodePoolsState(plan.tagState),
+                'codex_favorites': plan.codexFavorites,
               }
             : prev?['inspiration'],
         'vibes': vibes ? vibeRows : prev?['vibes'],
@@ -529,8 +570,14 @@ class DriveBackup {
   }
 
   /// 恢复:灵感库按 id 合并、预览本机有的直接用;Vibe 同 id 覆盖。
-  /// → (灵感库每类新增 / 覆盖, Vibe 条数)
-  Future<({Map<TagCategory, ({int added, int updated})>? stat, int vibes})>
+  /// → (灵感库每类新增 / 覆盖, Vibe 成功条数, Vibe 失败条数)
+  Future<
+    ({
+      Map<TagCategory, ({int added, int updated})>? stat,
+      int vibes,
+      int vibesFailed,
+    })
+  >
   restore(
     DriveSnapshot snap, {
     required bool inspiration,
@@ -548,24 +595,27 @@ class DriveBackup {
             final String id => await drive.download(id),
             _ => null,
           },
-          label: '恢复预览',
+          label: l10nNow.driveStageRestorePreviews,
           onProgress: onProgress,
         )).stat;
       }
       var n = 0;
+      var vibesFailed = 0;
       if (vibes) {
         final rows = snap.vibes;
-        n = await local.importVibeBlobs(
+        final r = await local.importVibeBlobs(
           rows.length,
           (i) async => switch (snap.ids['v_${rows[i]['key']}']) {
             final String id => await drive.download(id),
             _ => null,
           },
-          label: '恢复 Vibe',
+          label: l10nNow.driveStageRestoreVibes,
           onProgress: onProgress,
         );
+        n = r.imported;
+        vibesFailed = r.failed;
       }
-      return (stat: stat, vibes: n);
+      return (stat: stat, vibes: n, vibesFailed: vibesFailed);
     } finally {
       drive.close();
     }

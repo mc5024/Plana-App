@@ -1,12 +1,19 @@
 import 'dart:convert';
+import 'dart:io' show ZLibDecoder, gzip;
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../../core/util/prompt_convert.dart' show stripInlineTags;
-import '../../core/util/webp_to_png.dart' show isWebp, readWebpText;
+import '../../core/util/webp_to_png.dart'
+    show
+        imagePixelsWithinLimit,
+        isWebp,
+        pngSizeOfBytes,
+        readWebpText,
+        webpSizeOf;
 
 /// 图片元数据解析。移植自 web 桌面端 `utils/imageMetadata.ts`:
 /// 支持 PNG tEXt/iTXt 块(NovelAI Comment / SD parameters / ComfyUI prompt)、
@@ -852,10 +859,24 @@ MapEntry<String, Map>? _findMainSampler(Map graph) {
   return MapEntry(pick, graph[pick] as Map);
 }
 
+const _kMaxCondVisits = 256;
+
 /// 顺着 conditioning 链找到文本。中间可能夹着 Combine/Concat/SetArea 等节点。
-String? _resolveConditioningText(Map graph, Object? ref, [int depth = 0]) {
+String? _resolveConditioningText(
+  Map graph,
+  Object? ref, {
+  int depth = 0,
+  Set<String>? visited,
+  List<int>? budget,
+}) {
   if (!_isNodeRef(ref) || depth > 12) return null;
-  final node = graph[_refId(ref)];
+  final seen = visited ?? <String>{};
+  final left = budget ?? <int>[_kMaxCondVisits];
+  if (left[0] <= 0) return null;
+  final id = _refId(ref);
+  if (!seen.add(id)) return null;
+  left[0]--;
+  final node = graph[id];
   if (node is! Map) return null;
   final inputs = node['inputs'];
   if (inputs is! Map) return null;
@@ -873,9 +894,16 @@ String? _resolveConditioningText(Map graph, Object? ref, [int depth = 0]) {
   // 中间节点:只沿 conditioning 类输入继续找,避免窜到 model/clip 分支上
   final condRe = RegExp('cond', caseSensitive: false);
   for (final entry in inputs.entries) {
+    if (left[0] <= 0) break;
     if (!_isNodeRef(entry.value)) continue;
     if (!condRe.hasMatch(entry.key.toString())) continue;
-    final text = _resolveConditioningText(graph, entry.value, depth + 1);
+    final text = _resolveConditioningText(
+      graph,
+      entry.value,
+      depth: depth + 1,
+      visited: seen,
+      budget: left,
+    );
     if (text != null) return text;
   }
   return null;
@@ -1044,6 +1072,7 @@ ImageMetadata? _parseExif(Uint8List bytes) {
         }
         if (bytes[offset] == 0xFF) {
           final segLen = (bytes[offset + 2] << 8) | bytes[offset + 3];
+          if (segLen < 2) break;
           offset += 2 + segLen;
         } else {
           break;
@@ -1199,33 +1228,120 @@ class _LsbExtractor {
   }
 }
 
-Future<Map<String, dynamic>?> _extractLsb(Uint8List bytes) async {
-  try {
-    final codec = await ui.instantiateImageCodec(bytes);
-    final frame = await codec.getNextFrame();
-    final img = frame.image;
-    final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
-    final w = img.width, h = img.height;
-    img.dispose();
-    if (bd == null) return null;
-    final rgba = bd.buffer.asUint8List();
+/// 只有可能带无损 Alpha 通道的格式(PNG colorType 4/6、WebP VP8L 或带 Alpha 位的 VP8X)
+/// 才可能藏有 stealth_pngcomp 隐写;JPEG / 无透明 PNG 直接跳过,避免全分辨率解码。
+bool _canHaveStealthAlpha(Uint8List bytes) {
+  if (bytes.length >= 26 &&
+      bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4E &&
+      bytes[3] == 0x47 &&
+      bytes[4] == 0x0D &&
+      bytes[5] == 0x0A &&
+      bytes[6] == 0x1A &&
+      bytes[7] == 0x0A &&
+      bytes[12] == 0x49 &&
+      bytes[13] == 0x48 &&
+      bytes[14] == 0x44 &&
+      bytes[15] == 0x52) {
+    final colorType = bytes[25];
+    return colorType == 4 || colorType == 6;
+  }
+  if (isWebp(bytes) && bytes.length >= 21) {
+    final c0 = bytes[12], c1 = bytes[13], c2 = bytes[14], c3 = bytes[15];
+    // VP8L (无损)
+    if (c0 == 0x56 && c1 == 0x50 && c2 == 0x38 && c3 == 0x4C) return true;
+    // VP8X (扩展头第 0 字节 bit 4 = Alpha)
+    if (c0 == 0x56 && c1 == 0x50 && c2 == 0x38 && c3 == 0x58) {
+      return (bytes[20] & 0x10) != 0;
+    }
+  }
+  return false;
+}
 
+const _kLsbHeaderBits = 152; // 15B magic + 4B uint32 bit-length
+const _kMaxLsbCompressedBytes = 8 * 1024 * 1024;
+const _kMaxLsbDecompressedBytes = 16 * 1024 * 1024;
+
+class _DecompressLimitExceeded implements Exception {
+  const _DecompressLimitExceeded();
+}
+
+class _BoundedBytesSink implements Sink<List<int>> {
+  _BoundedBytesSink(this.maxBytes);
+
+  final int maxBytes;
+  final _out = BytesBuilder(copy: false);
+  int _total = 0;
+
+  Uint8List takeBytes() => _out.takeBytes();
+
+  @override
+  void add(List<int> data) {
+    _total += data.length;
+    if (_total > maxBytes) throw const _DecompressLimitExceeded();
+    _out.add(data);
+  }
+
+  @override
+  void close() {}
+}
+
+/// 分块流式解压并限制输出字节上限,超限时抛 [_DecompressLimitExceeded]。
+Uint8List _decompressWithLimit(
+  Uint8List compressed, {
+  required ZLibDecoder decoder,
+  int maxBytes = _kMaxLsbDecompressedBytes,
+}) {
+  final sink = _BoundedBytesSink(maxBytes);
+  final input = decoder.startChunkedConversion(sink);
+  const step = 4096;
+  for (var off = 0; off < compressed.length; off += step) {
+    final end = off + step < compressed.length ? off + step : compressed.length;
+    input.add(Uint8List.sublistView(compressed, off, end));
+  }
+  input.close();
+  return sink.takeBytes();
+}
+
+@visibleForTesting
+Map<String, dynamic>? decodeLsbFromRgba(Uint8List rgba, int w, int h) =>
+    _decodeLsbFromRgba(rgba, w, h);
+
+Map<String, dynamic>? _decodeLsbFromRgba(Uint8List rgba, int w, int h) {
+  try {
+    if (!imagePixelsWithinLimit(w, h)) return null;
+    final totalPixels = w * h;
+    if (totalPixels <= _kLsbHeaderBits || rgba.length < totalPixels * 4) {
+      return null;
+    }
     final reader = _LsbExtractor(rgba, w, h);
     const magic = 'stealth_pngcomp';
     final magicBytes = reader.getBytes(magic.length);
     if (utf8.decode(magicBytes, allowMalformed: true) != magic) return null;
 
     final lenBits = reader.getUint32();
-    final lenBytes = (lenBits / 8).ceil();
-    if (lenBytes <= 0 || lenBytes > 50 * 1024 * 1024) return null;
+    if (lenBits <= 0) return null;
+    final lenBytes = (lenBits + 7) ~/ 8;
+    final maxCapacity = (totalPixels - _kLsbHeaderBits) ~/ 8;
+    if (lenBytes <= 0 ||
+        lenBytes > maxCapacity ||
+        lenBytes > _kMaxLsbCompressedBytes) {
+      return null;
+    }
     final compressed = reader.getBytes(lenBytes);
 
-    List<int>? raw;
+    Uint8List? raw;
     try {
-      raw = GZipDecoder().decodeBytes(compressed);
+      raw = _decompressWithLimit(compressed, decoder: gzip.decoder);
+    } on _DecompressLimitExceeded {
+      return null;
     } catch (_) {
       try {
-        raw = const ZLibDecoder().decodeBytes(compressed, raw: true);
+        raw = _decompressWithLimit(
+          compressed,
+          decoder: ZLibDecoder(raw: true),
+        );
       } catch (_) {
         return null;
       }
@@ -1238,63 +1354,101 @@ Future<Map<String, dynamic>?> _extractLsb(Uint8List bytes) async {
   }
 }
 
+Future<Map<String, dynamic>?> _extractLsb(Uint8List bytes) async {
+  if (!_canHaveStealthAlpha(bytes)) return null;
+  final headerSize = pngSizeOfBytes(bytes) ?? webpSizeOf(bytes);
+  if (headerSize == null ||
+      !imagePixelsWithinLimit(headerSize.$1, headerSize.$2)) {
+    return null;
+  }
+  ui.Codec? codec;
+  ui.Image? img;
+  try {
+    codec = await ui.instantiateImageCodec(bytes);
+    final frame = await codec.getNextFrame();
+    img = frame.image;
+    final w = img.width, h = img.height;
+    if (!imagePixelsWithinLimit(w, h)) return null;
+    final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+    if (bd == null) return null;
+    final rgba = bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes);
+    final transfer = TransferableTypedData.fromList([rgba]);
+    return await Isolate.run(
+      () => _decodeLsbFromRgba(transfer.materialize().asUint8List(), w, h),
+    );
+  } catch (_) {
+    return null;
+  } finally {
+    img?.dispose();
+    codec?.dispose();
+  }
+}
+
 // ============ 入口 ============
+
+const _kIsolateParseThreshold = 32 * 1024;
+
+({ImageMetadata? meta, String? sections}) _extractPureBytes(
+  Uint8List bytes,
+) {
+  final chunks = _extractPngTextChunks(bytes);
+  final layout = chunks.sections;
+  ImageMetadata? r;
+  if (chunks.prompt != null) {
+    final comfy = _parseComfy(chunks.prompt!, chunks.workflow);
+    if (comfy != null) {
+      // 本项目出的图两块都有:ComfyUI 图给准确的生成参数,A1111 parameters 块给
+      // LoRA 的**真名 + 哈希**(工作流里的 lora_name 只是内部编号 web/LRxx,
+      // 换个部署就认不出是什么)。
+      if (chunks.parameters != null) {
+        try {
+          final sd = _parseSd(chunks.parameters!);
+          if (sd != null && sd.loras.isNotEmpty) {
+            r = comfy.copyWith(loras: sd.loras);
+          }
+        } catch (_) {}
+      }
+      r ??= comfy;
+    }
+  }
+  if (r == null && chunks.comment != null) {
+    try {
+      final j = jsonDecode(chunks.comment!);
+      if (j is Map && (j['prompt'] != null || j['Comment'] != null)) {
+        r = _parseNai({'Source': chunks.source, 'Comment': j});
+      }
+    } catch (_) {}
+  }
+  if (r == null && chunks.parameters != null) {
+    r = _parseSd(chunks.parameters!);
+  }
+  r ??= _parseExif(bytes);
+  return (meta: r, sections: layout);
+}
 
 /// 从图片字节解析元数据;无法解析返回 null。
 Future<ImageMetadata?> extractImageMetadata(Uint8List bytes) async {
   try {
-    final chunks = _extractPngTextChunks(bytes);
-    final r = await _extract(bytes, chunks);
-    final layout = chunks.sections;
+    final ({ImageMetadata? meta, String? sections}) pure;
+    if (bytes.length >= _kIsolateParseThreshold) {
+      final transfer = TransferableTypedData.fromList([bytes]);
+      pure = await Isolate.run(
+        () => _extractPureBytes(transfer.materialize().asUint8List()),
+      );
+    } else {
+      pure = _extractPureBytes(bytes);
+    }
+    var r = pure.meta;
+    if (r == null) {
+      final lsb = await _extractLsb(bytes);
+      if (lsb != null) {
+        r = await Isolate.run(() => _parseNai(lsb));
+      }
+    }
+    final layout = pure.sections;
     return r != null && r.isNovelAI && layout != null
         ? r.copyWith(sectionLayout: layout)
         : r;
-  } catch (_) {
-    return null;
-  }
-}
-
-Future<ImageMetadata?> _extract(Uint8List bytes, _PngTextChunks chunks) async {
-  try {
-    if (chunks.prompt != null) {
-      final r = _parseComfy(chunks.prompt!, chunks.workflow);
-      if (r != null) {
-        // 本项目出的图两块都有:ComfyUI 图给准确的生成参数,A1111 parameters 块给
-        // LoRA 的**真名 + 哈希**(工作流里的 lora_name 只是内部编号 web/LRxx,
-        // 换个部署就认不出是什么)。
-        if (chunks.parameters != null) {
-          try {
-            final sd = _parseSd(chunks.parameters!);
-            if (sd != null && sd.loras.isNotEmpty) {
-              return r.copyWith(loras: sd.loras);
-            }
-          } catch (_) {}
-        }
-        return r;
-      }
-    }
-    if (chunks.comment != null) {
-      try {
-        final j = jsonDecode(chunks.comment!);
-        if (j is Map && (j['prompt'] != null || j['Comment'] != null)) {
-          return _parseNai({'Source': chunks.source, 'Comment': j});
-        }
-      } catch (_) {}
-    }
-    if (chunks.parameters != null) {
-      final r = _parseSd(chunks.parameters!);
-      if (r != null) return r;
-    }
-
-    final exif = _parseExif(bytes);
-    if (exif != null) return exif;
-
-    final lsb = await _extractLsb(bytes);
-    if (lsb != null) {
-      final r = _parseNai(lsb);
-      if (r != null) return r;
-    }
-    return null;
   } catch (_) {
     return null;
   }

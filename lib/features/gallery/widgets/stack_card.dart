@@ -117,7 +117,7 @@ class GalleryStackCard extends StatelessWidget {
                     child: Stack(
                       children: [
                         if (piled) ...[
-                          _plate(scheme, _peek * 2, w, .62, _at(2) ?? _at(1)),
+                          _plate(scheme, _peek * 2, w, .62, _at(2)),
                           _plate(scheme, _peek, w, .38, _at(1)),
                         ],
                         Positioned(
@@ -254,7 +254,13 @@ class GalleryStackCard extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           if (img != null)
-            ResultThumb(result: img, width: side, height: side, radius: 10),
+            ResultThumb(
+              result: img,
+              width: side,
+              height: side,
+              radius: 10,
+              maxDecodeWidth: 64,
+            ),
           DecoratedBox(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(10),

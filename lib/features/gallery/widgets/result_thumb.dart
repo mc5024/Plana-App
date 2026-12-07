@@ -26,6 +26,7 @@ class ResultThumb extends ConsumerWidget {
     required this.height,
     this.radius = 10,
     this.fit = BoxFit.cover,
+    this.maxDecodeWidth,
   });
 
   final ResultImage result;
@@ -33,6 +34,7 @@ class ResultThumb extends ConsumerWidget {
   final double height;
   final double radius;
   final BoxFit fit;
+  final int? maxDecodeWidth;
 
   /// 解码宽度按 64px 一档取整:捏合换列时不至于每一帧都换一份解码。
   static int _bucket(double px) => math.max(64, (px / 64).ceil() * 64);
@@ -48,6 +50,7 @@ class ResultThumb extends ConsumerWidget {
     required double height,
     required double dpr,
     BoxFit fit = BoxFit.cover,
+    int? maxDecodeWidth,
   }) {
     final bytes = result.bytes;
     final ImageProvider base = bytes != null
@@ -65,7 +68,10 @@ class ResultThumb extends ConsumerWidget {
               ? math.max(width / w, height / h)
               : math.min(width / w, height / h))
         : math.max(width, height);
-    final decodeW = _bucket((w > 0 ? w * scale : scale) * dpr);
+    final rawW = _bucket((w > 0 ? w * scale : scale) * dpr);
+    final decodeW = maxDecodeWidth != null
+        ? math.min(rawW, maxDecodeWidth)
+        : rawW;
     return ResizeImage(base, width: decodeW);
   }
 
@@ -81,6 +87,7 @@ class ResultThumb extends ConsumerWidget {
           height: height,
           dpr: MediaQuery.devicePixelRatioOf(context),
           fit: fit,
+          maxDecodeWidth: maxDecodeWidth,
         ),
         width: width,
         height: height,

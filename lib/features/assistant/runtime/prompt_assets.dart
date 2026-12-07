@@ -6,10 +6,21 @@ import 'package:yaml/yaml.dart';
 
 final _cache = <String, Future<String>>{};
 
-/// `assets/prompts/[path]` 的全文(去掉首尾空白)。
-Future<String> promptAsset(String path) => _cache[path] ??= rootBundle
-    .loadString('assets/prompts/$path')
-    .then((s) => s.trim());
+/// `assets/prompts/[path]` 的全文(去掉首尾空白),失败时清除缓存。
+Future<String> promptAsset(String path) {
+  final hit = _cache[path];
+  if (hit != null) return hit;
+  late final Future<String> fut;
+  fut = rootBundle
+      .loadString('assets/prompts/$path', cache: false)
+      .then((s) => s.trim())
+      .catchError((Object e, StackTrace st) {
+        if (identical(_cache[path], fut)) _cache.remove(path);
+        Error.throwWithStackTrace(e, st);
+      });
+  _cache[path] = fut;
+  return fut;
+}
 
 /// 出图代码块的格式说明。
 Future<String> outputFormatText() => promptAsset('output_format.md');
@@ -27,9 +38,19 @@ class PromptTexts {
 
   static Future<PromptTexts>? _loaded;
 
-  static Future<PromptTexts> load() => _loaded ??= promptAsset(
-    'texts.yaml',
-  ).then((raw) => PromptTexts.parse(raw));
+  static Future<PromptTexts> load() {
+    final hit = _loaded;
+    if (hit != null) return hit;
+    late final Future<PromptTexts> fut;
+    fut = promptAsset('texts.yaml')
+        .then((raw) => PromptTexts.parse(raw))
+        .catchError((Object e, StackTrace st) {
+          if (identical(_loaded, fut)) _loaded = null;
+          Error.throwWithStackTrace(e, st);
+        });
+    _loaded = fut;
+    return fut;
+  }
 
   /// YAML 文本 → 文字表。只认顶层的字符串值。
   factory PromptTexts.parse(String raw) {

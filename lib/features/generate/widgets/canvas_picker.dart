@@ -20,17 +20,18 @@ class CanvasPicker extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final workspace = ref.watch(canvasWorkspaceProvider);
-    final canvas = workspace.active;
+    final (activeId, activeName, count, defaultId) = ref.watch(
+      canvasWorkspaceProvider.select(
+        (w) => (w.active.id, w.active.name, w.canvases.length, w.defaultId),
+      ),
+    );
     final scheme = context.scheme;
+    final displayName = canvasDisplayName(context.l10n, activeName);
     return Tooltip(
       message: context.l10n.switchCanvas,
       child: Semantics(
         button: true,
-        label: context.l10n.currentCanvasSemantics(
-          canvasDisplayName(context.l10n, canvas.name),
-          workspace.canvases.length,
-        ),
+        label: context.l10n.currentCanvasSemantics(displayName, count),
         child: Material(
           color: Colors.transparent,
           borderRadius: BorderRadius.circular(12),
@@ -43,9 +44,13 @@ class CanvasPicker extends ConsumerWidget {
               builder: (_) => const _CanvasManager(),
             ),
             // 默认画布名字固定,长按不给改名
-            onLongPress: canvas.id == workspace.defaultId
+            onLongPress: activeId == defaultId
                 ? null
-                : () => _renameCanvas(context, ref, canvas),
+                : () => _renameCanvas(
+                    context,
+                    ref,
+                    ref.read(canvasWorkspaceProvider).active,
+                  ),
             child: Padding(
               padding: const EdgeInsets.only(left: 2),
               child: Row(
@@ -59,7 +64,7 @@ class CanvasPicker extends ConsumerWidget {
                   const SizedBox(width: 4),
                   Flexible(
                     child: Text(
-                      canvasDisplayName(context.l10n, canvas.name),
+                      displayName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: context.texts.bodyMedium!.copyWith(

@@ -296,6 +296,12 @@ abstract class _GroupTagsNotifier
     final run = ++_run;
     if (byId.isEmpty) return const {};
     final reuse = identical(db, _db) && _sameEntries(entries, _entries);
+    if (!reuse) {
+      _entries = entries;
+      _db = db;
+      _metaSeen = <String, GallerySearchMeta>{};
+      _hitsSeen = <String, List<GroupTag>>{};
+    }
     Future<List<GroupTag>> Function(GallerySearchMeta)? match;
     final out = <String, List<GroupTag>>{};
     final seen = <String, GallerySearchMeta>{};
@@ -303,7 +309,7 @@ abstract class _GroupTagsNotifier
     for (final e in byId.entries) {
       final m = e.value;
       seen[e.key] = m;
-      if (reuse && identical(_metaSeen[e.key], m)) {
+      if (identical(_metaSeen[e.key], m)) {
         final h = _hitsSeen[e.key];
         if (h != null) out[e.key] = h;
         continue;
@@ -312,15 +318,19 @@ abstract class _GroupTagsNotifier
       if (run != _run) return out;
       final hits = await match(m);
       if (run != _run) return out;
-      if (hits.isNotEmpty) out[e.key] = hits;
+      _metaSeen[e.key] = m;
+      if (hits.isNotEmpty) {
+        _hitsSeen[e.key] = hits;
+        out[e.key] = hits;
+      } else {
+        _hitsSeen.remove(e.key);
+      }
       if (++since >= _sliceSize) {
         since = 0;
         await Future<void>.delayed(Duration.zero);
         if (run != _run) return out;
       }
     }
-    _entries = entries;
-    _db = db;
     _metaSeen = seen;
     _hitsSeen = out;
     return Map.unmodifiable(out);

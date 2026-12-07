@@ -41,7 +41,7 @@ class _CharRefCardState extends ConsumerState<CharRefCard> {
     final canvasId = ref.read(canvasWorkspaceProvider).activeId;
     // 选图到加进来之间切走了画布:没加的就不加了(图已进角色参考图库)
     bool left() => ref.read(canvasWorkspaceProvider).activeId != canvasId;
-    final files = await pickImageFiles(context);
+    final files = await pickImageFiles(context, max: 30);
     if (files.isEmpty || !mounted) return;
     // 互斥态在加图前取一次:加角色参考会顺手停掉 Vibe
     final hadVibes = ref.read(generateProvider).enabledVibes > 0;

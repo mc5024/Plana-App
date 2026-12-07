@@ -2107,7 +2107,7 @@ void main() {
       expect(done.replyText, '画好了');
     });
 
-    test('回灌两次还写不对:换下一次尝试,资料块照带,都不行就报错带原文', () async {
+    test('回灌两次还写不对:不再走外层重试,直接报错带原文', () async {
       final model = <String>[];
       final mock = MockClient((req) async {
         model.add(req.body);
@@ -2116,17 +2116,13 @@ void main() {
       await expectLater(
         run(mock),
         throwsA(
-          isA<AgentFailure>().having(
-            (e) => e.message,
-            'message',
-            contains('{"positive": ""}'),
-          ),
+          isA<AgentFailure>()
+              .having((e) => e.message, 'message', contains('{"positive": ""}'))
+              .having((e) => e.retryable, 'retryable', isFalse),
         ),
       );
-      expect(model, hasLength(12), reason: '四次尝试,各回灌两次');
+      expect(model, hasLength(3), reason: '首跳加两次回灌,不走外层重试');
       expect(model[0], contains('D11 → __ARTIST_D11__'));
-      expect(model[3], model[0], reason: '没附图,原样再发');
-      expect(model[9], model[0]);
     });
 
     test('失败重试按设置的次数,关掉就不重试', () async {

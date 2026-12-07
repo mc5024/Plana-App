@@ -20,6 +20,7 @@ import 'package:http/http.dart' as http;
 import '../../core/app_info.dart' show kAppBuild, kAppVersion, kIosReleaseRepo;
 import '../../core/net/backend_config.dart' show kDefaultBackendBase;
 import '../../core/platform/platform_support.dart' show isIOSPlatform;
+import '../../core/net/backend_http.dart' show kAppVersionHeader;
 import '../../core/store/prefs_store.dart';
 import '../../core/util/log.dart';
 import '../../l10n/l10n.dart';
@@ -212,7 +213,10 @@ Future<GithubRelease?> fetchLatestRelease(
     final resp = await http
         .get(
           Uri.parse(url),
-          headers: ios ? const {'Accept': 'application/vnd.github+json'} : null,
+          // GitHub 那边不认也不需要版本头;自家后端按它做兼容判断
+          headers: ios
+              ? const {'Accept': 'application/vnd.github+json'}
+              : {kAppVersionHeader: current},
         )
         .timeout(const Duration(seconds: 15));
     if (resp.statusCode != 200) {

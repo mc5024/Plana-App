@@ -37,7 +37,7 @@ class _VibeCardState extends ConsumerState<VibeCard> {
 
   Future<void> _onAdd() async {
     final canvasId = ref.read(canvasWorkspaceProvider).activeId;
-    final picked = await pickImagesOrFiles(context);
+    final picked = await pickImagesOrFiles(context, max: 30);
     if (picked.isEmpty || !mounted) return;
     // 从系统 Files 选的:不限扩展名,vibe 文件也可能在里面
     if (picked.files.isNotEmpty) return _addFiles(picked.files, canvasId);

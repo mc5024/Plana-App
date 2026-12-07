@@ -220,7 +220,13 @@ Future<void> offerStyleRecipe(
   Iterable<TagEntry> entries, {
   required String canvasId,
 }) async {
-  final entry = recipeToOffer(entries, ref.read(generateProvider).params.model);
+  final workspace = ref.read(canvasWorkspaceProvider);
+  final targetModel =
+      (canvasId == workspace.activeId
+          ? ref.read(generateProvider).params.model
+          : workspace.find(canvasId)?.prompts.sampling?.model) ??
+      ref.read(generateProvider).params.model;
+  final entry = recipeToOffer(entries, targetModel);
   if (entry == null) return;
   final canvases = ref.read(canvasWorkspaceProvider.notifier);
   final ok = await confirmDialog(

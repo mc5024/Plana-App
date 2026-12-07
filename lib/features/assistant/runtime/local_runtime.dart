@@ -8,9 +8,11 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
 
+import '../../../core/net/gen_abort.dart';
 import '../../../l10n/l10n.dart';
 import '../agent_trace.dart';
 import '../domain/agent_event.dart';
@@ -41,6 +43,79 @@ import 'refusal.dart';
 /// 一次尝试里回灌让模型重写的次数上限(出图块写坏、工具轮数用完还在调)。
 const _maxFixes = 2;
 
+/// 自定义接口单跳超时(秒)。
+const kCustomHopTimeout = Duration(seconds: 180);
+
+/// 空用户历史消息占位文本。
+const _kEmptyUserPlaceholder = '[图片]';
+
+final _historyDrawFence = RegExp(
+  r'^[ \t]*```[ \t]*nai_draw[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*\r?$',
+  multiLine: true,
+  dotAll: true,
+  caseSensitive: false,
+);
+
+/// 规范化历史消息:过滤空 assistant、补空 user 占位、去开头非 user、合并相邻同 role。
+/// [dropTrailingUser] 为 true 时再移除末尾未配对的 user,避免与本轮 user 连续。
+List<LlmMessage> normalizeHistory(
+  List<LlmMessage> raw, {
+  bool dropTrailingUser = false,
+}) {
+  final out = <LlmMessage>[];
+  for (final m in raw) {
+    final role = m.role == 'assistant' ? 'assistant' : 'user';
+    final trimmed = m.content.trim();
+    if (role == 'assistant') {
+      if (trimmed.isEmpty) continue;
+    }
+    final content = role == 'user' && trimmed.isEmpty
+        ? _kEmptyUserPlaceholder
+        : m.content;
+    if (out.isEmpty) {
+      if (role != 'user') continue;
+      out.add((role: role, content: content, images: m.images));
+      continue;
+    }
+    final last = out.last;
+    if (last.role == role) {
+      out[out.length - 1] = (
+        role: role,
+        content: '${last.content}\n\n$content',
+        images: [...last.images, ...m.images],
+      );
+    } else {
+      out.add((role: role, content: content, images: m.images));
+    }
+  }
+  if (dropTrailingUser) {
+    while (out.isNotEmpty && out.last.role == 'user') {
+      out.removeLast();
+    }
+  }
+  return out;
+}
+
+Duration _default429Backoff(int attempt) {
+  final shift = attempt.clamp(0, 3);
+  return Duration(seconds: math.min(8, 1 << shift));
+}
+
+Future<void> _sleepAbortable(Duration delay, GenAbort? abort) {
+  if (delay <= Duration.zero || abort?.aborted == true) {
+    return Future.value();
+  }
+  final done = Completer<void>();
+  final timer = Timer(delay, () {
+    if (!done.isCompleted) done.complete();
+  });
+  abort?.whenAbort(() {
+    timer.cancel();
+    if (!done.isCompleted) done.complete();
+  });
+  return done.future;
+}
+
 class LocalAgentRuntime implements AgentRuntime {
   LocalAgentRuntime({
     required this.provider,
@@ -50,6 +125,8 @@ class LocalAgentRuntime implements AgentRuntime {
     this.web,
     this.tools = kAgentTools,
     this.protocol = const FencedToolProtocol(),
+    this.hopTimeout = kCustomHopTimeout,
+    this.backoff429,
   });
 
   final LlmProvider provider;
@@ -71,13 +148,27 @@ class LocalAgentRuntime implements AgentRuntime {
 
   final ToolProtocol protocol;
 
+  /// 单跳请求超时(传递给 [LlmProvider.chat])。
+  final Duration hopTimeout;
+
+  /// 429 重试退避时长计算(未传时用 1s/2s/4s/8s 指数退避)。
+  final Duration Function(int attempt)? backoff429;
+
   @override
-  Stream<AgentEvent> run(AgentTurnRequest req, {AgentTrace? trace}) async* {
+  Stream<AgentEvent> run(
+    AgentTurnRequest req, {
+    AgentTrace? trace,
+    GenAbort? abort,
+  }) async* {
+    if (abort?.aborted == true) return;
     final client = http.Client();
+    abort?.whenAbort(client.close);
     try {
       final texts = await PromptTexts.load();
+      if (abort?.aborted == true) return;
       final rules =
           req.customRules ?? await bundledRules(rulesFamilyOf(req.imageModel));
+      if (abort?.aborted == true) return;
       final active = enabledTools(req.tools, tools);
       final placeholders = req.tools.ocPlaceholders;
       final artists = libArtistsOf(req.artists);
@@ -94,20 +185,30 @@ class LocalAgentRuntime implements AgentRuntime {
         web: web,
       );
 
-      // 各工具的预取彼此不相干,和附图压缩一起并着做
+      // 附图逐张串行解码压缩,避免多张大图并发全解码 OOM;预取与其并行执行
+      Future<List<LlmImage>> prepareImages() async {
+        final out = <LlmImage>[];
+        for (final i in req.images) {
+          if (abort?.aborted == true) return out;
+          out.add(await prepareLlmImage(i));
+        }
+        return out;
+      }
+
       final (blocks, imgs) = await (
         Future.wait([for (final t in active) _prefetch(t, ctx)]),
-        Future.wait([for (final i in req.images) prepareLlmImage(i)]),
+        prepareImages(),
       ).wait;
+      if (abort?.aborted == true) return;
       // 账本里记着的画师串都进映射:历史里的完整串要折回占位符
       for (final e in (remembered['artist'] ?? const {}).entries) {
         if (e.key.isNotEmpty && e.value.isNotEmpty) {
           ctx.artistPlan.add(e.key, e.value);
         }
       }
-      final thisTurn = <String, Map<String, String>>{};
+      final baseThisTurn = <String, Map<String, String>>{};
       for (final b in blocks.nonNulls) {
-        _mergeResources(thisTurn, b.resources);
+        _mergeResources(baseThisTurn, b.resources);
       }
       final block = [for (final b in blocks.nonNulls) b.text].join('\n\n');
 
@@ -123,38 +224,40 @@ class LocalAgentRuntime implements AgentRuntime {
           ...scopeNotes(req, texts),
         ],
       );
+      if (abort?.aborted == true) return;
       final artistTokens = ctx.artistPlan.tokens;
       final ocTokens = ctx.ocPlan.tokens;
       trace
         ?..prequery = {
           'tools': [for (final t in active) t.name],
           'block': block,
-          'this_turn': thisTurn,
+          'this_turn': baseThisTurn,
           'artist_placeholders': artistTokens,
           if (placeholders) 'oc_placeholders': ocTokens,
         }
         ..system = system;
 
-      // 用户输入、画布和历史里认得出的完整资源折成占位符 —— 模型看到的「自己上次写的」
-      // 就是占位符,不会照着抄完整串
-      String collapse(String v) => collapseArtistStrings(
-        collapseArtistStrings(v, artistTokens),
-        ocTokens,
-      );
+      // 用户输入、画布和历史里认得出的完整资源折成占位符 —— 画师串始终折叠,OC 受开关控制
+      String collapse(String v) {
+        var out = collapseArtistStrings(v, artistTokens);
+        if (placeholders) out = collapseArtistStrings(out, ocTokens);
+        return out;
+      }
+
       final canvas = req.canvas;
       final canvasBlock = canvas == null
           ? ''
           : canvasBlockOf(canvas, texts.get('canvas_intro'));
-      final history = <LlmMessage>[
+      final history = normalizeHistory([
         for (final h in req.history)
           (
             role: h['role'] ?? 'user',
-            content: collapse(h['content'] ?? ''),
+            content: _collapseHistoryContent(h['content'] ?? '', collapse),
             images: const <LlmImage>[],
           ),
-      ];
+      ], dropTrailingUser: true);
       final asked = [
-        placeholders ? collapse(req.userText) : req.userText,
+        collapse(req.userText),
         collapse(canvasBlock),
       ].where((s) => s.isNotEmpty);
       // 当前尺寸跟着本轮这条走,不进系统提示(见 [sizeNote])
@@ -182,28 +285,16 @@ class LocalAgentRuntime implements AgentRuntime {
 
       // 逐字显示要设置开着、模型也能边写边吐
       final live = req.stream && provider.capabilities.streaming;
-      final turn = _Turn(
-        req: req,
-        live: live,
-        trace: trace,
-        client: client,
-        provider: provider,
-        protocol: protocol,
-        texts: texts,
-        active: active,
-        ctx: ctx,
-        system: system,
-        artists: artists,
-        remembered: remembered,
-        thisTurn: thisTurn,
-      );
       final attempts = req.retries + 1;
+      // 各次尝试的用量记在一起:断线重发的那次也花了钱
+      final usage = <TokenUsage?>[];
       bool stripOn(int attempt) =>
           req.retryStripImage &&
           imgs.isNotEmpty &&
           attempt > 0 &&
           attempt == attempts - 1;
       for (var attempt = 0; ; attempt++) {
+        if (abort?.aborted == true) return;
         final msgs = messagesFor(noImage: stripOn(attempt));
         if (attempt == 0) {
           trace?.messages = [
@@ -219,23 +310,53 @@ class LocalAgentRuntime implements AgentRuntime {
               },
           ];
         }
+        final turn = _Turn(
+          req: req,
+          live: live,
+          trace: trace,
+          client: client,
+          provider: provider,
+          protocol: protocol,
+          texts: texts,
+          active: active,
+          ctx: ctx,
+          system: system,
+          artists: artists,
+          remembered: remembered,
+          thisTurn: {
+            for (final e in baseThisTurn.entries)
+              e.key: Map<String, String>.of(e.value),
+          },
+          hopTimeout: hopTimeout,
+          usage: usage,
+          abort: abort,
+        );
         try {
           await for (final e in turn.attempt(msgs)) {
+            if (abort?.aborted == true) return;
             yield e;
           }
           return;
         } on _Refused catch (e) {
+          if (abort?.aborted == true) return;
           // 同一份上下文重掷过还在拒绝,降级也救不回来。报错收场,这一轮不进历史
           throw AgentFailure(
             l10nNow.assistantRefused('${req.rerolls}', e.keyword),
+            retryable: false,
           );
         } catch (e) {
+          if (abort?.aborted == true) return;
           if (attempt + 1 >= attempts || !_retryable(e)) rethrow;
+          if (e is AgentFailure && e.status == 429) {
+            final delay = (backoff429 ?? _default429Backoff)(attempt);
+            await _sleepAbortable(delay, abort);
+            if (abort?.aborted == true) return;
+          }
           trace?.event('retry', {
             'error': '$e',
             'no_image': stripOn(attempt + 1),
           });
-          if (live) yield const AgentDelta();
+          yield const AgentDelta(reset: true);
         }
       }
     } finally {
@@ -243,10 +364,11 @@ class LocalAgentRuntime implements AgentRuntime {
     }
   }
 
-  /// 密钥不对、没有这个模型、后端那边已经判死的:换个说法再问也一样。
+  /// 参数错、鉴权错、余额不足、资源不存在、或已标记不可重试的错误不再外层重试;429 保留退避重试。
   static bool _retryable(Object e) =>
       !(e is AgentFailure &&
-          (!e.retryable || const {401, 403, 404}.contains(e.status)));
+          (!e.retryable ||
+              const {400, 401, 402, 403, 404, 422}.contains(e.status)));
 
   /// 预取失败不拖垮这一轮:没有这块资料,模型还能自己调工具查。
   static Future<ToolBlock?> _prefetch(AgentTool t, ToolContext ctx) async {
@@ -283,6 +405,9 @@ class _Turn {
     required this.artists,
     required this.remembered,
     required this.thisTurn,
+    required this.hopTimeout,
+    required this.usage,
+    this.abort,
   });
 
   final AgentTurnRequest req;
@@ -303,12 +428,15 @@ class _Turn {
   /// 本轮命中的资源(预取块 + 工具结果)。
   final Map<String, Map<String, String>> thisTurn;
 
+  final Duration hopTimeout;
+  final GenAbort? abort;
+
   /// 拒绝重掷已用的次数。
   var rerolls = 0;
 
   /// 这一轮每次请求模型的用量,按先后,出错重发、拒绝重掷的那几次也算(钱一样花了)。
-  /// null = 那次接口没报。
-  final usage = <TokenUsage?>[];
+  /// null = 那次接口没报。每次尝试换一个 [_Turn],这份由外面传进来接着记。
+  final List<TokenUsage?> usage;
 
   /// 一次尝试:从 [base] 起一跳跳问模型,直到交出能用的回复。
   Stream<AgentEvent> attempt(List<LlmMessage> base) async* {
@@ -321,11 +449,14 @@ class _Turn {
     // 是这一轮怎么想出来的,只留最后一跳就看不出它为什么去查
     final thoughts = <String>[];
     while (true) {
+      if (abort?.aborted == true) return;
       final hopStart = trace?.sinceStart() ?? 0;
       var raw = '';
       var native = '';
       TokenUsage? used;
       var heard = false;
+      String? lastLiveText;
+      String? lastLiveReasoning;
       try {
         await for (final c in provider.chat(
           LlmRequest(
@@ -337,13 +468,27 @@ class _Turn {
           ),
           client: client,
           stream: live,
+          timeout: hopTimeout,
           onUsage: (u) => used = u,
         )) {
+          if (abort?.aborted == true) {
+            if (heard || used != null) usage.add(used);
+            return;
+          }
           heard = true;
           raw = c.text;
           native = c.reasoning;
-          // 关着逐字显示时一帧都不推:气泡老老实实转圈到出结果
-          if (live) yield liveDeltaOf(c);
+          // 关着逐字显示时一帧都不推:气泡老老实实转圈到出结果。
+          // 内容没变的帧(只带用量、心跳)不重复推
+          if (live) {
+            final delta = liveDeltaOf(c);
+            if (delta.text != lastLiveText ||
+                delta.reasoning != lastLiveReasoning) {
+              lastLiveText = delta.text;
+              lastLiveReasoning = delta.reasoning;
+              yield delta;
+            }
+          }
         }
       } catch (_) {
         // 答到一半断了、要重发:这次也记上,模型已经开始答,钱多半花了。
@@ -353,6 +498,7 @@ class _Turn {
       }
       final think = joinThoughts([native, streamView(raw).think]);
       usage.add(used);
+      if (abort?.aborted == true) return;
       final hop = <String, Object?>{
         't': hopStart,
         'ms': (trace?.sinceStart() ?? 0) - hopStart,
@@ -412,8 +558,10 @@ class _Turn {
           ];
           final results = <ToolCallResult>[];
           await for (final e in _runCalls(calls.calls, cache, results)) {
+            if (abort?.aborted == true) return;
             yield e;
           }
+          if (abort?.aborted == true) return;
           final message = protocol.resultMessage(results, calls.broken, texts);
           hop['tool_results'] = message;
           msgs.add((role: 'user', content: message, images: const []));
@@ -438,6 +586,7 @@ class _Turn {
         if (fixes >= _maxFixes) {
           throw AgentFailure(
             _clip('${l10nNow.modelBadDraw('$_maxFixes')}\n${raw.trim()}'),
+            retryable: false,
           );
         }
         fixes++;
@@ -462,6 +611,7 @@ class _Turn {
         }
       }
       thoughts.add(think);
+      if (abort?.aborted == true) return;
       // 被判拒绝重掷掉的那几跳不算:那段回复已经扔了,它的思考跟着扔
       yield AgentDone(
         _finish(
@@ -484,10 +634,12 @@ class _Turn {
     Map<String, ToolOutcome> cache,
     List<ToolCallResult> results,
   ) async* {
+    if (abort?.aborted == true) return;
     final keys = [for (final c in calls) _signature(c)];
     final pending = <String, Future<_CallResult>>{};
     final repeat = <bool>[];
     for (final (i, c) in calls.indexed) {
+      if (abort?.aborted == true) return;
       yield AgentToolCall(c.name, c.args);
       final cached = cache[keys[i]];
       repeat.add(cached != null || pending.containsKey(keys[i]));
@@ -497,9 +649,12 @@ class _Turn {
     }
     final done = <String, _CallResult>{};
     for (final e in pending.entries) {
+      if (abort?.aborted == true) return;
       done[e.key] = await e.value;
     }
+    if (abort?.aborted == true) return;
     for (final (i, c) in calls.indexed) {
+      if (abort?.aborted == true) return;
       final r = done[keys[i]]!;
       final outcome = r.outcome;
       if (outcome != null && !repeat[i]) {
@@ -620,6 +775,60 @@ String sizeNote(AgentTurnRequest req, PromptTexts texts) {
     'tier': texts.get(isFreeSize(w, h) ? 'size_free' : 'size_paid'),
   });
 }
+
+String _collapseHistoryContent(
+  String content,
+  String Function(String) collapse,
+) {
+  if (!content.contains('nai_draw')) return collapse(content);
+  final out = StringBuffer();
+  var last = 0;
+  for (final m in _historyDrawFence.allMatches(content)) {
+    out.write(collapse(content.substring(last, m.start)));
+    final body = m[1]!.trim();
+    Object? decoded;
+    try {
+      decoded = jsonDecode(body);
+    } on FormatException {
+      decoded = null;
+    }
+    if (decoded is Map<String, dynamic>) {
+      out.write(
+        '```nai_draw\n${jsonEncode(_collapseDrawMap(decoded, collapse))}\n```',
+      );
+    } else {
+      out.write(collapse(m[0]!));
+    }
+    last = m.end;
+  }
+  if (last == 0) return collapse(content);
+  out.write(collapse(content.substring(last)));
+  return out.toString();
+}
+
+Map<String, dynamic> _collapseDrawMap(
+  Map<String, dynamic> draw,
+  String Function(String) collapse,
+) => {
+  ...draw,
+  if (draw['positive'] is String)
+    'positive': collapse(draw['positive'] as String),
+  if (draw['negative'] is String)
+    'negative': collapse(draw['negative'] as String),
+  if (draw['characters'] case final List chars)
+    'characters': [
+      for (final c in chars)
+        c is Map<String, dynamic>
+            ? {
+                ...c,
+                if (c['positive'] is String)
+                  'positive': collapse(c['positive'] as String),
+                if (c['negative'] is String)
+                  'negative': collapse(c['negative'] as String),
+              }
+            : c,
+    ],
+};
 
 /// 同工具同参数的认法:参数按键排好再编码,键序不同也算同一次。
 String _signature(ToolCall c) => '${c.name}:${jsonEncode(_sorted(c.args))}';

@@ -6,6 +6,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:math' show max, min;
 import 'dart:typed_data';
 
@@ -20,6 +21,7 @@ import '../../../core/net/backend_config.dart';
 import '../../../core/net/anlas_provider.dart';
 import '../../../core/platform/background_task.dart';
 import '../../../core/platform/continued_work.dart';
+import '../../../core/net/gen_abort.dart';
 import '../../../core/store/app_stores.dart';
 import '../../../core/store/gen_settings.dart' show genSettingsProvider;
 import '../../../core/util/image_ops.dart' show decodeImageSize, ensurePng;
@@ -32,7 +34,7 @@ import '../../generate/generate_state.dart';
 import '../../generate/generation_controller.dart' show generationProvider;
 import '../../generate/models.dart' show GenerateState, imageSizeOf;
 import '../../inspiration/public_tags.dart'
-    show mergeMineTags, publicTagsProvider;
+    show mergeMineTags, myPublicTagsProvider, publicTagsProvider;
 import '../../inspiration/tag_library.dart';
 import '../../inspiration/tag_models.dart';
 import '../agent_model.dart';
@@ -57,9 +59,11 @@ import '../presets/rules_library.dart';
 import '../runtime/agent_runtime.dart';
 import '../tools/offline_tags.dart';
 import '../tools/online_tags.dart';
+import '../tools/tool_context.dart' show OnlineTags, TagLookup;
 import '../tools/tool_registry.dart';
 import '../tools/tool_settings.dart';
 import '../tools/web_search.dart';
+import 'draft_images.dart' show kMaxAttach;
 import 'proposal_service.dart';
 import 'session_repository.dart';
 import 'trace_recorder.dart';
@@ -93,10 +97,6 @@ class AssistantState {
     this.sessions = const [],
     this.running = false,
     this.queue = const [],
-    this.liveTools = const [],
-    this.stage = '',
-    this.liveText = '',
-    this.liveReasoning = '',
     this.changedUnseen = false,
     this.jobs = const {},
     this.imageRuns = const {},
@@ -124,18 +124,6 @@ class AssistantState {
   /// 队首那句在用户消息真追进 [msgs] 的同一刻才出队。
   final List<QueuedAsk> queue;
 
-  /// 正在跑的那一轮已经查了哪些资料。跑完并进 [AssistantMsg.tools],这里清空。
-  final List<ToolTrace> liveTools;
-
-  /// 等待期的阶段文案。
-  final String stage;
-
-  /// 正在写的这一跳的正文(见 [AgentDelta])。每帧整块替换;跑完并进 [AssistantMsg.text]。
-  final String liveText;
-
-  /// 同上,模型这一跳的思考过程。跑完不留。
-  final String liveReasoning;
-
   /// 正在为某条消息出的图:消息 id → 出图任务 id。只在「图片显示在对话里」开着时才记。
   /// 不落盘:任务 id 是本次运行内的序号。
   final Map<String, String> jobs;
@@ -156,10 +144,6 @@ class AssistantState {
     List<ArchivedSession>? sessions,
     bool? running,
     List<QueuedAsk>? queue,
-    List<ToolTrace>? liveTools,
-    String? stage,
-    String? liveText,
-    String? liveReasoning,
     bool? changedUnseen,
     Map<String, String>? jobs,
     Set<String>? imageRuns,
@@ -171,10 +155,6 @@ class AssistantState {
     sessions: sessions ?? this.sessions,
     running: running ?? this.running,
     queue: queue ?? this.queue,
-    liveTools: liveTools ?? this.liveTools,
-    stage: stage ?? this.stage,
-    liveText: liveText ?? this.liveText,
-    liveReasoning: liveReasoning ?? this.liveReasoning,
     changedUnseen: changedUnseen ?? this.changedUnseen,
     jobs: jobs ?? this.jobs,
     imageRuns: imageRuns ?? this.imageRuns,
@@ -223,12 +203,91 @@ class BatchProgress {
   );
 }
 
+/// 正在运行的单轮高频流式状态,与主消息列表解耦,仅由等待气泡订阅。
+class AssistantLiveState {
+  const AssistantLiveState({
+    this.liveTools = const [],
+    this.stage = '',
+    this.liveText = '',
+    this.liveReasoning = '',
+    this.turnSeq = 0,
+  });
+
+  final List<ToolTrace> liveTools;
+  final String stage;
+  final String liveText;
+  final String liveReasoning;
+  final int turnSeq;
+
+  AssistantLiveState copyWith({
+    List<ToolTrace>? liveTools,
+    String? stage,
+    String? liveText,
+    String? liveReasoning,
+    int? turnSeq,
+  }) => AssistantLiveState(
+    liveTools: liveTools ?? this.liveTools,
+    stage: stage ?? this.stage,
+    liveText: liveText ?? this.liveText,
+    liveReasoning: liveReasoning ?? this.liveReasoning,
+    turnSeq: turnSeq ?? this.turnSeq,
+  );
+}
+
+class AssistantLiveNotifier extends Notifier<AssistantLiveState> {
+  @override
+  AssistantLiveState build() => const AssistantLiveState();
+
+  void set(AssistantLiveState next) => state = next;
+
+  void reset() => state = AssistantLiveState(turnSeq: state.turnSeq);
+}
+
+final assistantLiveProvider =
+    NotifierProvider<AssistantLiveNotifier, AssistantLiveState>(
+      AssistantLiveNotifier.new,
+    );
+
+/// 创建单轮对话运行时的工厂；默认走 [agentRuntimeFor]。
+typedef AgentRuntimeFactory = AgentRuntime Function({
+  required CustomEndpoint? endpoint,
+  required String backendBase,
+  required String sessionId,
+  required String backendModel,
+  required String imageModel,
+  TagLookup? offline,
+  OnlineTags? online,
+  WebAccess? web,
+});
+
+final agentRuntimeFactoryProvider = Provider<AgentRuntimeFactory>(
+  (_) => agentRuntimeFor,
+);
+
+/// 图像模型请求使用的 HTTP 客户端工厂。
+final assistantHttpClientFactoryProvider = Provider<http.Client Function()>(
+  (_) => http.Client.new,
+);
+
 final assistantProvider = NotifierProvider<AssistantController, AssistantState>(
   AssistantController.new,
 );
 
 /// 历史里保留 `nai_draw` 围栏的 AI 轮数(见 [historyFenceIds])。
 const _keepFences = 2;
+
+/// 排队消息条数与附图总量上限。
+const kMaxQueuedAsks = 10;
+const kMaxQueuedImages = 16;
+const kMaxQueuedImageBytes = 48 * 1024 * 1024;
+
+/// 规范化对话历史：仅产出成对的 user / assistant，跳过空图轮与孤立回复，
+/// 纯附图提问补非空占位 `[图片]`。
+List<Map<String, String>> buildConversationHistory(
+  List<AssistantMsg> msgs, {
+  int historyTurns = 0,
+  int keepFences = _keepFences,
+}) => replayHistory(msgs, turns: historyTurns, keepFences: keepFences).entries;
 
 /// 发一轮时等公共库列表(我发布的画风 / OC)最多多久,过了这轮只用本机条目。
 const _publicLibraryWait = Duration(seconds: 5);
@@ -246,12 +305,28 @@ typedef _Scope = ({
 
 class AssistantController extends Notifier<AssistantState> {
   StreamSubscription<AgentEvent>? _sub;
+  GenAbort? _runAbort;
 
   /// 正在跑的那一轮图像模型请求;停的时候关掉它。
   http.Client? _imageClient;
 
+  /// 各消息正在重生成图像时托管的客户端，切会话/停止/销毁时一并关闭。
+  final Map<String, http.Client> _regenClients = {};
+
+  /// 正在触发 NAI 生成的消息 id 集合，防止重复连点。
+  final Set<String> _genFromBusy = {};
+
   /// 发号作废:取消 / 又发了一次时,回来的旧事件对不上号,整轮丢弃。
   int _seq = 0;
+
+  /// 图像重生成代际号：停止 / 切会话 / 销毁时递增。
+  int _regenEpoch = 0;
+
+  /// 会话代际号：归档 / 切换会话 / 销毁时递增。
+  int _sessionEpoch = 0;
+
+  /// 归档单调 id 水位线，避免同毫秒撞车。
+  int _lastArchiveId = 0;
 
   /// [send] 已经进门、还没把 running 立起来(前面在等授权、存图)。
   bool _starting = false;
@@ -268,12 +343,47 @@ class AssistantController extends Notifier<AssistantState> {
   late TraceRecorder _traces;
   late ProposalService _proposals;
 
+  void _closeRegenClients() {
+    _regenEpoch++;
+    if (_regenClients.isEmpty) return;
+    final clients = _regenClients.values.toList();
+    _regenClients.clear();
+    for (final c in clients) {
+      try {
+        c.close();
+      } catch (_) {}
+    }
+  }
+
+  void _abortActiveRuns({String? traceReason}) {
+    if (traceReason != null) _traces.finish(traceReason);
+    _seq++;
+    _runAbort?.abort();
+    _runAbort = null;
+    final sub = _sub;
+    _sub = null;
+    if (sub != null) unawaited(sub.cancel().catchError((_) {}));
+    _imageClient?.close();
+    _imageClient = null;
+    _closeRegenClients();
+    LiveProgress.instance.cancelAssistant();
+  }
+
+  int _nextArchiveId() {
+    var maxId = _lastArchiveId;
+    for (final s in state.sessions) {
+      if (s.id > maxId) maxId = s.id;
+    }
+    final next = math.max(_now, maxId + 1);
+    _lastArchiveId = next;
+    return next;
+  }
+
   @override
   AssistantState build() {
     ref.onDispose(() {
-      _sub?.cancel();
-      _sub = null;
-      LiveProgress.instance.cancelAssistant();
+      _sessionEpoch++;
+      _abortActiveRuns();
     });
     final repo = _repo;
     _traces = TraceRecorder(repo);
@@ -306,6 +416,31 @@ class AssistantController extends Notifier<AssistantState> {
 
   // ---- 排队 ----
 
+  /// 当前是否还能再排一条提问（检查条数与附图总量上限）。
+  bool canEnqueue({List<Uint8List> images = const []}) {
+    if (state.queue.length >= kMaxQueuedAsks) return false;
+    final imgs = images.length > kMaxAttach
+        ? images.sublist(0, kMaxAttach)
+        : images;
+    if ((_busy || state.queue.isNotEmpty) && imgs.isNotEmpty) {
+      var count = imgs.length;
+      var bytes = 0;
+      for (final b in imgs) {
+        bytes += b.length;
+      }
+      for (final q in state.queue) {
+        count += q.images.length;
+        for (final b in q.images) {
+          bytes += b.length;
+        }
+      }
+      if (count > kMaxQueuedImages || bytes > kMaxQueuedImageBytes) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /// 发一句。正在跑或前面还排着别的,就排到队尾,按顺序一句句发。
   Future<void> submit(
     String text, {
@@ -313,6 +448,10 @@ class AssistantController extends Notifier<AssistantState> {
     bool withCanvas = false,
   }) {
     if (text.trim().isEmpty && images.isEmpty) return Future.value();
+    final imgs = images.length > kMaxAttach
+        ? images.sublist(0, kMaxAttach)
+        : images;
+    if (!canEnqueue(images: imgs)) return Future.value();
     _set(
       state.copyWith(
         queue: [
@@ -321,7 +460,7 @@ class AssistantController extends Notifier<AssistantState> {
             id: _newId(),
             text: text,
             at: _now,
-            images: images,
+            images: imgs,
             withCanvas: withCanvas,
           ),
         ],
@@ -367,28 +506,25 @@ class AssistantController extends Notifier<AssistantState> {
   /// 用户自己那份画师串 / OC,和灵感页「我的」同一份:本机条目 + 公共库里我发布、
   /// 本机没副本的(见 [mergeMineTags])。
   ///
-  /// 要 await:灵感页没打开过时 provider 还没读盘,同步取到的是 null。
-  /// 公共库列表灵感页拉过就用现成的,没拉过最多等 [_publicLibraryWait];
-  /// 没授权、拉不到就只用本机条目。
+  /// 公共库列表拉取失败或超时时回落读取已持久化的 [myPublicTagsProvider]。
   Future<({List<Map<String, dynamic>> artists, List<Map<String, dynamic>> ocs})>
   _webLibrary() async {
     TagLibraryState? lib;
     try {
       lib = await ref.read(tagLibraryProvider.future);
     } catch (_) {
-      lib = null; // 库文件读坏了:这轮不带库
+      lib = null;
     }
-    if (lib == null) {
+    String? myId;
+    try {
+      myId = (await ref.read(botSessionProvider.future))?.botUserId;
+    } catch (_) {}
+    if (lib == null && myId == null) {
       return (
         artists: const <Map<String, dynamic>>[],
         ocs: const <Map<String, dynamic>>[],
       );
     }
-    final local = lib;
-    String? myId;
-    try {
-      myId = (await ref.read(botSessionProvider.future))?.botUserId;
-    } catch (_) {}
     Future<List<TagEntry>> mine(TagCategory c) async {
       List<TagEntry>? pub;
       if (myId != null) {
@@ -397,8 +533,18 @@ class AssistantController extends Notifier<AssistantState> {
               .read(publicTagsProvider(c).future)
               .timeout(_publicLibraryWait);
         } catch (_) {}
+        if (pub == null) {
+          try {
+            final cached = await ref
+                .read(myPublicTagsProvider.future)
+                .timeout(_publicLibraryWait);
+            pub = cached[c];
+          } catch (_) {
+            pub = ref.read(myPublicTagsProvider).value?[c];
+          }
+        }
       }
-      return mergeMineTags(local.of(c), myId, pub);
+      return mergeMineTags(lib?.of(c) ?? const <TagEntry>[], myId, pub);
     }
 
     final (artists, ocs) = await (
@@ -430,8 +576,8 @@ class AssistantController extends Notifier<AssistantState> {
   /// [withCanvas] = 把创作页**当前**的正向 / 负向 / 角色一并发过去,让 AI 在它上面改。
   /// 模式用输入框上方现在选着的,「纯文本格式」看助手设置里现在的开关。
   ///
-  /// [queuedId] = 发的是队里那一句:用户消息用它当 id,并在同一刻出队。发之前就被拦下
-  /// (没授权、模型不支持)的话它留在队里。
+  /// [queuedId] = 发的是队里那一句:用户消息用它当 id,并在同一刻出队;发之前被拦下时也
+  /// 同步移出队列,避免卡死后续发送。
   Future<void> send(
     String text, {
     List<Uint8List> images = const [],
@@ -464,35 +610,39 @@ class AssistantController extends Notifier<AssistantState> {
     required bool withCanvas,
     String? queuedId,
   }) async {
-    // 选着图像模型:不走对话模型,原话直接交给它出图
-    final imageKey = imageChoiceKeyOf(
-      ref.read(assistantModelPrefProvider).value ?? '',
-    );
-    if (imageKey != null) {
+    final sessionEpoch = _sessionEpoch;
+    // 选着可用图像模型时直接走图像模型，失效时平滑回落到对话模型
+    final imageChoice = ref.read(assistantImageModelProvider);
+    if (imageChoice != null) {
       return _sendImage(
         trimmed,
         images: images,
         queuedId: queuedId,
-        modelKey: imageKey,
+        modelKey: imageChoice.key,
       );
     }
     // 界面已经挡了,这儿再挡一道:自动生成、重试这些不经过界面
     final model = ref.read(generateProvider).params.model;
     if (!assistantSupportsModel(model)) {
-      _pushError(l10nNow.assistantNoModal);
+      _pushError(l10nNow.assistantNoModal, dropQueuedId: queuedId);
       return;
     }
 
     final base = ref.read(backendBaseProvider).value ?? '';
-    final sid = (await ref.read(botSessionProvider.future))?.sessionId ?? '';
+    var sid = '';
+    try {
+      sid = (await ref.read(botSessionProvider.future))?.sessionId ?? '';
+    } catch (_) {}
+    if (!ref.mounted || sessionEpoch != _sessionEpoch) return;
     final endpoint = ref.read(assistantEndpointProvider);
     // 没有 Bot 授权时后端那条只能用免费模型:列表得先到货才知道是哪条
     if (sid.isEmpty && endpoint == null) {
       try {
         await ref.read(agentModelsProvider.future);
       } catch (_) {}
+      if (!ref.mounted || sessionEpoch != _sessionEpoch) return;
       if (ref.read(assistantModelKeyProvider).isEmpty) {
-        _pushError(l10nNow.builtinModelUnavailable);
+        _pushError(l10nNow.builtinModelUnavailable, dropQueuedId: queuedId);
         return;
       }
     }
@@ -506,10 +656,15 @@ class AssistantController extends Notifier<AssistantState> {
     } catch (_) {
       toolSettings = const ToolSettings();
     }
+    if (!ref.mounted || sessionEpoch != _sessionEpoch) return;
     // 画布是空的就当没勾 —— 记在消息上的也是这个结果。提示词有一样设成「只看」时
     // 画布自动带上:AI 得看见它不能改的是什么,才能原样留着。设成「隐藏」的从画布里
     // 整个拿掉,也不再拉着画布一起发;只剩隐藏的内容时等于没画布。
     final g = ref.read(generateProvider);
+    if (!assistantSupportsModel(g.params.model)) {
+      _pushError(l10nNow.assistantNoModal, dropQueuedId: queuedId);
+      return;
+    }
     final locked = toolSettings.locked;
     final hidden = toolSettings.hiddenFields;
     final viewOnly = kPromptFields.any(
@@ -526,8 +681,12 @@ class AssistantController extends Notifier<AssistantState> {
     final noDraw = settings.noDraw;
 
     final hashes = [for (final i in images) ?await _repo.putImage(i)];
+    if (!ref.mounted || sessionEpoch != _sessionEpoch) return;
 
     final seq = ++_seq;
+    ref
+        .read(assistantLiveProvider.notifier)
+        .set(AssistantLiveState(stage: l10nNow.thinking, turnSeq: seq));
     _set(
       state.copyWith(
         msgs: [
@@ -547,10 +706,6 @@ class AssistantController extends Notifier<AssistantState> {
             if (q.id != queuedId) q,
         ],
         running: true,
-        liveTools: const [],
-        liveText: '',
-        liveReasoning: '',
-        stage: l10nNow.thinking,
       ),
     );
     // 跟出图共用那条前台服务:退到后台等回复时进程不被冻结 / 回收
@@ -566,7 +721,7 @@ class AssistantController extends Notifier<AssistantState> {
       cfg = const WebSearchConfig();
     }
     final WebAccess web = HttpWebAccess(cfg);
-    final runtime = agentRuntimeFor(
+    final runtime = ref.read(agentRuntimeFactoryProvider)(
       endpoint: endpoint,
       backendBase: base,
       sessionId: sid,
@@ -588,6 +743,7 @@ class AssistantController extends Notifier<AssistantState> {
         ref.read(assistantModelProvider)?.name ?? endpoint?.model ?? '';
 
     final lib = await _webLibrary();
+    if (!ref.mounted || seq != _seq) return;
 
     final family = rulesFamilyOf(imageModel);
     List<PresetRule>? custom;
@@ -597,6 +753,7 @@ class AssistantController extends Notifier<AssistantState> {
     } catch (_) {
       custom = null;
     }
+    if (!ref.mounted || seq != _seq) return;
     // 模式靠预设里那一段:在用的预设没写就什么都不加,消息上照旧记着用户选的那个
     var effective = picked;
     if (modeNeedsPresetSection(picked)) {
@@ -606,6 +763,7 @@ class AssistantController extends Notifier<AssistantState> {
       } catch (_) {
         supported = const {AssistantMode.normal};
       }
+      if (!ref.mounted || seq != _seq) return;
       if (!supported.contains(picked)) effective = AssistantMode.normal;
     }
     final modeKeys = assistantModeKeys(effective);
@@ -659,26 +817,32 @@ class AssistantController extends Notifier<AssistantState> {
     );
     // 上面几处 await 期间可能已经点了停止,或者又发了一条:这一轮作废。
     // runtime 只有 listen 才发请求,在这儿拦住就不花钱。
-    if (seq != _seq) return;
-    await _sub?.cancel();
-    if (seq != _seq) return;
+    if (!ref.mounted || seq != _seq) return;
+    final prevSub = _sub;
+    _sub = null;
+    if (prevSub != null) await prevSub.cancel().catchError((_) {});
+    if (!ref.mounted || seq != _seq) return;
+    _runAbort?.abort();
+    final abort = _runAbort = GenAbort();
     final tools = <ToolTrace>[];
     _sub = _traces
-        .track(runtime.run(request, trace: trace))
+        .track(runtime.run(request, trace: trace, abort: abort))
         .listen(
           (ev) {
-            if (seq != _seq) return;
+            if (!ref.mounted || seq != _seq) return;
             switch (ev) {
               case AgentToolCall(:final name, :final args):
                 // 参数里的「查什么」当场留下 —— tool_result 只回计数
                 tools.add(ToolTrace(name: name, subject: toolSubject(args)));
-                _set(
-                  state.copyWith(
-                    liveTools: List.of(tools),
-                    stage: l10nNow.lookingUp,
-                  ),
-                  persist: false,
-                );
+                final live = ref.read(assistantLiveProvider);
+                ref
+                    .read(assistantLiveProvider.notifier)
+                    .set(
+                      live.copyWith(
+                        liveTools: List.of(tools),
+                        stage: l10nNow.lookingUp,
+                      ),
+                    );
               case AgentToolResult(:final name, :final summary):
                 // 同一跳的结果按调用顺序回来,配最早那个还没结果的
                 final i = tools.indexWhere((t) => t.name == name && !t.done);
@@ -687,20 +851,43 @@ class AssistantController extends Notifier<AssistantState> {
                 } else {
                   tools.add(ToolTrace(name: name, summary: summary));
                 }
-                _set(
-                  state.copyWith(
-                    liveTools: List.of(tools),
-                    stage: l10nNow.thinking,
-                  ),
-                  persist: false,
-                );
-              case AgentDelta(:final text, :final reasoning):
-                // 整块替换,不落盘
-                _set(
-                  state.copyWith(liveText: text, liveReasoning: reasoning),
-                  persist: false,
-                );
+                final live = ref.read(assistantLiveProvider);
+                ref
+                    .read(assistantLiveProvider.notifier)
+                    .set(
+                      live.copyWith(
+                        liveTools: List.of(tools),
+                        stage: l10nNow.thinking,
+                      ),
+                    );
+              case AgentDelta(:final text, :final reasoning, :final reset):
+                final live = ref.read(assistantLiveProvider);
+                if (reset) {
+                  tools.clear();
+                  ref
+                      .read(assistantLiveProvider.notifier)
+                      .set(
+                        live.copyWith(
+                          liveTools: const [],
+                          liveText: text,
+                          liveReasoning: reasoning,
+                          stage: l10nNow.thinking,
+                        ),
+                      );
+                  break;
+                }
+                if (text == live.liveText && reasoning == live.liveReasoning) {
+                  break;
+                }
+                // 整块替换,仅刷新等待气泡,不落盘
+                ref
+                    .read(assistantLiveProvider.notifier)
+                    .set(
+                      live.copyWith(liveText: text, liveReasoning: reasoning),
+                    );
               case AgentDone(:final result):
+                if (identical(_runAbort, abort)) _runAbort = null;
+                _sub = null;
                 _finish(
                   result,
                   tools,
@@ -718,7 +905,8 @@ class AssistantController extends Notifier<AssistantState> {
             }
           },
           onError: (Object e) {
-            if (seq != _seq) return;
+            if (!ref.mounted || seq != _seq) return;
+            if (identical(_runAbort, abort)) _runAbort = null;
             // 没授权被后端拒了:多半是那条免费模型刚被收回,重取列表
             if (sid.isEmpty &&
                 endpoint == null &&
@@ -729,7 +917,9 @@ class AssistantController extends Notifier<AssistantState> {
             _pushError('$e');
           },
           onDone: () {
-            if (seq != _seq) return;
+            if (!ref.mounted || seq != _seq) return;
+            if (identical(_runAbort, abort)) _runAbort = null;
+            _sub = null;
             if (state.running) _pushError(l10nNow.turnInterrupted);
           },
           cancelOnError: true,
@@ -767,22 +957,28 @@ class AssistantController extends Notifier<AssistantState> {
   );
 
   /// 记一条错误消息。[msg] 原样显示。
-  void _pushError(String msg) {
+  void _pushError(String msg, {String? dropQueuedId}) {
     _traces.finish(msg);
-    _sub?.cancel();
+    _runAbort?.abort();
+    _runAbort = null;
+    final sub = _sub;
     _sub = null;
+    if (sub != null) unawaited(sub.cancel().catchError((_) {}));
     LiveProgress.instance.endAssistant(success: false, keep: !_appForeground);
+    ref.read(assistantLiveProvider.notifier).reset();
     _set(
       state.copyWith(
         msgs: [
           ...state.msgs,
           AssistantMsg(id: _newId(), role: MsgRole.error, text: msg, at: _now),
         ],
+        queue: dropQueuedId == null
+            ? null
+            : [
+                for (final q in state.queue)
+                  if (q.id != dropQueuedId) q,
+              ],
         running: false,
-        liveTools: const [],
-        stage: '',
-        liveText: '',
-        liveReasoning: '',
       ),
     );
   }
@@ -881,11 +1077,19 @@ class AssistantController extends Notifier<AssistantState> {
     return sum;
   }
 
-  /// 补负面用的画师串条目:画风库。
-  List<TagEntry> _libArtists() => [
-    for (final e in ref.read(tagLibraryProvider).value?.entries ?? const [])
-      if (e.category == TagCategory.artist) e,
-  ];
+  /// 补负面用的画师串条目:本机画风库 + 公共库里我发布的画风。
+  List<TagEntry> _libArtists() {
+    final local = <TagEntry>[
+      for (final e
+          in ref.read(tagLibraryProvider).value?.entries ?? const <TagEntry>[])
+        if (e.category == TagCategory.artist) e,
+    ];
+    final myId = ref.read(botSessionProvider).value?.botUserId;
+    final pub =
+        ref.read(publicTagsProvider(TagCategory.artist)).value ??
+        ref.read(myPublicTagsProvider).value?[TagCategory.artist];
+    return mergeMineTags(local, myId, pub);
+  }
 
   void _finish(
     AgentResult r,
@@ -909,6 +1113,7 @@ class AssistantController extends Notifier<AssistantState> {
               ? l10nNow.replyDoneFallback
               : l10nNow.replyEmptyFallback);
     final id = _newId();
+    ref.read(assistantLiveProvider.notifier).reset();
     _set(
       state.copyWith(
         msgs: [
@@ -931,10 +1136,6 @@ class AssistantController extends Notifier<AssistantState> {
           ),
         ],
         running: false,
-        liveTools: const [],
-        stage: '',
-        liveText: '',
-        liveReasoning: '',
       ),
     );
     // 纯文本那种只给复制:不自动导入、不自动出图
@@ -953,9 +1154,14 @@ class AssistantController extends Notifier<AssistantState> {
     String? queuedId,
     required String modelKey,
   }) async {
+    final sessionEpoch = _sessionEpoch;
     final hashes = [for (final i in images) ?await _repo.putImage(i)];
+    if (!ref.mounted || sessionEpoch != _sessionEpoch) return;
     final settings = assistantSettingsOf(ref);
     final seq = ++_seq;
+    ref
+        .read(assistantLiveProvider.notifier)
+        .set(AssistantLiveState(stage: l10nNow.drawingImage, turnSeq: seq));
     _set(
       state.copyWith(
         msgs: [
@@ -974,19 +1180,19 @@ class AssistantController extends Notifier<AssistantState> {
             if (q.id != queuedId) q,
         ],
         running: true,
-        liveTools: const [],
-        liveText: '',
-        liveReasoning: '',
-        stage: l10nNow.drawingImage,
       ),
     );
     if (ref.read(genSettingsProvider).value?.genNotify ?? true) {
       LiveProgress.instance.beginAssistant();
     }
-    final client = _imageClient = http.Client();
+    final client = _imageClient = ref.read(
+      assistantHttpClientFactoryProvider,
+    )();
     try {
       if (text.isEmpty) throw AgentFailure(l10nNow.imagePromptEmpty);
-      final choice = imageModelOf(await _imageChoices(), modelKey);
+      final choices = await _imageChoices();
+      if (!ref.mounted || seq != _seq) return;
+      final choice = imageModelOf(choices, modelKey);
       if (choice == null) throw AgentFailure(l10nNow.imageGenNoModel);
       final spec = ImageGenSpec(
         prompt: text,
@@ -1004,11 +1210,12 @@ class AssistantController extends Notifier<AssistantState> {
         spec,
         attached: images,
         client: client,
-        keep: () => seq == _seq,
+        keep: () => seq == _seq && ref.mounted,
       );
-      if (seq != _seq) return;
+      if (!ref.mounted || seq != _seq) return;
       LiveProgress.instance.endAssistant(success: true, keep: !_appForeground);
       final id = _newId();
+      ref.read(assistantLiveProvider.notifier).reset();
       _set(
         state.copyWith(
           msgs: [
@@ -1025,7 +1232,6 @@ class AssistantController extends Notifier<AssistantState> {
             ),
           ],
           running: false,
-          stage: '',
           // 没出齐:出成的照挂,原因写在图下面
           imageErrors: partial == null
               ? null
@@ -1034,7 +1240,7 @@ class AssistantController extends Notifier<AssistantState> {
       );
       unawaited(_drain());
     } catch (e) {
-      if (seq != _seq) return;
+      if (!ref.mounted || seq != _seq) return;
       _pushError('$e');
     } finally {
       client.close();
@@ -1048,6 +1254,8 @@ class AssistantController extends Notifier<AssistantState> {
     final spec = msg?.imageGen;
     final key = msg?.imageModel;
     if (spec == null || key == null || state.imageRuns.contains(msgId)) return;
+    final epoch = _regenEpoch;
+    final sessionEpoch = _sessionEpoch;
     _set(
       state.copyWith(
         imageRuns: {...state.imageRuns, msgId},
@@ -1057,32 +1265,68 @@ class AssistantController extends Notifier<AssistantState> {
     );
     String? error;
     var ids = const <String>[];
-    final client = http.Client();
+    final client = ref.read(assistantHttpClientFactoryProvider)();
+    _regenClients[msgId] = client;
     try {
-      final choice = imageModelOf(await _imageChoices(), key);
+      final choices = await _imageChoices();
+      if (!ref.mounted ||
+          epoch != _regenEpoch ||
+          sessionEpoch != _sessionEpoch) {
+        return;
+      }
+      final choice = imageModelOf(choices, key);
       if (choice == null) throw AgentFailure(l10nNow.imageGenNoModel);
       final attached = <Uint8List>[
         if (spec.attached)
           for (final h in askOf(msgId)?.imageHashes ?? const <String>[])
             ?await _repo.image(h),
       ];
+      if (!ref.mounted ||
+          epoch != _regenEpoch ||
+          sessionEpoch != _sessionEpoch) {
+        return;
+      }
       (ids, error) = await _drawImages(
         choice,
         spec,
         attached: attached,
         client: client,
+        keep: () =>
+            ref.mounted &&
+            epoch == _regenEpoch &&
+            sessionEpoch == _sessionEpoch,
       );
     } catch (e) {
-      error = '$e';
+      if (epoch == _regenEpoch && sessionEpoch == _sessionEpoch) {
+        error = '$e';
+      }
     } finally {
       client.close();
+      if (identical(_regenClients[msgId], client)) {
+        _regenClients.remove(msgId);
+      }
+    }
+    if (!ref.mounted || epoch != _regenEpoch || sessionEpoch != _sessionEpoch) {
+      return;
+    }
+    final i = state.msgs.indexWhere((m) => m.id == msgId);
+    if (i < 0) {
+      if (state.imageRuns.contains(msgId) ||
+          state.imageErrors.containsKey(msgId)) {
+        _set(
+          state.copyWith(
+            imageRuns: {...state.imageRuns}..remove(msgId),
+            imageErrors: {...state.imageErrors}..remove(msgId),
+          ),
+          persist: false,
+        );
+      }
+      return;
     }
     final errors = {...state.imageErrors}..remove(msgId);
     if (error != null) errors[msgId] = error;
     var msgs = state.msgs;
-    final i = msgs.indexWhere((m) => m.id == msgId);
-    // 出图这段时间里被截断/归档了就不挂
-    final attach = ids.isNotEmpty && i >= 0;
+    final attach = ids.isNotEmpty;
     if (attach) {
       msgs = [...msgs];
       msgs[i] = msgs[i].copyWith(
@@ -1111,7 +1355,10 @@ class AssistantController extends Notifier<AssistantState> {
     bool Function()? keep,
   }) async {
     final images = [for (final b in attached) await prepareLlmImage(b)];
-    final sid = (await ref.read(botSessionProvider.future))?.sessionId ?? '';
+    var sid = '';
+    try {
+      sid = (await ref.read(botSessionProvider.future))?.sessionId ?? '';
+    } catch (_) {}
     final gen = imageGenClientFor(
       choice,
       backendBase: ref.read(backendBaseProvider).value ?? '',
@@ -1165,9 +1412,12 @@ class AssistantController extends Notifier<AssistantState> {
   }
 
   /// 「自动写入创作页」/「出词后自动生成」两个开关的落点:先导入再出图。
-  /// 发问之后切去了别的画布,两样都不自动做。要花点数的先停在授权卡上,点了再接着走。
+  /// 发问之后切去了别的画布,或当前画布的模型助手不支持,两样都不自动做。
+  /// 要花点数的先停在授权卡上,点了再接着走。
   void _autoAfterDraw(String msgId, String sourceCanvasId) {
     if (ref.read(canvasWorkspaceProvider).activeId != sourceCanvasId) return;
+    final model = ref.read(generateProvider).params.model;
+    if (!assistantSupportsModel(model)) return;
     final settings = assistantSettingsOf(ref);
     if (settings.autoImport) applyProposal(msgId);
     if (_msg(msgId)?.draw?.approval.waiting ?? true) return;
@@ -1368,9 +1618,12 @@ class AssistantController extends Notifier<AssistantState> {
   /// 拿某条消息的提议出一张图。结果卡上的「生成」和自动生成都走这里。
   /// 显示成纯文本的那种提议不出图。[frame] 见 [previewSendState]。
   Future<void> generateFrom(String msgId, {int? frame}) async {
+    if (_genFromBusy.contains(msgId)) return;
     if (_msg(msgId)?.promptAsText ?? false) return;
     final sent = previewSendState(msgId, frame: frame);
     if (sent == null) return;
+    _genFromBusy.add(msgId);
+    final sessionEpoch = _sessionEpoch;
     final inline = assistantSettingsOf(ref).inlineImage;
     final String? imageId;
     try {
@@ -1378,12 +1631,21 @@ class AssistantController extends Notifier<AssistantState> {
         sent,
         inline: inline,
         // 只有内联显示才跟单:不然页面已经切去图库看进度了
-        onJob: inline ? (jobId) => _trackJob(msgId, jobId) : null,
+        onJob: inline
+            ? (jobId) {
+                if (ref.mounted && sessionEpoch == _sessionEpoch) {
+                  _trackJob(msgId, jobId);
+                }
+              }
+            : null,
       )).id;
     } finally {
-      _trackJob(msgId, null);
+      _genFromBusy.remove(msgId);
+      if (ref.mounted) _trackJob(msgId, null);
     }
-    if (imageId == null) return;
+    if (!ref.mounted || imageId == null || sessionEpoch != _sessionEpoch) {
+      return;
+    }
     _attachImage(msgId, imageId);
   }
 
@@ -1398,29 +1660,23 @@ class AssistantController extends Notifier<AssistantState> {
     _set(state.copyWith(jobs: next), persist: false);
   }
 
-  /// 停:掐掉这一轮,这一轮的提问从对话里撤下,返回它(连同附的图)给输入框回填。
-  /// 已经发出去的那次 LLM 调用掐不掉,但用户不用再干等。
+  /// 停:立即中止在途请求并关闭托管客户端,把本轮提问(连同附图)退回输入框。
   Future<QueuedAsk?> stop() async {
-    if (!state.running) return null;
-    _traces.finish('手动停止');
-    _seq++;
-    unawaited(_sub?.cancel());
-    _sub = null;
-    _imageClient?.close();
-    _imageClient = null;
-    LiveProgress.instance.cancelAssistant();
-    final last = state.msgs.lastOrNull;
+    if (!state.running && _regenClients.isEmpty && state.imageRuns.isEmpty) {
+      return null;
+    }
+    final wasRunning = state.running;
+    _abortActiveRuns(traceReason: wasRunning ? '手动停止' : null);
+    final last = wasRunning ? state.msgs.lastOrNull : null;
     final ask = last?.role == MsgRole.user ? last : null;
+    ref.read(assistantLiveProvider.notifier).reset();
     _set(
       state.copyWith(
         msgs: ask == null
             ? state.msgs
             : state.msgs.sublist(0, state.msgs.length - 1),
         running: false,
-        liveTools: const [],
-        stage: '',
-        liveText: '',
-        liveReasoning: '',
+        imageRuns: const {},
       ),
       persist: ask != null,
     );
@@ -1452,6 +1708,13 @@ class AssistantController extends Notifier<AssistantState> {
     return r == null ? null : _proposals.sendState(r);
   }
 
+  /// 导入这条提议(或第 [frame] 个画面)时,角色数超出当前模型上限要截掉几个。
+  ({int cap, int dropped}) proposalCharTruncation(String msgId, {int? frame}) {
+    final r = _frameOf(_msg(msgId), frame);
+    if (r == null) return (cap: 0, dropped: 0);
+    return _proposals.charTruncation(r);
+  }
+
   /// 把某条 AI 消息的提议导入创作页。幂等:已经导入且没撤销过就直接返回 true。
   /// [frame] 同 [previewSendState]:弹层翻到第几个画面,导入的就是那一个。
   bool applyProposal(String msgId, {int? frame}) {
@@ -1461,9 +1724,11 @@ class AssistantController extends Notifier<AssistantState> {
     final r = _frameOf(msg, frame);
     if (r == null || msg.promptAsText) return false;
     if (msg.change != null && !msg.change!.undone) return true;
+    final change = _proposals.importProposal(r);
+    if (change == null) return false;
     final msgs = [...state.msgs];
     // 撤销过再导入:新的 change 直接覆盖那条 undone 的记录
-    msgs[i] = msg.copyWith(change: _proposals.importProposal(r));
+    msgs[i] = msg.copyWith(change: change);
     _set(state.copyWith(msgs: msgs, changedUnseen: true));
     return true;
   }
@@ -1496,16 +1761,44 @@ class AssistantController extends Notifier<AssistantState> {
 
   // ---- 消息级操作 ----
 
-  /// 「从这里重新开始」:丢掉这条及之后的全部消息,返回它的原文供输入框回填。
+  /// 「从这里重新开始」:运行中不执行;丢掉这条及之后的全部消息与排队项,返回原文。
   String? truncateFrom(String msgId) {
+    if (_busy) return null;
     final i = state.msgs.indexWhere((m) => m.id == msgId);
     if (i < 0) return null;
     final text = state.msgs[i].text;
-    _set(state.copyWith(msgs: state.msgs.take(i).toList()));
+    _set(state.copyWith(msgs: state.msgs.take(i).toList(), queue: const []));
     return text;
   }
 
-  /// 从某一句提问重新来:丢掉它和之后的对话,把原话连同「引没引创作页」再发一次。
+  /// 编辑历史提问:丢掉这条及之后的全部消息与排队项,返回完整草稿(含附图与引用画布状态)。
+  Future<QueuedAsk?> truncateForEdit(String msgId) async {
+    if (_busy) return null;
+    final i = state.msgs.indexWhere((m) => m.id == msgId);
+    if (i < 0) return null;
+    final m = state.msgs[i];
+    final sessionEpoch = _sessionEpoch;
+    _starting = true;
+    final List<Uint8List> images;
+    try {
+      images = [for (final h in m.imageHashes) ?await _repo.image(h)];
+    } finally {
+      _starting = false;
+    }
+    if (!ref.mounted || sessionEpoch != _sessionEpoch || _busy) return null;
+    final idx = state.msgs.indexWhere((x) => x.id == msgId);
+    if (idx < 0) return null;
+    _set(state.copyWith(msgs: state.msgs.take(idx).toList(), queue: const []));
+    return QueuedAsk(
+      id: m.id,
+      text: m.text,
+      at: m.at,
+      images: images,
+      withCanvas: m.withCanvas,
+    );
+  }
+
+  /// 从某一句提问重新来:丢掉它和之后的对话与排队项,把原话连同附图与「引没引创作页」再发一次。
   Future<void> retryFrom(String userMsgId) async {
     if (_busy) return;
     final i = state.msgs.indexWhere(
@@ -1513,9 +1806,24 @@ class AssistantController extends Notifier<AssistantState> {
     );
     if (i < 0) return;
     final m = state.msgs[i];
-    final images = [for (final h in m.imageHashes) ?await _repo.image(h)];
-    _set(state.copyWith(msgs: state.msgs.take(i).toList()));
-    await send(m.text, images: images, withCanvas: m.withCanvas);
+    final sessionEpoch = _sessionEpoch;
+    _starting = true;
+    try {
+      final images = [for (final h in m.imageHashes) ?await _repo.image(h)];
+      if (!ref.mounted || sessionEpoch != _sessionEpoch) return;
+      final idx = state.msgs.indexWhere(
+        (x) => x.id == userMsgId && x.role == MsgRole.user,
+      );
+      if (idx < 0) return;
+      _set(
+        state.copyWith(msgs: state.msgs.take(idx).toList(), queue: const []),
+      );
+      final trimmed = m.text.trim();
+      if (trimmed.isEmpty && images.isEmpty) return;
+      await _send(trimmed, images: images, withCanvas: m.withCanvas);
+    } finally {
+      _starting = false;
+    }
   }
 
   /// 「这轮重新生成」:回到最后一次提问之前,把原话再发一次。
@@ -1544,29 +1852,46 @@ class AssistantController extends Notifier<AssistantState> {
 
   // ---- 会话 ----
 
-  /// 「新对话」:当前这段存进历史,清空,模式回到「无」。返回是否真的归档了(空对话不入库)。
+  /// 「新对话」:中止在途任务,当前这段存进历史并清空运行态,模式回到「无」。
+  /// 返回是否真的归档了(空对话不入库)。
   bool archiveCurrent() {
+    final wasRunning = state.running;
+    _abortActiveRuns();
+    _sessionEpoch++;
     _traces.clear();
     _stopBatches();
+    ref.read(assistantLiveProvider.notifier).reset();
     final cur = state.msgs;
     if (!cur.any((m) => m.role == MsgRole.user)) {
-      if (cur.isNotEmpty || state.mode != AssistantMode.normal) {
+      if (cur.isNotEmpty ||
+          wasRunning ||
+          state.mode != AssistantMode.normal ||
+          state.queue.isNotEmpty ||
+          state.imageRuns.isNotEmpty ||
+          state.imageErrors.isNotEmpty) {
         _set(
           state.copyWith(
             msgs: const [],
             mode: AssistantMode.normal,
+            running: false,
             queue: const [],
+            imageRuns: const {},
+            imageErrors: const {},
           ),
+          persist: cur.isNotEmpty,
         );
       }
       return false;
     }
-    final s = ArchivedSession(id: _now, msgs: cur, at: cur.last.at);
+    final s = ArchivedSession(id: _nextArchiveId(), msgs: cur, at: cur.last.at);
     _set(
       state.copyWith(
         msgs: const [],
         mode: AssistantMode.normal,
+        running: false,
         queue: const [],
+        imageRuns: const {},
+        imageErrors: const {},
         sessions: [
           s,
           ...state.sessions,
@@ -1576,24 +1901,33 @@ class AssistantController extends Notifier<AssistantState> {
     return true;
   }
 
-  /// 打开一段历史:它变成当前对话;当前那段(非空)顺手归档。模式回到那段最后用的那个。
+  /// 打开一段历史:先中止在途任务,再切到目标对话;当前那段(非空)顺手归档。
   void openSession(int id) {
     final i = state.sessions.indexWhere((s) => s.id == id);
     if (i < 0) return;
     final target = state.sessions[i];
+    _abortActiveRuns();
+    _sessionEpoch++;
     _traces.clear();
     _stopBatches();
+    ref.read(assistantLiveProvider.notifier).reset();
     final rest = [...state.sessions]..removeAt(i);
     final cur = state.msgs;
     if (cur.any((m) => m.role == MsgRole.user)) {
-      rest.insert(0, ArchivedSession(id: _now, msgs: cur, at: cur.last.at));
+      rest.insert(
+        0,
+        ArchivedSession(id: _nextArchiveId(), msgs: cur, at: cur.last.at),
+      );
     }
     _set(
       state.copyWith(
         msgs: target.msgs,
-        sessions: rest,
+        sessions: rest.take(SessionRepository.maxSessions).toList(),
         mode: conversationMode(target.msgs),
+        running: false,
         queue: const [],
+        imageRuns: const {},
+        imageErrors: const {},
       ),
     );
   }

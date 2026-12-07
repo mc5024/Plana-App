@@ -57,6 +57,48 @@ const _maxH = 340.0;
 
 const _radius = 14.0;
 
+/// 按引用逐项比对图库匹配结果,避免无关图库变更触发历史消息内联图重建。
+class _InlineMatch {
+  const _InlineMatch(this.items);
+
+  final List<ResultImage> items;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! _InlineMatch || other.items.length != items.length) {
+      return false;
+    }
+    for (var i = 0; i < items.length; i++) {
+      if (!identical(items[i], other.items[i])) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hashAll(items);
+}
+
+_InlineMatch _resolveShown(List<ResultImage> all, List<String> ids, int batch) {
+  if (ids.isEmpty || all.isEmpty) return const _InlineMatch([]);
+  final wanted = ids.toSet();
+  final found = <String, ResultImage>{};
+  for (final r in all) {
+    if (wanted.contains(r.id)) {
+      found[r.id] = r;
+      if (found.length == wanted.length) break;
+    }
+  }
+  if (found.isEmpty) return const _InlineMatch([]);
+  final tail = ids.length - batch.clamp(0, ids.length);
+  final shown = [for (final id in ids.skip(tail)) ?found[id]];
+  if (shown.isNotEmpty) return _InlineMatch(shown);
+  for (var i = tail - 1; i >= 0; i--) {
+    if (found[ids[i]] case final r?) return _InlineMatch([r]);
+  }
+  return const _InlineMatch([]);
+}
+
 class InlineImages extends ConsumerWidget {
   const InlineImages({super.key, required this.msg});
 
@@ -89,21 +131,21 @@ class InlineImages extends ConsumerWidget {
     // 最近一批里还在库里的;一张都不在了就往前找还在的最新那张
     var shown = const <ResultImage>[];
     final ids = msg.imageIds;
-    if (ids.isNotEmpty || live != null) {
+    if (live != null) {
       final all = ref.watch(galleryProvider).results;
       ResultImage? find(String id) => all.where((r) => r.id == id).firstOrNull;
-      if (live != null) {
-        // 跑着的这一批只算这一批挂上的,上一批的不混进来
-        final n = live.attached.clamp(0, ids.length);
-        shown = [for (final id in ids.skip(ids.length - n)) ?find(id)];
-      } else {
-        final tail = ids.length - msg.imageBatch.clamp(0, ids.length);
-        shown = [for (final id in ids.skip(tail)) ?find(id)];
-        for (final id in ids.take(tail).toList().reversed) {
-          if (shown.isNotEmpty) break;
-          if (find(id) case final r?) shown = [r];
-        }
-      }
+      // 跑着的这一批只算这一批挂上的,上一批的不混进来
+      final n = live.attached.clamp(0, ids.length);
+      shown = [for (final id in ids.skip(ids.length - n)) ?find(id)];
+    } else if (ids.isNotEmpty) {
+      // 只盯这几张:图库别处的变动(出新图、删别的)不让历史消息里的图跟着重建
+      shown = ref
+          .watch(
+            galleryProvider.select(
+              (s) => _resolveShown(s.results, ids, msg.imageBatch),
+            ),
+          )
+          .items;
     }
     final latest = shown.firstOrNull;
     final running = job;
@@ -185,7 +227,8 @@ class InlineImages extends ConsumerWidget {
 /// 目标尺寸:宽度撑满,竖图按 [_maxH] 回算。
 Size _box(int w, int h, double maxW) {
   final aspect = (w > 0 && h > 0) ? w / h : 1.0;
-  final width = math.min(maxW, _maxH * aspect);
+  final capped = maxW.isFinite ? math.max(0.0, maxW) : _maxH * aspect;
+  final width = math.min(capped, _maxH * aspect);
   return Size(width, width / aspect);
 }
 
@@ -551,12 +594,15 @@ class _Bitmap extends StatelessWidget {
   final Size size;
 
   @override
-  Widget build(BuildContext context) => Image.memory(
-    bytes,
-    fit: BoxFit.cover,
-    gaplessPlayback: true,
-    cacheWidth: (size.width * MediaQuery.devicePixelRatioOf(context)).round(),
-  );
+  Widget build(BuildContext context) {
+    final px = size.width * MediaQuery.devicePixelRatioOf(context);
+    return Image.memory(
+      bytes,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      cacheWidth: px.isFinite ? math.max(1, px.round()) : 1,
+    );
+  }
 }
 
 /// 在跑的那一单:逐帧预览 + 外框进度环,与图库胶片条同款。

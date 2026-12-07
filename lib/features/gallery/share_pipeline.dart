@@ -9,15 +9,13 @@ import 'models.dart';
 import 'save_pipeline.dart';
 import 'save_settings.dart';
 
+int _shareBatchSeq = 0;
+
 /// 把这几张按保存设置处理好、落进分享缓存,返回可交给系统分享面板的文件。
 /// 网格弹层的批量 / 单张分享与胶片条的上滑分享共用这一条路。
 ///
-/// 刻意走 processForSave 这条**与保存同一条**的管线 —— 把元数据设成
-/// 「清除」的人,不会希望分享出去的那份又把提示词带上。
-///
-/// 落在 cache/[kShareCacheDir]/,每次分享前先整个清掉:给出去的是 content
-/// URI,接收方当场就拷走了,留着只会在缓存里越积越多(sweepPickerCache
-/// 也认这个目录名,存储管理那边手动清理一并带走)。
+/// 写入 `cache/[kShareCacheDir]/batch_<timestamp>` 独立子目录，不影响同目录其他导出临时文件，
+/// 文件名包含图片 id，避免同 seed 互相覆写。
 ///
 /// `failed` 是读不出来 / 处理失败而跳过的张数。[onEach] 每处理完一张调一次
 /// (批量进度用),返回 false 即中止剩余 —— 弹层已经关了那种。
@@ -28,22 +26,32 @@ Future<({List<XFile> files, int failed})> prepareShareFiles(
   bool Function(int done)? onEach,
 }) async {
   final jpg = settings.format == SaveFormat.jpg;
+  final ext = jpg ? 'jpg' : 'png';
   final files = <XFile>[];
+  final usedNames = <String>{};
   var failed = 0;
   try {
+    final batchTag =
+        'batch_${DateTime.now().microsecondsSinceEpoch}_${++_shareBatchSeq}';
     final dir = Directory(
-      '${(await getTemporaryDirectory()).path}/$kShareCacheDir',
+      '${(await getTemporaryDirectory()).path}/$kShareCacheDir/$batchTag',
     );
-    if (dir.existsSync()) await dir.delete(recursive: true);
     await dir.create(recursive: true);
-    for (final r in items) {
+    for (var i = 0; i < items.length; i++) {
+      final r = items[i];
       try {
         final bytes = r.bytes ?? await store.readImage(r.id);
         if (bytes == null) {
           failed++;
         } else {
           final out = await processForSave(bytes, settings);
-          final f = File('${dir.path}/plana_${r.seed}.${jpg ? 'jpg' : 'png'}');
+          final safeId = r.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+          var name = 'plana_${safeId}_${r.seed}.$ext';
+          if (!usedNames.add(name)) {
+            name = 'plana_${safeId}_${r.seed}_$i.$ext';
+            usedNames.add(name);
+          }
+          final f = File('${dir.path}/$name');
           await f.writeAsBytes(out, flush: true);
           files.add(XFile(f.path, mimeType: jpg ? 'image/jpeg' : 'image/png'));
         }

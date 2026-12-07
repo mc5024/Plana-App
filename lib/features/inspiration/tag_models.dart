@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart' show IconData, Icons;
 
 import '../../core/util/prompt_tokens.dart';
-import '../editor/editor_models.dart' show foldWrap, outputOf;
 import '../../l10n/l10n.dart';
 
 /// 灵感页(Tag 管理器)数据模型,对齐 web tag-manager 的注册表与条目结构。
@@ -625,26 +624,6 @@ List<String> _strList(Object? v) => v is List
           if (e is String) e,
       ]
     : const [];
-
-/// 追加正向到**编辑器原文草稿**:每个条目各自包成一个命名折叠(名字取条目名,
-/// 单枚标签不折),加入后在编辑器里就是一个可收起的整体。
-///
-/// 去重按**定稿**判定:草稿里有折叠/禁用记号,直接分词会把记号当成标签,
-/// 既漏判也可能误判。
-String appendTagPositivesFolded(String draft, Iterable<TagEntry> entries) {
-  var out = draft.trim();
-  final have = tokenizeSet(outputOf(out));
-  for (final e in entries) {
-    final p = e.positive.trim();
-    if (p.isEmpty) continue;
-    final toks = tokenizeSet(p);
-    if (toks.isNotEmpty && have.containsAll(toks)) continue;
-    have.addAll(toks);
-    final piece = foldWrap(e.name, p);
-    out = out.isEmpty ? piece : '$out, $piece';
-  }
-  return out;
-}
 
 /// 追加负面:逗号拆词、与现有去重后逐词追加(对齐 web appendArtistNegatives)。
 /// 给了 [present] 就按它判重,不给按 [negative] 自己。

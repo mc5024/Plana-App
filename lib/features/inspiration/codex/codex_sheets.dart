@@ -14,17 +14,14 @@ import '../../../core/store/ui_prefs.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/responsive_grid.dart';
-import '../../editor/editor_models.dart' show draftOf, outputOf, pickEditorText;
 import '../../generate/canvas_state.dart';
 import '../../generate/generate_state.dart';
-import '../../generate/models.dart'
-    show GenProvider, GenerateState, providerOfModel;
+import '../../generate/models.dart' show GenProvider, providerOfModel;
 import '../../generate/widgets/common.dart'
     show RoundIconBtn, confirmDialog, hintSnack, measureText, sharedAxisRoute;
 import '../../import/import_panel.dart' show ImportImagePanel;
 import '../../shell/shell_state.dart';
-import '../tag_models.dart'
-    show TagCategory, TagEntry, appendTagPositivesFolded;
+import '../tag_models.dart' show TagCategory, TagEntry;
 import '../widgets/prompt_chips.dart';
 import 'codex_block.dart';
 import 'codex_card.dart';
@@ -50,36 +47,25 @@ Future<T?> _sheet<T>(BuildContext context, Widget child) =>
 
 /// 把一条法典词条追加进创作页,返回角色卡的落地情况(供调用方措辞)。
 ///
-/// 公共部分照旧作为一个**命名折叠组**进主提示词(复用灵感页同一条链路:草稿带回
-/// 既有禁用/折叠,定稿由 outputOf 导出,两者同写)。
+/// 公共部分新建一格分区,不折叠(格子名是词条标题,见 GenerateNotifier.addEntrySections)。
+/// [artist] 为 true 时按画风分区写入(画师串词典)。
 ///
-/// 角色段有**两种**来源,都要认:
-///  ① 数据源的 `characterPrompts` 字段([CodexEntry.characters])—— 这是主流,
-///     全站 8091 条,`tags` 里一个字都不带,早先只读 tags 等于把主体丢了;
-///  ② 极少数把 `charN：` / `[charN±]` 直接写在 tags 里(全站 6 条),
-///     由 [splitCodexCharacters] 拆(见那个模块)。
+/// 角色段有两种来源:
+///  ① 数据源的 `characterPrompts` 字段([CodexEntry.characters]);
+///  ② 写在 tags 里的 `charN：` / `[charN±]`(由 [splitCodexCharacters] 拆分)。
 ///
-/// 拆角色卡**只对 NAI 做**:Anima / Krea 没有角色分离这回事,给它们拆出来的卡
-/// 会被模块剥离层当场收走,白忙一场还让人以为丢了东西 —— 那两家一律整段
-/// (含各角色段)折叠进主提示词。
-///
-/// 主提示词分过区([asSection] 或已有分区)时,公共部分不折叠,自成一格
-/// (格子名是词条标题,见 GenerateNotifier.addEntrySections)。
+/// 拆角色卡只对 NAI 做:Anima / Krea 无角色分离,整段(含各角色段)进一个分区。
 ({int added, int dropped}) codexAddToPrompt(
   WidgetRef ref,
   CodexEntry e, {
-  bool asSection = false,
+  bool artist = false,
 }) {
   final gen = ref.read(generateProvider);
   final isNai = providerOfModel(gen.params.model) == GenProvider.nai;
-  final section = asSection || gen.sections.isNotEmpty;
-  void put(String content) => section
-      ? _codexSectionInto(ref, e, content)
-      : _codexFoldInto(ref, e, content, gen);
 
-  // 非 NAI:整条(公共 + 角色段)一起进主提示词,一个字不丢
+  // 非 NAI:整条(公共 + 角色段)一起进分区
   if (!isNai) {
-    put(e.fullText);
+    _codexSectionInto(ref, e, e.fullText, artist: artist);
     return (added: 0, dropped: 0);
   }
 
@@ -101,8 +87,7 @@ Future<T?> _sheet<T>(BuildContext context, Widget child) =>
       ? e.tags
       : (hasChars ? split!.base : e.tags);
 
-  // 公共部分为空(全站 401 条 tags 就是空的)时不折叠 —— 否则插进去一个空组。
-  put(base);
+  _codexSectionInto(ref, e, base, artist: artist);
 
   if (!hasChars) return (added: 0, dropped: 0);
   final added = ref.read(generateProvider.notifier).addCharactersFilled([
@@ -116,43 +101,23 @@ Future<T?> _sheet<T>(BuildContext context, Widget child) =>
   return (added: added, dropped: chars.length - added);
 }
 
-/// 一段内容自成一格(不折叠),格子名是词条标题,没标题叫「法典」。空段跳过。
-void _codexSectionInto(WidgetRef ref, CodexEntry e, String content) {
+/// 一段内容自成一格分区(不折叠),格子名是词条标题,没标题时画师串词典叫「画风」、
+/// 其余叫「法典」。空段跳过。
+void _codexSectionInto(
+  WidgetRef ref,
+  CodexEntry e,
+  String content, {
+  bool artist = false,
+}) {
   if (content.trim().isEmpty) return;
   ref.read(generateProvider.notifier).addEntrySections([
     TagEntry(
       id: 'codex_${e.id}',
-      category: TagCategory.other,
+      category: artist ? TagCategory.artist : TagCategory.other,
       name: e.title,
       positive: content,
     ),
-  ], fallback: '法典');
-}
-
-/// 把一段内容作为**命名折叠组**追加进主提示词(复用灵感页同一条链路:草稿带回
-/// 既有禁用/折叠,定稿由 outputOf 导出,两者同写)。空段直接跳过。
-({int added, int dropped}) _codexFoldInto(
-  WidgetRef ref,
-  CodexEntry e,
-  String content,
-  GenerateState gen,
-) {
-  if (content.trim().isEmpty) return (added: 0, dropped: 0);
-  final entry = TagEntry(
-    id: 'codex_${e.id}',
-    category: TagCategory.other,
-    name: e.title,
-    positive: content,
-  );
-  final draft = appendTagPositivesFolded(
-    pickEditorText(gen.promptRaw, gen.prompt),
-    [entry],
-  );
-  final positive = outputOf(draft);
-  ref
-      .read(generateProvider.notifier)
-      .setPrompts(positive: positive, positiveRaw: draftOf(draft, positive));
-  return (added: 0, dropped: 0);
+  ], fallback: artist ? null : '法典');
 }
 
 // ---- 词条详情 ----
@@ -827,7 +792,11 @@ class _DetailSheetState extends ConsumerState<_DetailSheet>
       final undo = ref.read(uiPrefsProvider).inspirationReplace
           ? ref.read(canvasWorkspaceProvider.notifier).clearPositiveWithUndo()
           : null;
-      final r = codexAddToPrompt(ref, e);
+      final r = codexAddToPrompt(
+        ref,
+        e,
+        artist: widget.codex.type == CodexType.string,
+      );
       final shell = ref.read(shellIndexProvider.notifier);
       Navigator.pop(context);
       hintSnack(
@@ -866,23 +835,28 @@ class _DetailSheetState extends ConsumerState<_DetailSheet>
   /// 收藏开关。**图标自己就是反馈**,不弹 snack —— 翻词条时会连点很多下,
   /// 每下都弹一条反而糊住正在看的图。只有加不进去(满了)才出声。
   Widget _favButton(ColorScheme scheme, CodexEntry e) {
-    final on = ref
-        .watch(codexFavKeysProvider)
-        .contains(codexFavKey(widget.codex.id, e.id));
-    return FilledButton(
-      onPressed: () => _toggleFav(e),
-      // 只有图标色是动的,尺寸走 [_iconOnlyStyle](54 收到 44:那 10px 给了
-      // 「加入提示词」)
-      style: _iconOnlyStyle.merge(
-        FilledButton.styleFrom(
-          backgroundColor: scheme.surfaceContainerHighest,
-          foregroundColor: on ? scheme.primary : scheme.onSurfaceVariant,
-        ),
-      ),
-      child: Icon(
-        on ? Icons.star_rounded : Icons.star_outline_rounded,
-        size: 22,
-      ),
+    final key = codexFavKey(widget.codex.id, e.id);
+    return Consumer(
+      builder: (context, ref, _) {
+        final on = ref.watch(
+          codexFavKeysProvider.select((s) => s.contains(key)),
+        );
+        return FilledButton(
+          onPressed: () => _toggleFav(e),
+          // 只有图标色是动的,尺寸走 [_iconOnlyStyle](54 收到 44:那 10px 给了
+          // 「加入提示词」)
+          style: _iconOnlyStyle.merge(
+            FilledButton.styleFrom(
+              backgroundColor: scheme.surfaceContainerHighest,
+              foregroundColor: on ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+          ),
+          child: Icon(
+            on ? Icons.star_rounded : Icons.star_outline_rounded,
+            size: 22,
+          ),
+        );
+      },
     );
   }
 
@@ -998,6 +972,45 @@ class _CodexHeroImagesState extends ConsumerState<_CodexHeroImages>
   bool _teasing = false; // 首次示范进行中;用户一碰就作废
   bool _teaseScheduled = false;
   bool _showHint = false; // 首次的文字提示,跟着示范一起来一起走
+  late Animation<double> _dragOpacity;
+  late Animation<double> _behindOpacity;
+
+  static Animation<double> _makeDragOpacity(Animation<double> drag) =>
+      Animation.fromValueListenable(
+        drag,
+        transformer: (t) {
+          if (t == 0) return 1.0;
+          if (t > 0) return (1 - .45 * t).clamp(0.0, 1.0);
+          final fade = ((-t - .3) / .7).clamp(0.0, 1.0);
+          return (1 - fade).clamp(0.0, 1.0);
+        },
+      );
+
+  static Animation<double> _makeBehindOpacity(Animation<double> drag) =>
+      Animation.fromValueListenable(
+        drag,
+        transformer: (t) {
+          final f = t < 0 ? -t : 0.0;
+          final b = t > 0 ? t : 0.0;
+          return ((.55 + .45 * f) * (1 - b)).clamp(0.0, 1.0);
+        },
+      );
+
+  @override
+  void initState() {
+    super.initState();
+    _dragOpacity = _makeDragOpacity(widget.drag);
+    _behindOpacity = _makeBehindOpacity(widget.drag);
+  }
+
+  @override
+  void didUpdateWidget(_CodexHeroImages old) {
+    super.didUpdateWidget(old);
+    if (old.drag != widget.drag) {
+      _dragOpacity = _makeDragOpacity(widget.drag);
+      _behindOpacity = _makeBehindOpacity(widget.drag);
+    }
+  }
 
   @override
   void dispose() {
@@ -1156,7 +1169,10 @@ class _CodexHeroImagesState extends ConsumerState<_CodexHeroImages>
           child: AnimatedBuilder(
             animation: widget.drag,
             builder: (context, child) => _dragged(context, child!),
-            child: _topCard(n, scheme),
+            child: FadeTransition(
+              opacity: _dragOpacity,
+              child: _topCard(n, scheme),
+            ),
           ),
         ),
         if (widget.prev != null)
@@ -1240,18 +1256,14 @@ class _CodexHeroImagesState extends ConsumerState<_CodexHeroImages>
       // 差一点点都会在换人那一帧闪一下。
       return Transform.translate(
         offset: Offset(_peekDx * t, 0),
-        child: Transform.scale(
-          scale: 1 - .06 * t,
-          child: Opacity(opacity: 1 - .45 * t, child: child),
-        ),
+        child: Transform.scale(scale: 1 - .06 * t, child: child),
       );
     }
-    final fade = ((-t - .3) / .7).clamp(0.0, 1.0);
     return Transform.translate(
       offset: Offset(t * MediaQuery.sizeOf(context).width * _dragSpanRatio, 0),
       child: Transform.rotate(
         angle: t * .05, // 甩出去时微微歪一下,像真被拨走
-        child: Opacity(opacity: 1 - fade, child: child),
+        child: child,
       ),
     );
   }
@@ -1269,13 +1281,13 @@ class _CodexHeroImagesState extends ConsumerState<_CodexHeroImages>
         if (opacity <= .01) return const SizedBox.shrink();
         return Transform.translate(
           offset: Offset(_peekDx * (1 - f), 0),
-          child: Transform.scale(
-            scale: .94 + .06 * f,
-            child: Opacity(opacity: opacity, child: child),
-          ),
+          child: Transform.scale(scale: .94 + .06 * f, child: child),
         );
       },
-      child: _cardSurface(elevation: .35, child: _preview(e, scheme)),
+      child: FadeTransition(
+        opacity: _behindOpacity,
+        child: _cardSurface(elevation: .35, child: _preview(e, scheme)),
+      ),
     );
   }
 

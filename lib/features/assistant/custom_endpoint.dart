@@ -337,10 +337,11 @@ class CustomEndpoint {
       name.trim().isNotEmpty ? name.trim() : providerLabel;
 
   /// 地址认得出是哪家就写那家,认不出写主机名。
-  String get providerLabel =>
-      endpointPresetOf(format, baseUrl)?.label ??
-      Uri.tryParse(effectiveBase)?.host ??
-      effectiveBase;
+  String get providerLabel {
+    if (endpointPresetOf(format, baseUrl) case final p?) return p.label;
+    final host = Uri.tryParse(effectiveBase)?.host ?? '';
+    return host.isNotEmpty ? host : effectiveBase;
+  }
 
   String get effectiveBase {
     if (format == AgentApiFormat.vertex) {
@@ -362,17 +363,27 @@ class CustomEndpoint {
     return withSlash.replaceAll('{model}', model.trim());
   }
 
-  /// 完整的对话接口地址(非流式)。流式地址各家不同,见 `llm/` 下的实现。
+  /// 尝试解析完整的对话接口地址(非流式);地址非法时返回 null。
   /// Vertex 按模型、项目、区域拼(见 [vertexChatUri])。
-  Uri get chatUri => format == AgentApiFormat.vertex
-      ? vertexChatUri(
-          model: model,
-          // 快速模式只有 API Key 有
-          project: vertexProject,
-          location: vertexLocation,
-          stream: false,
-        )
-      : Uri.parse('$effectiveBase$effectivePath');
+  Uri? get tryChatUri {
+    if (format != AgentApiFormat.vertex) {
+      return Uri.tryParse('$effectiveBase$effectivePath');
+    }
+    try {
+      return vertexChatUri(
+        model: model,
+        // 快速模式只有 API Key 有
+        project: vertexProject,
+        location: vertexLocation,
+        stream: false,
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// 完整的对话接口地址(非流式)。流式地址各家不同,见 `llm/` 下的实现。
+  Uri get chatUri => tryChatUri ?? Uri();
 
   /// 填全了才能用。缺一样就发不出去,列表里置灰。
   bool get usable => hasCredential && model.trim().isNotEmpty;
@@ -535,6 +546,7 @@ String formatHeaderLines(Map<String, String> headers) =>
 final customEndpointsProvider =
     AsyncNotifierProvider<CustomEndpointsNotifier, List<CustomEndpoint>>(
       CustomEndpointsNotifier.new,
+      retry: (_, _) => null,
     );
 
 class CustomEndpointsNotifier extends AsyncNotifier<List<CustomEndpoint>> {
@@ -544,61 +556,68 @@ class CustomEndpointsNotifier extends AsyncNotifier<List<CustomEndpoint>> {
   FlutterSecureStorage get _storage => ref.read(secureStorageProvider);
 
   var _seq = 0;
+  Future<void> _opChain = Future.value();
 
   String newId() => 'ep${DateTime.now().microsecondsSinceEpoch}_${_seq++}';
 
   @override
   Future<List<CustomEndpoint>> build() async {
+    final raw = await _storage.read(key: _key);
+    if (raw == null || raw.isEmpty) return const [];
     try {
-      final raw = await _storage.read(key: _key);
-      if (raw == null || raw.isEmpty) return const [];
       final j = jsonDecode(raw);
       if (j is! List) return const [];
       return [for (final e in j) ?CustomEndpoint.fromJson(e)];
-    } catch (_) {
-      // Keystore 还没就绪 / 读坏了 —— 按「没存过」处理,不崩。
+    } on FormatException {
       return const [];
     }
   }
 
-  Future<void> _save(List<CustomEndpoint> next) async {
-    state = AsyncData(next);
-    try {
+  Future<void> _enqueue(
+    List<CustomEndpoint> Function(List<CustomEndpoint> current) mutate,
+  ) {
+    final op = _opChain.catchError((Object _, StackTrace _) {}).then((_) async {
+      if (state.isLoading || state.hasError) {
+        await future;
+      }
+      final current = state.requireValue;
+      final next = mutate(current);
+      if (identical(next, current)) return;
       await _storage.write(
         key: _key,
         value: jsonEncode([for (final e in next) e.toJson()]),
       );
-    } catch (_) {
-      // 写不进去只影响下次冷启动,这一程照常能用
-    }
+      state = AsyncData(next);
+    });
+    _opChain = op.catchError((Object _, StackTrace _) {});
+    return op;
   }
 
   /// 新增或就地替换(按 id)。
-  Future<void> put(CustomEndpoint e) async {
-    final list = [...state.value ?? const <CustomEndpoint>[]];
+  Future<void> put(CustomEndpoint e) => _enqueue((current) {
+    final list = [...current];
     final i = list.indexWhere((x) => x.id == e.id);
     if (i < 0) {
       list.add(e);
     } else {
       list[i] = e;
     }
-    await _save(list);
-  }
+    return list;
+  });
 
-  Future<void> remove(String id) async {
-    final list = [
-      for (final e in state.value ?? const <CustomEndpoint>[])
+  Future<void> remove(String id) => _enqueue(
+    (current) => [
+      for (final e in current)
         if (e.id != id) e,
-    ];
-    await _save(list);
-  }
+    ],
+  );
 
   /// [to] 按 `onReorderItem` 语义,已经是移除 [from] 之后的位置。
-  Future<void> reorder(int from, int to) async {
-    final list = [...state.value ?? const <CustomEndpoint>[]];
-    if (from == to || from < 0 || from >= list.length) return;
-    if (to < 0 || to >= list.length) return;
+  Future<void> reorder(int from, int to) => _enqueue((current) {
+    if (from == to || from < 0 || from >= current.length) return current;
+    if (to < 0 || to >= current.length) return current;
+    final list = [...current];
     list.insert(to, list.removeAt(from));
-    await _save(list);
-  }
+    return list;
+  });
 }

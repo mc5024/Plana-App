@@ -19,8 +19,11 @@ final anlasProvider = AsyncNotifierProvider<AnlasNotifier, NaiSubscription?>(
 );
 
 class AnlasNotifier extends AsyncNotifier<NaiSubscription?> {
+  var _gen = 0;
+
   @override
   Future<NaiSubscription?> build() async {
+    ++_gen;
     // await 依赖(而非取 .value):懒加载 storage 首读期间 .value 是 null,
     // 会先空跑一轮返回 null、再等重建,首帧点数/Opus 状态平白慢一拍。
     final mode = await ref.watch(authModeProvider.future);
@@ -61,15 +64,21 @@ class AnlasNotifier extends AsyncNotifier<NaiSubscription?> {
   /// 免费图的费用胶囊闪现 20 Anlas 再变回免费。
   /// 例外是手里本来就没数:没有值可丢,置 loading 顶栏那格才转得起来。
   Future<void> refresh() async {
+    final gen = ++_gen;
     final blank = state.asData?.value == null && !state.isLoading;
     try {
-      final mode = ref.read(authModeProvider).value;
+      final mode = await ref.read(authModeProvider.future);
+      if (gen != _gen) return;
+      String? keyId;
+      String? keyEndpoint;
       final NaiSubscription? next;
       if (mode == AuthMode.bot) {
         // bot 线顶栏报的是钱包余额,扣费处都走这里刷新,钱包一并拉
-        unawaited(ref.read(walletSummaryProvider.notifier).refresh());
+        unawaited(
+          ref.read(walletSummaryProvider.notifier).refresh().catchError((_) {}),
+        );
         final base = await ref.read(backendBaseProvider.future);
-        if (base.isEmpty) return;
+        if (base.isEmpty || gen != _gen) return;
         if (blank) state = const AsyncLoading();
         final res = await ref.read(backendClientProvider).getAnlas();
         next = (
@@ -82,17 +91,25 @@ class AnlasNotifier extends AsyncNotifier<NaiSubscription?> {
         );
       } else {
         final key = await ref.read(primaryNaiKeyProvider.future);
-        if (key == null || key.token.isEmpty) return;
+        if (key == null || key.token.isEmpty || gen != _gen) return;
+        keyId = key.id;
+        keyEndpoint = key.endpoint;
         if (blank) state = const AsyncLoading();
         next = await ref
             .read(naiClientProvider(key.endpoint))
             .subscription(key.token);
       }
+      if (gen != _gen) return;
+      if (ref.read(authModeProvider).value != mode) return;
+      if (mode != AuthMode.bot) {
+        final curKey = ref.read(primaryNaiKeyProvider).asData?.value;
+        if (curKey?.id != keyId || curKey?.endpoint != keyEndpoint) return;
+      }
       state = AsyncData(next);
     } catch (_) {
       // 拉失败保留旧值(旧行为会把显示清掉,更糟);本来就没数的退回「没数」,
       // 不然顶栏那格会一直转下去。
-      if (blank) state = const AsyncData(null);
+      if (gen == _gen && blank) state = const AsyncData(null);
     }
   }
 }
@@ -137,11 +154,13 @@ class NaiQuotaNotifier extends AsyncNotifier<NaiQuota?> {
   /// 主动刷新(弹层打开 / 点刷新 / 生成后):**静默**拉新,理由同
   /// [AnlasNotifier.refresh] —— 置 loading 会让读数先闪没再回来。
   Future<void> refresh() async {
-    if (ref.read(authModeProvider).value != AuthMode.bot) return;
-    final session = await ref.read(botSessionProvider.future);
-    if (session == null) return;
-    final next = await _fetch(session.sessionId);
-    if (next != null) state = AsyncData(next); // 拉失败保留旧值
+    try {
+      if (ref.read(authModeProvider).value != AuthMode.bot) return;
+      final session = await ref.read(botSessionProvider.future);
+      if (session == null) return;
+      final next = await _fetch(session.sessionId);
+      if (next != null) state = AsyncData(next); // 拉失败保留旧值
+    } catch (_) {}
   }
 
   /// 拨中转开关,成功后只改本地那两项(回执就是开关的最新状态)。失败抛出。
@@ -194,9 +213,9 @@ class WalletSummaryNotifier extends AsyncNotifier<WalletSummary?> {
 
   /// 静默拉新(生成后 / 弹层打开):不置 loading,拉失败保留旧值。
   Future<void> refresh() async {
-    final session = await ref.read(botSessionProvider.future);
-    if (session == null) return;
     try {
+      final session = await ref.read(botSessionProvider.future);
+      if (session == null) return;
       final next = await ref
           .read(backendClientProvider)
           .wallet(session.sessionId, limit: 0);

@@ -50,12 +50,14 @@ class ImageGenSpec {
     if (j is! Map) return null;
     final prompt = j['prompt'];
     if (prompt is! String) return null;
+    final rawCount = j['count'];
+    final count = rawCount is num && rawCount.isFinite ? rawCount.toInt() : 1;
     return ImageGenSpec(
       prompt: prompt,
       attached: j['attached'] == true,
-      size: j['size'] as String? ?? '',
-      aspect: j['aspect'] as String? ?? '',
-      count: ((j['count'] as num?)?.toInt() ?? 1).clamp(1, kMaxImageCount),
+      size: j['size'] is String ? j['size'] as String : '',
+      aspect: j['aspect'] is String ? j['aspect'] as String : '',
+      count: count.clamp(1, kMaxImageCount),
     );
   }
 }

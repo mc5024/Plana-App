@@ -118,10 +118,15 @@ class _ResolutionSheetState extends ConsumerState<_ResolutionSheet> {
     return null;
   }
 
-  void _setCustom(int w, int h) => setState(() {
-    customW = w.clamp(kMinDim, kMaxDim);
-    customH = h.clamp(kMinDim, kMaxDim);
-  });
+  void _setCustom(int w, int h) {
+    final nw = w.clamp(kMinDim, kMaxDim);
+    final nh = h.clamp(kMinDim, kMaxDim);
+    if (nw == customW && nh == customH) return;
+    setState(() {
+      customW = nw;
+      customH = nh;
+    });
+  }
 
   /// 存下当前自定义尺寸并跳到它;已有同尺寸预设就直接跳过去。
   void _save() {
@@ -679,7 +684,82 @@ class _ResCanvasPainter extends CustomPainter {
     );
   }
 
-  /// w×h=pixels 的等像素线,离散成虚线路径(与 web buildHyperbolaPath 同构)。
+  static double? _cachedSide;
+  static Path? _freeSolid;
+  static Path? _freeDashed;
+  static Path? _maxSolid;
+  static Path? _maxDashed;
+
+  static void _ensureHyperbolas(double s) {
+    if (_cachedSide == s &&
+        _freeSolid != null &&
+        _freeDashed != null &&
+        _maxSolid != null &&
+        _maxDashed != null) {
+      return;
+    }
+    _cachedSide = s;
+    final free = _buildHyperbolaPaths(s, kFreePixelThreshold, 3, 3);
+    final max = _buildHyperbolaPaths(s, kMaxTotalPixels, 4, 3);
+    _freeSolid = free.$1;
+    _freeDashed = free.$2;
+    _maxSolid = max.$1;
+    _maxDashed = max.$2;
+  }
+
+  /// w×h=pixels 的等像素线,同时按折线长度直接生成实线与虚线路径。
+  static (Path, Path) _buildHyperbolaPaths(
+    double s,
+    int pixels,
+    double on,
+    double off,
+  ) {
+    final solid = Path();
+    final dashed = Path();
+    final pts = <Offset>[];
+    for (
+      double xpx = kResSnapStep.toDouble();
+      xpx <= _axisMax;
+      xpx += kResSnapStep
+    ) {
+      final ypx = pixels / xpx;
+      if (ypx > _axisMax) continue;
+      pts.add(Offset(xpx / _axisMax * s, ypx / _axisMax * s));
+    }
+    if (pts.isEmpty) return (solid, dashed);
+    solid.moveTo(pts.first.dx, pts.first.dy);
+    for (var i = 1; i < pts.length; i++) {
+      solid.lineTo(pts[i].dx, pts[i].dy);
+    }
+    final period = on + off;
+    var acc = 0.0;
+    for (var i = 1; i < pts.length; i++) {
+      final a = pts[i - 1];
+      final b = pts[i];
+      final segLen = (b - a).distance;
+      if (segLen <= 0) continue;
+      var pos = 0.0;
+      while (pos < segLen) {
+        final phase = acc % period;
+        final draw = phase < on;
+        final rem = draw ? (on - phase) : (period - phase);
+        final left = segLen - pos;
+        final step = rem < left ? rem : left;
+        if (draw && step > 0) {
+          final p0 = Offset.lerp(a, b, pos / segLen)!;
+          final p1 = Offset.lerp(a, b, (pos + step) / segLen)!;
+          dashed
+            ..moveTo(p0.dx, p0.dy)
+            ..lineTo(p1.dx, p1.dy);
+        }
+        pos += step;
+        acc += step;
+      }
+    }
+    return (solid, dashed);
+  }
+
+  /// w×h=pixels 的等像素线(缓存命中,拖动不重算)。
   void _hyperbola(
     Canvas canvas,
     double s,
@@ -688,43 +768,16 @@ class _ResCanvasPainter extends CustomPainter {
     double on,
     double off,
   ) {
-    final path = Path();
-    var started = false;
-    for (
-      double xpx = kResSnapStep.toDouble();
-      xpx <= _axisMax;
-      xpx += kResSnapStep
-    ) {
-      final ypx = pixels / xpx;
-      if (ypx > _axisMax) continue;
-      final cx = xpx / _axisMax * s;
-      final cy = ypx / _axisMax * s;
-      if (!started) {
-        path.moveTo(cx, cy);
-        started = true;
-      } else {
-        path.lineTo(cx, cy);
-      }
-    }
-    if (!started) return;
+    _ensureHyperbolas(s);
+    final isFree = pixels == kFreePixelThreshold;
+    final solid = isFree ? _freeSolid! : _maxSolid!;
+    final dashed = isFree ? _freeDashed! : _maxDashed!;
     final hit = isOnPixelLine(width, height, pixels);
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = hit ? 1.6 : 1
       ..color = color.withValues(alpha: hit ? .9 : .5);
-    canvas.drawPath(hit ? path : _dash(path, on, off), paint);
-  }
-
-  Path _dash(Path src, double on, double off) {
-    final out = Path();
-    for (final m in src.computeMetrics()) {
-      var dist = 0.0;
-      while (dist < m.length) {
-        out.addPath(m.extractPath(dist, dist + on), Offset.zero);
-        dist += on + off;
-      }
-    }
-    return out;
+    canvas.drawPath(hit ? solid : dashed, paint);
   }
 
   @override

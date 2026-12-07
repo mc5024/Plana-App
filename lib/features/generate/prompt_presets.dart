@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/store/atomic_file.dart';
 import '../../l10n/l10n.dart';
 import 'auto_text.dart' show userTextMarker;
 import 'models.dart' show isNai5Model, GenerateState;
@@ -261,11 +262,23 @@ class PromptPresetsNotifier extends AsyncNotifier<PromptPresetsState> {
     );
   }
 
-  Future<void> _write(PromptPresetsState s) async {
+  Future<void> _writing = Future.value();
+  PromptPresetsState? _pending;
+
+  Future<void> _write(PromptPresetsState s) {
     state = AsyncData(s);
+    _pending = s;
+    return _writing = _writing.then((_) => _flush());
+  }
+
+  Future<void> _flush() async {
+    final s = _pending;
+    if (s == null) return;
+    _pending = null;
     try {
       final f = await _file();
-      await f.writeAsString(
+      await writeStringAtomic(
+        f,
         jsonEncode({
           'custom': [
             for (final p in s.presets)
@@ -277,6 +290,11 @@ class PromptPresetsNotifier extends AsyncNotifier<PromptPresetsState> {
         }),
       );
     } catch (_) {} // 写失败只影响下次启动的恢复,忽略
+  }
+
+  Future<PromptPresetsState> _latestState() async {
+    final loaded = await future;
+    return state.value ?? loaded;
   }
 
   /// 当前画布换成这一档。每张画布各存一份,别的画布不跟着变。
@@ -297,7 +315,7 @@ class PromptPresetsNotifier extends AsyncNotifier<PromptPresetsState> {
   ///
   /// 索引按 `onReorderItem` 语义:[to] 已经按「移除 [from] 之后」调整过。
   Future<void> reorder(int from, int to) async {
-    final s = await future;
+    final s = await _latestState();
     if (from == to) return;
     if (from < 0 || from >= s.presets.length) return;
     if (to < 0 || to >= s.presets.length) return;
@@ -315,7 +333,7 @@ class PromptPresetsNotifier extends AsyncNotifier<PromptPresetsState> {
     String negative = '',
     bool suffixPositive = false,
   }) async {
-    final s = await future;
+    final s = await _latestState();
     final now = DateTime.now().millisecondsSinceEpoch;
     final p = PromptPreset(
       id: 'custom_$now', // web addPromptPreset 同款 id 形态
@@ -336,7 +354,7 @@ class PromptPresetsNotifier extends AsyncNotifier<PromptPresetsState> {
     String? negative,
     bool? suffixPositive,
   }) async {
-    final s = await future;
+    final s = await _latestState();
     final presets = [
       for (final p in s.presets)
         if (p.id == id && !p.isDefault)
@@ -355,7 +373,7 @@ class PromptPresetsNotifier extends AsyncNotifier<PromptPresetsState> {
   /// 仅自定义可删;用着它的画布按「无」算(web handleDeletePreset 同款,见
   /// [selectedPromptPresetId])。
   Future<void> remove(String id) async {
-    final s = await future;
+    final s = await _latestState();
     if (s.presets.any((p) => p.id == id && p.isDefault)) return;
     await _write(
       PromptPresetsState(presets: [...s.presets.where((p) => p.id != id)]),
@@ -373,7 +391,7 @@ class PromptPresetsNotifier extends AsyncNotifier<PromptPresetsState> {
     String? activeId,
   }) async {
     final canvasId = ref.read(canvasWorkspaceProvider).activeId;
-    final s = await future;
+    final s = await _latestState();
     final byId = {for (final p in s.presets) p.id: p};
     var n = 0;
     for (final p in incoming) {

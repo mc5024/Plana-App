@@ -9,6 +9,7 @@ import '../../core/auth/bot_session_store.dart';
 import '../../core/net/backend_client.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/friendly_error.dart';
 import '../generate/generate_state.dart';
 import '../generate/models.dart';
 import '../generate/widgets/common.dart' show InfoNote, hintSnack;
@@ -237,7 +238,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
         _loadingOnline = false;
         _onlineError = '$e';
       });
-      hintSnack(context, '$e', icon: Icons.cloud_off);
+      hintSnack(context, friendlyError(e), icon: Icons.cloud_off);
     }
   }
 
@@ -335,7 +336,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
       }
       hintSnack(context, '已移出我的库', icon: Icons.check);
     } catch (e) {
-      if (mounted) hintSnack(context, '$e');
+      if (mounted) hintSnack(context, friendlyError(e));
     } finally {
       if (mounted) setState(() => _busyName = null);
     }
@@ -359,7 +360,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
           .patch(item.name, favorited: true, favoriteCount: r.favoriteCount);
       hintSnack(context, '已加入我的库', icon: Icons.check);
     } catch (e) {
-      if (mounted) hintSnack(context, '$e');
+      if (mounted) hintSnack(context, friendlyError(e));
     } finally {
       if (mounted) setState(() => _busyName = null);
     }
@@ -427,13 +428,18 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
   /// 失败→刷新列表,卡片上会出现重试按钮。
   void _watchPush(String lrId) {
     if (_pushTimers.containsKey(lrId)) return;
+    var inFlight = false;
     _pushTimers[lrId] = Timer.periodic(const Duration(seconds: 3), (t) async {
+      if (inFlight) return;
+      inFlight = true;
       final ({bool ok, String status, String? error}) st;
       try {
         st = await ref.read(backendClientProvider).loraUploadStatus(lrId);
       } catch (_) {
+        inFlight = false;
         return; // 网络抖一下不算数,下一轮再问
       }
+      inFlight = false;
       if (!mounted || st.status == 'uploading' || st.status == 'pending') {
         return;
       }
@@ -485,7 +491,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
       if (!mounted) return;
       _watchPush(item.name);
     } catch (e) {
-      if (mounted) hintSnack(context, '$e');
+      if (mounted) hintSnack(context, friendlyError(e));
     } finally {
       if (mounted) setState(() => _busyName = null);
     }
@@ -526,7 +532,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
       );
       await _loadInstalled();
     } catch (e) {
-      if (mounted) hintSnack(context, '$e');
+      if (mounted) hintSnack(context, friendlyError(e));
     } finally {
       if (mounted) setState(() => _downloadingVid = null);
     }
@@ -539,9 +545,12 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
   void _watchInstall(int versionId) {
     if (_installTimers.containsKey(versionId)) return;
     var misses = 0;
+    var inFlight = false;
     _installTimers[versionId] = Timer.periodic(const Duration(seconds: 1), (
       t,
     ) async {
+      if (inFlight) return;
+      inFlight = true;
       List<
         ({
           int versionId,
@@ -559,8 +568,10 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
       try {
         items = await ref.read(backendClientProvider).loraInstallProgress();
       } catch (_) {
+        inFlight = false;
         return; // 网络抖一下不算数,下一轮再问
       }
+      inFlight = false;
       if (!mounted) return;
       final hit = items.where((e) => e.versionId == versionId).firstOrNull;
       if (hit == null) {
@@ -574,7 +585,10 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
       }
       misses = 0;
       if (hit.state == 'running') {
-        setState(() => _installProgress[versionId] = hit);
+        final prev = _installProgress[versionId];
+        if (prev != hit) {
+          setState(() => _installProgress[versionId] = hit);
+        }
         return;
       }
       t.cancel();
@@ -614,19 +628,66 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
     Navigator.of(context).pop();
   }
 
-  bool _matchSearch(LoraCardInfo x) {
-    final q = _search.trim().toLowerCase();
+  static bool _matchSearchQuery(LoraCardInfo x, String q) {
     if (q.isEmpty) return true;
     return x.displayName.toLowerCase().contains(q) ||
         x.name.toLowerCase().contains(q) ||
-        x.triggerWords.join(' ').toLowerCase().contains(q);
+        x.triggerWords.any((w) => w.toLowerCase().contains(q));
+  }
+
+  List<LoraCardInfo>? _mineSource;
+  String _mineQuery = '';
+  List<LoraCardInfo> _mineCached = const [];
+
+  List<LoraCardInfo> _filteredMine(List<LoraCardInfo> all) {
+    final q = _search.trim().toLowerCase();
+    if (identical(_mineSource, all) && _mineQuery == q) return _mineCached;
+    _mineSource = all;
+    _mineQuery = q;
+    _mineCached = [
+      for (final x in all)
+        if (x.favorited && (q.isEmpty || _matchSearchQuery(x, q))) x,
+    ];
+    return _mineCached;
+  }
+
+  List<LoraCardInfo>? _commSource;
+  String _commQuery = '';
+  String _commCatCached = '';
+  List<LoraCardInfo> _commCached = const [];
+
+  List<LoraCardInfo> _filteredCommunity(List<LoraCardInfo> all) {
+    final q = _search.trim().toLowerCase();
+    if (identical(_commSource, all) &&
+        _commQuery == q &&
+        _commCatCached == _commCat) {
+      return _commCached;
+    }
+    _commSource = all;
+    _commQuery = q;
+    _commCatCached = _commCat;
+    _commCached =
+        [
+            for (final x in all)
+              if (!x.isPrivate &&
+                  (_commCat == 'all' || x.type == _commCat) &&
+                  (q.isEmpty || _matchSearchQuery(x, q)))
+                x,
+          ]
+          // 人气(收藏人数)降序 → 使用次数降序(对齐 web)
+          ..sort(
+            (a, b) => b.favoriteCount != a.favoriteCount
+                ? b.favoriteCount - a.favoriteCount
+                : b.usageCount - a.usageCount,
+          );
+    return _commCached;
   }
 
   /// 未授权(provider 抛 need-bot)给人话,其余原样透出。
   static String? _errText(Object? e) {
     if (e == null) return null;
     if (e is StateError && e.message == 'need-bot') return '暂未开放';
-    return '$e';
+    return friendlyError(e);
   }
 
   @override
@@ -639,15 +700,6 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
     });
     final async = ref.watch(installedLorasProvider(_base));
     final all = async.value ?? const <LoraCardInfo>[];
-    final mine = [
-      for (final x in all)
-        if (x.favorited) x,
-    ];
-    // 私有条目(自己上传、只有自己拉得到)不进公共库,只留在「我的」
-    final community = [
-      for (final x in all)
-        if (!x.isPrivate) x,
-    ];
     // 有旧值就照常渲染,刷新只在标题栏转圈;首拉才整页 loading。
     // 刷新失败同理不掀桌 —— 手上这份还能用来挂载。
     final firstLoad = async.isLoading && !async.hasValue;
@@ -725,9 +777,9 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
             child: TabBarView(
               controller: _tab,
               children: [
-                _mineTab(mine, firstLoad: firstLoad, error: error),
+                _mineTab(all, firstLoad: firstLoad, error: error),
                 _stacksTab(async.hasValue ? all : null),
-                _communityTab(community, firstLoad: firstLoad, error: error),
+                _communityTab(all, firstLoad: firstLoad, error: error),
                 _onlineTab(),
               ],
             ),
@@ -840,28 +892,26 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
 
   // ---- 我的 ----
   Widget _mineTab(
-    List<LoraCardInfo> mine, {
+    List<LoraCardInfo> all, {
     required bool firstLoad,
     required String? error,
   }) {
-    final items = [
-      for (final x in mine)
-        if (_matchSearch(x)) x,
-    ];
     if (error != null) return _errorBody(error);
     if (firstLoad) return const CenteredLoading();
+    final items = _filteredMine(all);
+    final hasAnyMine = all.any((x) => x.favorited);
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(_kEdge, 4, _kEdge, 8),
-          child: _uploadEntry(),
+          child: _LoraUploadEntry(onStart: _startUpload),
         ),
         Expanded(
           child: items.isEmpty
               ? _emptyBody(
                   icon: Icons.smartphone,
-                  text: mine.isEmpty ? '我的库还是空的' : '没有匹配的 LoRA',
-                  action: mine.isEmpty
+                  text: !hasAnyMine ? '我的库还是空的' : '没有匹配的 LoRA',
+                  action: !hasAnyMine
                       ? TextButton(
                           onPressed: () => _tab.animateTo(_kTabOnline),
                           child: const Text('去在线下载 →'),
@@ -917,80 +967,6 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
                 ),
         ),
       ],
-    );
-  }
-
-  /// 上传入口。传输期间整条按钮变成进度条(从左往右填),不另占位置 ——
-  /// 传输跑在后台任务上,退出本页再回来也接得上进度。
-  Widget _uploadEntry() {
-    final scheme = context.scheme;
-    final job = ref.watch(loraUploadTaskProvider);
-    if (job == null) {
-      return OutlinedButton.icon(
-        onPressed: _startUpload,
-        icon: const Icon(Icons.upload_file, size: 18),
-        label: const Text('上传我的 LoRA(.safetensors)'),
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size.fromHeight(_kUploadBarHeight),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      );
-    }
-    // 100% 之后还要等服务端算完整份文件的 SHA 才回执,那段没进度可报:
-    // 条填满不动,换个转圈告诉用户还没完
-    final pct = job.pct;
-    final verifying = job.phase != LoraUploadPhase.sending;
-    return Container(
-      height: _kUploadBarHeight,
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: scheme.primary.withValues(alpha: .5)),
-      ),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          FractionallySizedBox(
-            alignment: Alignment.centerLeft,
-            widthFactor: (pct / 100).clamp(0.0, 1.0),
-            heightFactor: 1,
-            child: ColoredBox(color: scheme.primary.withValues(alpha: .22)),
-          ),
-          Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (verifying)
-                  SizedBox(
-                    width: 15,
-                    height: 15,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: scheme.primary,
-                    ),
-                  )
-                else
-                  Icon(Icons.upload_file, size: 18, color: scheme.primary),
-                const SizedBox(width: 8),
-                Text(
-                  switch (job.phase) {
-                    LoraUploadPhase.sending => '上传中 $pct%,可以返回继续出图',
-                    LoraUploadPhase.verifying => '校验中…',
-                    LoraUploadPhase.pushing => '推送机房中…',
-                  },
-                  style: context.texts.labelLarge!.copyWith(
-                    color: scheme.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -1117,18 +1093,8 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
   }) {
     if (error != null) return _errorBody(error);
     if (firstLoad) return const CenteredLoading();
-    final items =
-        [
-            for (final x in all)
-              if ((_commCat == 'all' || x.type == _commCat) && _matchSearch(x))
-                x,
-          ]
-          // 人气(收藏人数)降序 → 使用次数降序(对齐 web)
-          ..sort(
-            (a, b) => b.favoriteCount != a.favoriteCount
-                ? b.favoriteCount - a.favoriteCount
-                : b.usageCount - a.usageCount,
-          );
+    final items = _filteredCommunity(all);
+    final hasAnyCommunity = all.any((x) => !x.isPrivate);
     return Column(
       children: [
         _catChips(_commCat, (k) => setState(() => _commCat = k)),
@@ -1136,7 +1102,7 @@ class _LoraManagerPageState extends ConsumerState<LoraManagerPage>
           child: items.isEmpty
               ? _emptyBody(
                   icon: Icons.dns_outlined,
-                  text: all.isEmpty ? '机房里还没有 LoRA' : '没有匹配的 LoRA',
+                  text: !hasAnyCommunity ? '机房里还没有 LoRA' : '没有匹配的 LoRA',
                 )
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(_kEdge, 4, _kEdge, 16),
@@ -2251,6 +2217,86 @@ class _DescSection extends StatelessWidget {
             style: context.texts.bodySmall!.copyWith(height: 1.5),
           ),
       ],
+    );
+  }
+}
+
+/// 上传入口独立监听上传进度，避免每涨 1% 重建整个 LoRA 管理器列表。
+class _LoraUploadEntry extends ConsumerWidget {
+  const _LoraUploadEntry({required this.onStart});
+
+  final VoidCallback onStart;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = context.scheme;
+    final job = ref.watch(loraUploadTaskProvider);
+    if (job == null) {
+      return OutlinedButton.icon(
+        onPressed: onStart,
+        icon: const Icon(Icons.upload_file, size: 18),
+        label: const Text('上传我的 LoRA(.safetensors)'),
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size.fromHeight(_kUploadBarHeight),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      );
+    }
+    // 100% 之后还要等服务端算完整份文件的 SHA 才回执,那段没进度可报:
+    // 条填满不动,换个转圈告诉用户还没完
+    final pct = job.pct;
+    final verifying = job.phase != LoraUploadPhase.sending;
+    return Container(
+      height: _kUploadBarHeight,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: scheme.primary.withValues(alpha: .5)),
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          FractionallySizedBox(
+            alignment: Alignment.centerLeft,
+            widthFactor: (pct / 100).clamp(0.0, 1.0),
+            heightFactor: 1,
+            child: ColoredBox(color: scheme.primary.withValues(alpha: .22)),
+          ),
+          Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (verifying)
+                  SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: scheme.primary,
+                    ),
+                  )
+                else
+                  Icon(Icons.upload_file, size: 18, color: scheme.primary),
+                const SizedBox(width: 8),
+                Text(
+                  switch (job.phase) {
+                    LoraUploadPhase.sending => '上传中 $pct%,可以返回继续出图',
+                    LoraUploadPhase.verifying => '校验中…',
+                    LoraUploadPhase.pushing => '推送机房中…',
+                  },
+                  style: context.texts.labelLarge!.copyWith(
+                    color: scheme.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

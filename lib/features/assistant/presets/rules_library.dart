@@ -5,6 +5,8 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -162,19 +164,31 @@ final rulesLibraryProvider =
 
 class RulesLibraryNotifier extends AsyncNotifier<RulesLibrary> {
   var _idSeq = 0;
+  Future<void> _writeChain = Future.value();
+
+  File get _file => ref.read(appStoresProvider).rulesFile;
 
   @override
   Future<RulesLibrary> build() async {
     final prefs = ref.read(prefsStoreProvider);
+    final file = _file;
     try {
+      if (await file.exists()) {
+        final j = await _readJsonFileInIsolate(file.path);
+        return RulesLibrary.fromJson(j);
+      }
       final raw = await prefs.read(key: _key);
       if (raw != null && raw.isNotEmpty) {
-        return RulesLibrary.fromJson(jsonDecode(raw));
+        final j = await _decodeJsonStringInIsolate(raw);
+        final lib = RulesLibrary.fromJson(j);
+        await _writeJsonAtomicInIsolate(file.path, lib.toJson());
+        await prefs.delete(key: _key);
+        return lib;
       }
-      // 上一版每个模型存一份无名规则:迁成「导入的 NAI 5 规则」这样的预设,并且照旧在用
+      // 上一版每个模型存一份无名规则:迁成预设并移出 settings.json
       final legacy = await prefs.read(key: _legacyKey);
       if (legacy == null || legacy.isEmpty) return const RulesLibrary();
-      final j = jsonDecode(legacy);
+      final j = await _decodeJsonStringInIsolate(legacy);
       final presets = <RulesPreset>[];
       final active = <RulesFamily, String>{};
       for (final f in RulesFamily.values) {
@@ -196,7 +210,7 @@ class RulesLibraryNotifier extends AsyncNotifier<RulesLibrary> {
         active[f] = id;
       }
       final lib = RulesLibrary(presets: presets, active: active);
-      await _write(lib);
+      await _writeJsonAtomicInIsolate(file.path, lib.toJson());
       await prefs.delete(key: _legacyKey);
       return lib;
     } catch (_) {
@@ -204,8 +218,6 @@ class RulesLibraryNotifier extends AsyncNotifier<RulesLibrary> {
       return const RulesLibrary();
     }
   }
-
-  RulesLibrary get _lib => state.value ?? const RulesLibrary();
 
   /// 加一份预设,返回它的 id。
   Future<String> add({
@@ -215,10 +227,10 @@ class RulesLibraryNotifier extends AsyncNotifier<RulesLibrary> {
     required List<PresetRule> rules,
   }) async {
     final id = 'r${DateTime.now().microsecondsSinceEpoch}-${_idSeq++}';
-    await _save(
-      RulesLibrary(
+    await _mutate(
+      (lib) => RulesLibrary(
         presets: [
-          ..._lib.presets,
+          ...lib.presets,
           RulesPreset(
             id: id,
             name: name,
@@ -227,7 +239,7 @@ class RulesLibraryNotifier extends AsyncNotifier<RulesLibrary> {
             rules: List.unmodifiable(rules),
           ),
         ],
-        active: _lib.active,
+        active: lib.active,
       ),
     );
     return id;
@@ -241,10 +253,10 @@ class RulesLibraryNotifier extends AsyncNotifier<RulesLibrary> {
     required String author,
     required Set<RulesFamily> models,
     required List<PresetRule> rules,
-  }) => _save(
-    RulesLibrary(
+  }) => _mutate(
+    (lib) => RulesLibrary(
       presets: [
-        for (final p in _lib.presets)
+        for (final p in lib.presets)
           p.id == id
               ? RulesPreset(
                   id: id,
@@ -255,38 +267,61 @@ class RulesLibraryNotifier extends AsyncNotifier<RulesLibrary> {
                 )
               : p,
       ],
-      active: {..._lib.active}
+      active: {...lib.active}
         ..removeWhere((f, v) => v == id && !models.contains(f)),
     ),
   );
 
   /// 删一份预设。正在用它的模型回落默认规则。
-  Future<void> remove(String id) => _save(
-    RulesLibrary(
+  Future<void> remove(String id) => _mutate(
+    (lib) => RulesLibrary(
       presets: [
-        for (final p in _lib.presets)
+        for (final p in lib.presets)
           if (p.id != id) p,
       ],
-      active: {..._lib.active}..removeWhere((_, v) => v == id),
+      active: {...lib.active}..removeWhere((_, v) => v == id),
     ),
   );
 
   /// 让 [f] 用 [id] 这份。传默认规则的 id 就是回到默认。
-  Future<void> use(RulesFamily f, String id) => _save(
-    RulesLibrary(
-      presets: _lib.presets,
+  Future<void> use(RulesFamily f, String id) => _mutate(
+    (lib) => RulesLibrary(
+      presets: lib.presets,
       active: id.startsWith('default')
-          ? ({..._lib.active}..remove(f))
-          : {..._lib.active, f: id},
+          ? ({...lib.active}..remove(f))
+          : {...lib.active, f: id},
     ),
   );
 
-  Future<void> _save(RulesLibrary next) async {
-    state = AsyncData(next);
-    await _write(next);
+  Future<void> _mutate(RulesLibrary Function(RulesLibrary current) nextOf) async {
+    await future;
+    final op = _writeChain
+        .catchError((Object _, StackTrace _) {})
+        .then((_) async {
+          final next = nextOf(state.value ?? const RulesLibrary());
+          await _writeJsonAtomicInIsolate(_file.path, next.toJson());
+          state = AsyncData(next);
+        });
+    _writeChain = op.catchError((Object _, StackTrace _) {});
+    return op;
   }
+}
 
-  Future<void> _write(RulesLibrary lib) => ref
-      .read(prefsStoreProvider)
-      .write(key: _key, value: jsonEncode(lib.toJson()));
+Future<Object?> _decodeJsonStringInIsolate(String raw) =>
+    Isolate.run(() => jsonDecode(raw));
+
+Future<Object?> _readJsonFileInIsolate(String path) =>
+    Isolate.run(() => jsonDecode(File(path).readAsStringSync()));
+
+Future<void> _writeJsonAtomicInIsolate(
+  String path,
+  Map<String, dynamic> payload,
+) => Isolate.run(() => _writeJsonAtomicSync(path, payload));
+
+void _writeJsonAtomicSync(String path, Map<String, dynamic> payload) {
+  final target = File(path);
+  target.parent.createSync(recursive: true);
+  final tmp = File('$path.tmp')
+    ..writeAsStringSync(jsonEncode(payload), flush: true);
+  tmp.renameSync(path);
 }

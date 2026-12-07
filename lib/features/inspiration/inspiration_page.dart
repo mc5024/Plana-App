@@ -16,7 +16,6 @@ import '../../core/ui/pinch_columns.dart';
 import '../../core/ui/responsive_grid.dart';
 import '../../core/ui/scroll_memory.dart';
 import '../../core/ui/selection_bar.dart';
-import '../editor/editor_models.dart' show draftOf, outputOf, pickEditorText;
 import '../generate/canvas_state.dart';
 import '../generate/gen_modules.dart';
 import '../generate/generate_state.dart';
@@ -180,12 +179,13 @@ class _InspirationPageState extends ConsumerState<InspirationPage>
     void Function()? onUndo,
   }) async {
     // 写进的是此刻的当前画布,提示条里的「套用」也按它回写
+    final cat = _cat;
     final canvasId = ref.read(canvasWorkspaceProvider).activeId;
-    await ref.read(tagLibraryProvider.notifier).markUsed(_cat, [
+    await ref.read(tagLibraryProvider.notifier).markUsed(cat, [
       for (final e in used) e.id,
     ]);
     // 公共画师串使用计数上报(fire-and-forget)
-    if (_cat == TagCategory.artist) {
+    if (cat == TagCategory.artist) {
       final session = ref.read(botSessionProvider).value;
       if (session != null) {
         final client = ref.read(backendClientProvider);
@@ -196,8 +196,10 @@ class _InspirationPageState extends ConsumerState<InspirationPage>
         }
       }
     }
-    setState(() => _sel.clear());
     if (!mounted) return;
+    if (_cat == cat) {
+      setState(() => _sel.clear());
+    }
     hintSnack(
       context,
       message,
@@ -206,8 +208,8 @@ class _InspirationPageState extends ConsumerState<InspirationPage>
       onAction: onUndo,
     );
     ref.read(shellIndexProvider.notifier).select(kTabCreate);
-    // 画风带推荐参数、且对得上当前模型的,弹窗问套不套
-    if (_cat == TagCategory.artist) {
+    // 画风带推荐参数、且对得上目标画布模型的,弹窗问套不套
+    if (cat == TagCategory.artist) {
       await offerStyleRecipe(context, ref, used, canvasId: canvasId);
     }
   }
@@ -246,8 +248,7 @@ class _InspirationPageState extends ConsumerState<InspirationPage>
     );
   }
 
-  /// 角色「主提示词」/ 画风/场景/其他「确认选择」:正负向拼进主提示词。
-  /// 主提示词分过区时,每个条目自成一格、不折叠(同提示词卡头的「灵感库」)。
+  /// 非角色分类(或角色模块不可见时的角色)确认选择:每个条目各自新建分区,不折叠。
   ///
   /// 「清除并添加」开着时先清空正向和分区(负面照旧追加),再走同一条链路;
   /// 提示条带撤销,整份放回清空前。
@@ -260,27 +261,7 @@ class _InspirationPageState extends ConsumerState<InspirationPage>
     final message = undo == null
         ? context.l10n.addedToPrompt
         : context.l10n.replacedPrompt;
-    final gen = ref.read(generateProvider);
-    if (gen.sections.isNotEmpty) {
-      ref.read(generateProvider.notifier).addEntrySections(entries);
-      await _afterConfirm(entries, message, onUndo: undo);
-      return;
-    }
-    // 追加到编辑器原文草稿(带回既有的禁用/折叠),每个条目自成一个折叠组;
-    // 定稿由 outputOf 从草稿导出 —— 两者必须同时写,只写定稿的话草稿会被
-    // 判过期作废,这次加进去的折叠(以及用户原有的禁用词)就一起没了。
-    final draft = appendTagPositivesFolded(
-      pickEditorText(gen.promptRaw, gen.prompt),
-      entries,
-    );
-    final positive = outputOf(draft);
-    ref
-        .read(generateProvider.notifier)
-        .setPrompts(
-          positive: positive,
-          negative: appendTagNegatives(gen.negativePrompt, entries),
-          positiveRaw: draftOf(draft, positive),
-        );
+    ref.read(generateProvider.notifier).addEntrySections(entries);
     await _afterConfirm(entries, message, onUndo: undo);
   }
 
@@ -1637,9 +1618,8 @@ class _CategoryPageState extends ConsumerState<_CategoryPage>
     switch (action) {
       case 'edit':
         unawaited(
-          Navigator.of(
-            context,
-          ).push(sharedAxisRoute(TagEditorPage(cat: _cat, edit: e))),
+          Navigator.of(context)
+              .push(sharedAxisRoute(TagEditorPage(cat: _cat, edit: e))),
         );
       case 'detail':
         unawaited(showTagDetailSheet(context, e));
@@ -1882,10 +1862,7 @@ class _LetterRailState extends State<_LetterRail>
                           child: Transform.scale(
                             scale:
                                 .6 +
-                                .4 *
-                                    Motion.snappy.transform(
-                                      r.clamp(0.0, 1.0),
-                                    ),
+                                .4 * Motion.snappy.transform(r.clamp(0.0, 1.0)),
                             alignment: Alignment.centerRight,
                             child: _LetterBubble(
                               widget.letters[active],

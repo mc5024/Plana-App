@@ -21,11 +21,13 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/ui/app_modals.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/friendly_error.dart';
 import '../../core/util/haptics.dart';
 import '../generate/widgets/common.dart'
     show
@@ -40,7 +42,8 @@ import 'agent_model.dart'
         assistantModelPrefProvider,
         assistantModelProvider,
         customEndpointIdOf,
-        customModelKey;
+        customModelKey,
+        imageChoiceKeyOf;
 import 'custom_endpoint.dart';
 import 'llm/http_provider.dart' show llmProviderFor;
 import 'vertex.dart';
@@ -108,7 +111,14 @@ class _EndpointsPageState extends ConsumerState<EndpointsPage> {
       confirmLabel: context.l10n.delete,
     );
     if (!ok || !mounted) return;
-    await ref.read(customEndpointsProvider.notifier).remove(e.id);
+    try {
+      await ref.read(customEndpointsProvider.notifier).remove(e.id);
+    } catch (err) {
+      if (mounted) {
+        hintSnack(context, friendlyError(err), icon: Icons.error_outline);
+      }
+      return;
+    }
     if (!mounted) return;
     Haptics.medium();
     if (_open == e.id) {
@@ -116,6 +126,16 @@ class _EndpointsPageState extends ConsumerState<EndpointsPage> {
         _open = null;
         _dirty = false;
       });
+    }
+  }
+
+  Future<void> _reorder(int from, int to) async {
+    try {
+      await ref.read(customEndpointsProvider.notifier).reorder(from, to);
+    } catch (err) {
+      if (mounted) {
+        hintSnack(context, friendlyError(err), icon: Icons.error_outline);
+      }
     }
   }
 
@@ -130,8 +150,9 @@ class _EndpointsPageState extends ConsumerState<EndpointsPage> {
   Widget build(BuildContext context) {
     final list =
         ref.watch(customEndpointsProvider).value ?? const <CustomEndpoint>[];
+    final currentKey = ref.watch(assistantModelProvider)?.key ?? '';
     final current = customEndpointIdOf(
-      ref.watch(assistantModelProvider)?.key ?? '',
+      imageChoiceKeyOf(currentKey) ?? currentKey,
     );
     return PopScope(
       canPop: !_dirty,
@@ -148,8 +169,7 @@ class _EndpointsPageState extends ConsumerState<EndpointsPage> {
           proxyDecorator: dragProxy,
           onReorderStart: dragStartHaptic,
           onReorderEnd: dragEndHaptic,
-          onReorderItem: (from, to) =>
-              ref.read(customEndpointsProvider.notifier).reorder(from, to),
+          onReorderItem: (from, to) => unawaited(_reorder(from, to)),
           footer: _EndpointCard(
             title: context.l10n.addEndpoint,
             adding: true,
@@ -466,6 +486,11 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
   /// 正在拉列表的那一格:对话模型 false、出图模型 true;没在拉为 null。
   bool? _loadingModels;
   bool _testing = false;
+  bool _saving = false;
+  int _modelsSeq = 0;
+  int _testSeq = 0;
+  http.Client? _modelsClient;
+  http.Client? _testClient;
 
   /// 测试 / 校验的结果,显示在按钮上面。改了任何一格就清掉,免得留着过期的「连接正常」。
   ({bool ok, String text})? _result;
@@ -538,18 +563,33 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
     widget.onDirty(d);
   }
 
+  void _cancelRequests() {
+    _modelsSeq++;
+    _testSeq++;
+    _modelsClient?.close();
+    _modelsClient = null;
+    _testClient?.close();
+    _testClient = null;
+  }
+
   /// 文字变了就重建:实际请求地址、各格的后缀按钮、高级设置的摘要跟着刷新。
   /// 只挪光标、换焦点不算。
   void _onEdit() {
     final now = _texts();
     if (now == _snap) return;
     _snap = now;
-    setState(() => _result = null);
+    _cancelRequests();
+    setState(() {
+      _result = null;
+      _loadingModels = null;
+      _testing = false;
+    });
     _changed();
   }
 
   @override
   void dispose() {
+    _cancelRequests();
     for (final c in _fields) {
       c
         ..removeListener(_onEdit)
@@ -598,7 +638,12 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
     } else {
       final b = _base.text.trim();
       if (b.isEmpty) return context.l10n.pickServiceOrUrl;
-      if (!RegExp(r'^https?://', caseSensitive: false).hasMatch(b)) {
+      final uri = Uri.tryParse(b);
+      final scheme = uri?.scheme.toLowerCase();
+      if (uri == null ||
+          (scheme != 'http' && scheme != 'https') ||
+          uri.host.isEmpty ||
+          _draft().tryChatUri == null) {
         return context.l10n.urlMustHttp;
       }
       if (_key.text.trim().isEmpty) return context.l10n.noApiKeyYet;
@@ -621,10 +666,13 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
   void _pickPreset(EndpointPreset p) {
     if (p == _preset) return;
     Haptics.selection();
+    _cancelRequests();
     setState(() {
       _format = p.format;
       _customPicked = false;
       _result = null;
+      _loadingModels = null;
+      _testing = false;
     });
     if (p.format != AgentApiFormat.vertex) _base.text = p.base;
     _changed();
@@ -635,10 +683,13 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
   void _pickCustom() {
     Haptics.selection();
     final wasVertex = _vertex;
+    _cancelRequests();
     setState(() {
       if (wasVertex) _format = AgentApiFormat.openai;
       _customPicked = true;
       _result = null;
+      _loadingModels = null;
+      _testing = false;
     });
     if (_preset != null) _base.clear();
     if (wasVertex) _changed();
@@ -652,9 +703,12 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
     final official = _vertex
         ? _baseOfficialOrEmpty
         : (_preset?.official ?? false);
+    _cancelRequests();
     setState(() {
       _format = f;
       _result = null;
+      _loadingModels = null;
+      _testing = false;
     });
     if (official && f != AgentApiFormat.vertex) {
       _base.text = agentApiDefaultBase(f);
@@ -785,25 +839,31 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
 
   /// 拉模型列表多选。列表里勾掉的移出去,手填的(列表里没有的)留着。
   Future<void> _pickModels({bool image = false}) async {
+    if (_loadingModels != null) return;
     final miss = _missing(needModel: false);
     if (miss != null) return _fail(miss);
+    final seq = ++_modelsSeq;
+    _modelsClient?.close();
+    final client = _modelsClient = http.Client();
     setState(() {
       _loadingModels = image;
       _result = null;
     });
     List<String> listed;
     try {
-      listed = await llmProviderFor(_draft()).listModels();
+      listed = await llmProviderFor(_draft()).listModels(client: client);
     } catch (e) {
-      if (mounted) _fail('$e');
+      if (mounted && seq == _modelsSeq) _fail('$e');
       return;
     } finally {
-      if (mounted) setState(() => _loadingModels = null);
+      if (identical(_modelsClient, client)) _modelsClient = null;
+      client.close();
+      if (mounted && seq == _modelsSeq) setState(() => _loadingModels = null);
     }
-    if (!mounted) return;
+    if (!mounted || seq != _modelsSeq) return;
     final current = _listOf(image);
     final picked = await _showModelPicker(context, listed, current.toSet());
-    if (picked == null || !mounted) return;
+    if (picked == null || !mounted || seq != _modelsSeq) return;
     setState(() {
       _setList(image, [
         for (final m in current)
@@ -816,9 +876,13 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
   }
 
   Future<void> _test() async {
+    if (_testing) return;
     final miss = _missing();
     if (miss != null) return _fail(miss);
     FocusScope.of(context).unfocus();
+    final seq = ++_testSeq;
+    _testClient?.close();
+    final client = _testClient = http.Client();
     setState(() {
       _testing = true;
       _result = null;
@@ -833,12 +897,12 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
             .ping();
       } else if (draft.allModels.isEmpty) {
         final watch = Stopwatch()..start();
-        await llmProviderFor(draft).listModels();
+        await llmProviderFor(draft).listModels(client: client);
         took = watch.elapsed;
       } else {
-        took = await llmProviderFor(draft).ping();
+        took = await llmProviderFor(draft).ping(client: client);
       }
-      if (!mounted) return;
+      if (!mounted || seq != _testSeq) return;
       Haptics.selection();
       final secs = (took.inMilliseconds / 1000).toStringAsFixed(1);
       setState(
@@ -850,24 +914,37 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
         ),
       );
     } catch (e) {
-      if (mounted) _fail('$e');
+      if (mounted && seq == _testSeq) _fail('$e');
     } finally {
-      if (mounted) setState(() => _testing = false);
+      if (identical(_testClient, client)) _testClient = null;
+      client.close();
+      if (mounted && seq == _testSeq) setState(() => _testing = false);
     }
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     final miss = _missing();
     if (miss != null) return _fail(miss);
     FocusScope.of(context).unfocus();
+    setState(() {
+      _saving = true;
+      _result = null;
+    });
     final draft = _draft();
-    await ref.read(customEndpointsProvider.notifier).put(draft);
-    if (_src == null && draft.model.isNotEmpty) {
-      await ref
-          .read(assistantModelPrefProvider.notifier)
-          .set(customModelKey(draft.id, draft.model));
+    try {
+      await ref.read(customEndpointsProvider.notifier).put(draft);
+      if (_src == null && draft.model.isNotEmpty) {
+        await ref
+            .read(assistantModelPrefProvider.notifier)
+            .set(customModelKey(draft.id, draft.model));
+      }
+      if (mounted) widget.onSaved(draft);
+    } catch (e) {
+      if (mounted) _fail('$e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
-    if (mounted) widget.onSaved(draft);
   }
 
   @override
@@ -924,7 +1001,7 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
                   // 自定义地址下面写出实际请求的地址:贴了整条对话地址、少了 /v1 这类错
                   // 一眼看得出
                   if (_custom && _base.text.trim().isNotEmpty)
-                    _uriNote('${_draft().chatUri}'),
+                    if (_draft().tryChatUri case final uri?) _uriNote('$uri'),
                 ],
               ),
             ),
@@ -1057,7 +1134,15 @@ class _EndpointFormState extends ConsumerState<_EndpointForm> {
                       : Text(context.l10n.test),
                 ),
                 const SizedBox(width: 8),
-                FilledButton(onPressed: _save, child: Text(context.l10n.save)),
+                FilledButton(
+                  onPressed: _saving ? null : _save,
+                  child: _saving
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(context.l10n.save),
+                ),
               ],
             ),
           ),

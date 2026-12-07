@@ -38,6 +38,7 @@ class UiPrefs {
     this.cardAddSection = true,
     this.inspirationReplace = false,
     this.lastPages = const {},
+    this.collapsedAlbumGroups = const {},
   });
 
   /// 统计页的时间范围(`today` / `week` / `month` / `year`)。**统计页与平台页
@@ -105,6 +106,9 @@ class UiPrefs {
   /// 值是那一页的键(分类 webId,法典是 `codex`)。
   final Map<String, String> lastPages;
 
+  /// 相册首页处于折叠状态的分组 id(空串代表未分组段)。
+  final Set<String> collapsedAlbumGroups;
+
   UiPrefs copyWith({
     String? statsRange,
     int? toolsTab,
@@ -126,6 +130,7 @@ class UiPrefs {
     bool? cardAddSection,
     bool? inspirationReplace,
     Map<String, String>? lastPages,
+    Set<String>? collapsedAlbumGroups,
   }) => UiPrefs(
     statsRange: statsRange ?? this.statsRange,
     toolsTab: toolsTab ?? this.toolsTab,
@@ -151,6 +156,7 @@ class UiPrefs {
     cardAddSection: cardAddSection ?? this.cardAddSection,
     inspirationReplace: inspirationReplace ?? this.inspirationReplace,
     lastPages: lastPages ?? this.lastPages,
+    collapsedAlbumGroups: collapsedAlbumGroups ?? this.collapsedAlbumGroups,
   );
 
   Map<String, dynamic> toJson() => {
@@ -174,6 +180,7 @@ class UiPrefs {
     'cardAddSection': cardAddSection,
     'inspirationReplace': inspirationReplace,
     'lastPages': lastPages,
+    'collapsedAlbumGroups': collapsedAlbumGroups.toList(),
   };
 
   /// 每一项各自兜底:某一项是垃圾值不该连累其余项(整份丢掉的话,用户会看到
@@ -250,6 +257,11 @@ class UiPrefs {
         for (final e in m.entries)
           if (e.key is String && e.value is String)
             e.key as String: e.value as String,
+    },
+    collapsedAlbumGroups: {
+      if (j['collapsedAlbumGroups'] case final List l)
+        for (final v in l)
+          if (v is String) v,
     },
   );
 }

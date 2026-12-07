@@ -45,25 +45,43 @@ ResultImage? albumCoverOf(
   return items.where((r) => r.id == pinned).firstOrNull ?? items.firstOrNull;
 }
 
-/// 当前浏览范围里的图。只跟着结果列表 / 范围 / 相册变,换选中不重算,
-/// 列表对象保持不变(胶片条按对象缓存排布)。
-final _galleryScopeImagesProvider = Provider<List<ResultImage>>((ref) {
-  final results = ref.watch(galleryProvider.select((s) => s.results));
-  final scope = ref.watch(galleryBrowseAlbumProvider);
-  if (scope == null) return results;
-  final albums = ref.watch(albumsProvider);
-  return results.where((r) => albums.contains(scope, r.id)).toList();
-});
-
 /// 全量结果留在 galleryProvider；这里只派生浏览集合。
-final galleryViewProvider = Provider<GalleryState>((ref) {
-  final selectedId = ref.watch(galleryProvider.select((s) => s.selectedId));
-  final images = ref.watch(_galleryScopeImagesProvider);
-  final id = images.any((r) => r.id == selectedId)
-      ? selectedId
-      : images.firstOrNull?.id;
-  return GalleryState(results: images, selectedId: id);
-});
+/// 用单层 Notifier 直接订阅底层状态(并缓存范围列表对象,换选中时不重建列表,
+/// 供胶片条按对象缓存排布),避免多层派生 Provider 在全屏路由返回恢复订阅时
+/// 触发 Riverpod 的同步刷新冲突。
+final galleryViewProvider = NotifierProvider<GalleryViewNotifier, GalleryState>(
+  GalleryViewNotifier.new,
+);
+
+class GalleryViewNotifier extends Notifier<GalleryState> {
+  List<ResultImage>? _lastResults;
+  String? _lastScope;
+  AlbumsData? _lastAlbums;
+  List<ResultImage> _lastImages = const [];
+
+  @override
+  GalleryState build() {
+    final gallery = ref.watch(galleryProvider);
+    final albums = ref.watch(albumsProvider);
+    final browse = ref.watch(uiPrefsProvider.select((p) => p.galleryBrowseAlbum));
+    final scope = _scopeOf(albums, browse);
+    if (!identical(_lastResults, gallery.results) ||
+        _lastScope != scope ||
+        (scope != null && !identical(_lastAlbums, albums))) {
+      _lastResults = gallery.results;
+      _lastScope = scope;
+      _lastAlbums = albums;
+      _lastImages = scope == null
+          ? gallery.results
+          : gallery.results.where((r) => albums.contains(scope, r.id)).toList();
+    }
+    final images = _lastImages;
+    final id = images.any((r) => r.id == gallery.selectedId)
+        ? gallery.selectedId
+        : images.firstOrNull?.id;
+    return GalleryState(results: images, selectedId: id);
+  }
+}
 
 class GalleryResultPreview {
   const GalleryResultPreview(this.imageId, this.target);
@@ -122,7 +140,20 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
     }
   }
 
-  Future<String> create(String name) async {
+  void _validateGroupName(String name, {String? except}) {
+    if (name.isEmpty || name.characters.length > 40) {
+      throw StateError(l10nNow.albumGroupNameInvalid);
+    }
+    if (name == allPhotosName ||
+        name == favoritesName ||
+        name == trashName ||
+        name == l10nNow.ungroupedAlbums ||
+        state.groups.any((g) => g.id != except && g.name == name)) {
+      throw StateError(l10nNow.albumGroupNameExists);
+    }
+  }
+
+  Future<String> create(String name, {String? groupId}) async {
     name = name.trim();
     _validateName(name);
     final id = ref.read(appStoresProvider).albums.newId();
@@ -130,12 +161,16 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
       if (d.albums.any((a) => a.name == name)) {
         throw StateError(l10nNow.albumNameExists);
       }
+      if (groupId != null && d.group(groupId) == null) {
+        throw StateError(l10nNow.albumGroupDeleted);
+      }
       return d.copyWith(
         albums: [
           GalleryAlbum(
             id: id,
             name: name,
             createdAt: DateTime.now().millisecondsSinceEpoch,
+            groupId: groupId,
           ),
           ...d.albums,
         ],
@@ -143,6 +178,104 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
     });
     return id;
   }
+
+  Future<String> createGroup(String name) async {
+    name = name.trim();
+    _validateGroupName(name);
+    final id = 'grp_${ref.read(appStoresProvider).albums.newId()}';
+    await _edit((d) {
+      if (d.groups.any((g) => g.name == name)) {
+        throw StateError(l10nNow.albumGroupNameExists);
+      }
+      return d.copyWith(
+        groups: [
+          AlbumGroup(
+            id: id,
+            name: name,
+            createdAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+          ...d.groups,
+        ],
+      );
+    });
+    return id;
+  }
+
+  Future<void> renameGroup(String id, String name) async {
+    name = name.trim();
+    _validateGroupName(name, except: id);
+    await _edit((d) {
+      if (d.group(id) == null) throw StateError(l10nNow.albumGroupDeleted);
+      if (d.groups.any((g) => g.id != id && g.name == name)) {
+        throw StateError(l10nNow.albumGroupNameExists);
+      }
+      return d.copyWith(
+        groups: [
+          for (final g in d.groups) g.id == id ? g.copyWith(name: name) : g,
+        ],
+      );
+    });
+  }
+
+  Future<void> deleteGroup(String id) async {
+    await _edit((d) => d.deleteGroup(id));
+    if (!ref.mounted) return;
+    final collapsed = ref.read(uiPrefsProvider).collapsedAlbumGroups;
+    if (collapsed.contains(id)) {
+      ref
+          .read(uiPrefsProvider.notifier)
+          .patch(
+            (p) => p.copyWith(
+              collapsedAlbumGroups: {...p.collapsedAlbumGroups}..remove(id),
+            ),
+          );
+    }
+  }
+
+  Future<int> setAlbumsGroup(Set<String> albumIds, String? groupId) async {
+    var changed = 0;
+    await _edit((d) {
+      if (groupId != null && d.group(groupId) == null) {
+        throw StateError(l10nNow.albumGroupDeleted);
+      }
+      changed = d.albums
+          .where((a) => albumIds.contains(a.id) && a.groupId != groupId)
+          .length;
+      return d.setAlbumsGroup(albumIds, groupId);
+    });
+    return changed;
+  }
+
+  Future<void> reorderGroups(List<String> order) =>
+      _edit((d) => d.reorderGroups(order));
+
+  Future<void> reorderWithGroups(
+    List<String> order,
+    Map<String, String?> groupByAlbum,
+  ) => _edit((d) {
+    var next = d;
+    if (groupByAlbum.isNotEmpty) {
+      final changed = d.albums.any(
+        (a) =>
+            groupByAlbum.containsKey(a.id) && a.groupId != groupByAlbum[a.id],
+      );
+      if (changed) {
+        next = next.copyWith(
+          albums: [
+            for (final a in next.albums)
+              if (groupByAlbum.containsKey(a.id))
+                a.copyWith(
+                  groupId: groupByAlbum[a.id],
+                  clearGroup: groupByAlbum[a.id] == null,
+                )
+              else
+                a,
+          ],
+        );
+      }
+    }
+    return next.reorder(order);
+  });
 
   Future<void> rename(String id, String name) async {
     if (id == favoritesId) {
@@ -287,6 +420,12 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
     ref.read(galleryResultPreviewProvider.notifier).clear();
     ref
         .read(uiPrefsProvider.notifier)
-        .patch((p) => p.copyWith(galleryBrowseAlbum: '', gallerySaveAlbum: ''));
+        .patch(
+          (p) => p.copyWith(
+            galleryBrowseAlbum: '',
+            gallerySaveAlbum: '',
+            collapsedAlbumGroups: const {},
+          ),
+        );
   }
 }

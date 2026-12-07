@@ -70,6 +70,18 @@ void main() {
       PrefsStore.migrateKeys.length - 1,
       reason: '已存在的键应被跳过,不再读 secure storage',
     );
+
+    // 完成迁移后再次冷启动:全部键记入标记,不再读 secure storage
+    var thirdReads = 0;
+    await PrefsStore.open(
+      root,
+      legacyRead: (_) async {
+        thirdReads++;
+        return null;
+      },
+      legacyDelete: (_) async {},
+    );
+    expect(thirdReads, 0, reason: '迁移完成后冷启动不应再查 secure storage');
   });
 
   test('某一项读不出来(Keystore 故障)不连累其余项', () async {

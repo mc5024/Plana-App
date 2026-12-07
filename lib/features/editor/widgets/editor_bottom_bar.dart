@@ -127,6 +127,7 @@ class EditorBottomBar extends ConsumerWidget {
     required this.chipMode,
     required this.trayOpen,
     this.mergeTop = false,
+    this.hideTopEdge = false,
     required this.onToggleTray,
     required this.onInsertFavorite,
   });
@@ -140,6 +141,9 @@ class EditorBottomBar extends ConsumerWidget {
 
   /// 上方紧贴补全条时去掉顶边分隔线、用同行距衔接,合开时连成三行。
   final bool mergeTop;
+
+  /// 上方紧贴同底色精简栏时隐藏底栏顶边发丝线(收藏托盘展开时仍由托盘自描顶边)。
+  final bool hideTopEdge;
 
   final VoidCallback onToggleTray;
 
@@ -164,13 +168,17 @@ class EditorBottomBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = context.scheme;
-    final st = ref.watch(editorProvider);
+    final (activePositive, canUndo) = ref.watch(
+      editorProvider.select((s) => (s.activePositive, s.canUndo)),
+    );
     final notifier = ref.read(editorProvider.notifier);
     final favs = ref.watch(tagFavoritesProvider);
 
     // 浮卡样式下仅在无补全且托盘关闭时描底栏顶边;托盘展开时由托盘自身描顶边,
     // 紧贴补全条(mergeTop)时两侧皆不描线,让补全与收藏连成同一块面板。
-    final barEdge = !mergeTop && !trayOpen ? context.skin.edge : null;
+    final barEdge = !mergeTop && !hideTopEdge && !trayOpen
+        ? context.skin.edge
+        : null;
     return DecoratedBox(
       position: DecorationPosition.foreground,
       decoration: barEdge == null
@@ -248,7 +256,7 @@ class EditorBottomBar extends ConsumerWidget {
                   children: [
                     Expanded(
                       child: _PosNegToggle(
-                        positive: st.activePositive,
+                        positive: activePositive,
                         onChanged: notifier.setActivePositive,
                       ),
                     ),
@@ -288,7 +296,7 @@ class EditorBottomBar extends ConsumerWidget {
                                 child: _GroupAction(
                                   icon: Icons.undo,
                                   label: context.l10n.undo,
-                                  enabled: st.canUndo,
+                                  enabled: canUndo,
                                   onTap: notifier.undo,
                                 ),
                               ),

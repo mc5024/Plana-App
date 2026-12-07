@@ -101,12 +101,17 @@ Future<Uint8List> ensurePng(Uint8List src) async {
     } catch (_) {} // 有损 / 动图之类 webpToPng 解不了的,走下面通用那条
   }
   final codec = await ui.instantiateImageCodec(src);
-  final frame = await codec.getNextFrame();
-  final img = frame.image;
-  final data = await img.toByteData(format: ui.ImageByteFormat.png);
-  img.dispose();
-  if (data == null) throw StateError('PNG 编码失败');
-  return data.buffer.asUint8List();
+  ui.Image? img;
+  try {
+    final frame = await codec.getNextFrame();
+    img = frame.image;
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    if (data == null) throw StateError('PNG 编码失败');
+    return data.buffer.asUint8List();
+  } finally {
+    img?.dispose();
+    codec.dispose();
+  }
 }
 
 /// img2img 目标分辨率(与 web `setImg2imgWithAutoRes` 一致):
@@ -142,39 +147,42 @@ Future<Uint8List> coverResizePng(
     (w, h) => _oversample * math.max(targetW / w, targetH / h),
   );
   final img = d.image;
+  ui.Picture? picture;
+  ui.Image? out;
+  try {
+    final iw = d.w.toDouble();
+    final ih = d.h.toDouble();
+    final tw = targetW.toDouble();
+    final th = targetH.toDouble();
+    final scale = math.max(tw / iw, th / ih); // cover
+    final sw = iw * scale;
+    final sh = ih * scale;
+    final dx = (tw - sw) / 2;
+    final dy = (th - sh) / 2;
 
-  final iw = d.w.toDouble();
-  final ih = d.h.toDouble();
-  final tw = targetW.toDouble();
-  final th = targetH.toDouble();
-  final scale = math.max(tw / iw, th / ih); // cover
-  final sw = iw * scale;
-  final sh = ih * scale;
-  final dx = (tw - sw) / 2;
-  final dy = (th - sh) / 2;
-
-  final recorder = ui.PictureRecorder();
-  final canvas = ui.Canvas(recorder, ui.Rect.fromLTWH(0, 0, tw, th));
-  if (!keepAlpha) {
-    canvas.drawRect(
-      ui.Rect.fromLTWH(0, 0, tw, th),
-      ui.Paint()..color = const ui.Color(0xFF000000),
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder, ui.Rect.fromLTWH(0, 0, tw, th));
+    if (!keepAlpha) {
+      canvas.drawRect(
+        ui.Rect.fromLTWH(0, 0, tw, th),
+        ui.Paint()..color = const ui.Color(0xFF000000),
+      );
+    }
+    canvas.drawImageRect(
+      img,
+      _fullRect(img),
+      ui.Rect.fromLTWH(dx, dy, sw, sh),
+      ui.Paint()..filterQuality = ui.FilterQuality.high,
     );
+    picture = recorder.endRecording();
+    out = await picture.toImage(targetW, targetH);
+    final data = await out.toByteData(format: ui.ImageByteFormat.png);
+    return data!.buffer.asUint8List();
+  } finally {
+    out?.dispose();
+    picture?.dispose();
+    img.dispose();
   }
-  canvas.drawImageRect(
-    img,
-    _fullRect(img),
-    ui.Rect.fromLTWH(dx, dy, sw, sh),
-    ui.Paint()..filterQuality = ui.FilterQuality.high,
-  );
-  final picture = recorder.endRecording();
-  final out = await picture.toImage(targetW, targetH);
-  final data = await out.toByteData(format: ui.ImageByteFormat.png);
-
-  img.dispose();
-  out.dispose();
-  picture.dispose();
-  return data!.buffer.asUint8List();
 }
 
 ui.Rect _fullRect(ui.Image i) =>
@@ -195,42 +203,46 @@ Future<({Uint8List bytes, bool jpeg})> makeThumb(Uint8List src) async {
   );
   final d = await _decodeScaled(src, (w, h) => _oversample * fit(w, h));
   final image = d.image;
-
-  final iw = d.w, ih = d.h;
-  final scale = fit(iw, ih);
-  final tw = math.max(1, (iw * scale).round());
-  final th = math.max(1, (ih * scale).round());
-
-  final recorder = ui.PictureRecorder();
-  final canvas = ui.Canvas(
-    recorder,
-    ui.Rect.fromLTWH(0, 0, tw.toDouble(), th.toDouble()),
-  );
-  canvas.drawImageRect(
-    image,
-    _fullRect(image),
-    ui.Rect.fromLTWH(0, 0, tw.toDouble(), th.toDouble()),
-    ui.Paint()..filterQuality = ui.FilterQuality.high,
-  );
-  final picture = recorder.endRecording();
-  final out = await picture.toImage(tw, th);
+  ui.Picture? picture;
+  ui.Image? out;
   try {
+    final iw = d.w, ih = d.h;
+    final scale = fit(iw, ih);
+    final tw = math.max(1, (iw * scale).round());
+    final th = math.max(1, (ih * scale).round());
+
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(
+      recorder,
+      ui.Rect.fromLTWH(0, 0, tw.toDouble(), th.toDouble()),
+    );
+    canvas.drawImageRect(
+      image,
+      _fullRect(image),
+      ui.Rect.fromLTWH(0, 0, tw.toDouble(), th.toDouble()),
+      ui.Paint()..filterQuality = ui.FilterQuality.high,
+    );
+    picture = recorder.endRecording();
+    out = await picture.toImage(tw, th);
+
     final raw = (await out.toByteData(format: ui.ImageByteFormat.rawRgba))!;
     final rgba = raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes);
-    if (!rgbaHasAlpha(rgba)) {
-      return (bytes: await compute(_thumbJpg, (rgba, tw, th)), jpeg: true);
-    }
+    final transfer = TransferableTypedData.fromList([rgba]);
+    final jpg = await compute(_thumbJpgIfOpaque, (transfer, tw, th));
+    if (jpg != null) return (bytes: jpg, jpeg: true);
     final png = (await out.toByteData(format: ui.ImageByteFormat.png))!;
     return (bytes: png.buffer.asUint8List(), jpeg: false);
   } finally {
+    out?.dispose();
+    picture?.dispose();
     image.dispose();
-    out.dispose();
-    picture.dispose();
   }
 }
 
-Uint8List _thumbJpg((Uint8List, int, int) arg) {
-  final (rgba, w, h) = arg;
+Uint8List? _thumbJpgIfOpaque((TransferableTypedData, int, int) arg) {
+  final (data, w, h) = arg;
+  final rgba = data.materialize().asUint8List();
+  if (rgbaHasAlpha(rgba)) return null;
   final image = img.Image.fromBytes(
     width: w,
     height: h,
@@ -257,8 +269,9 @@ Future<Uint8List> styleRefResizeJpg(
 
 Uint8List _styleRefResizeJpg((Uint8List, int, int) arg) {
   final (src, maxDim, quality) = arg;
-  final decoded = img.decodeImage(src);
-  if (decoded == null) throw StateError('图片解码失败');
+  final raw = img.decodeImage(src);
+  if (raw == null) throw StateError('图片解码失败');
+  final decoded = img.bakeOrientation(raw);
   final longest = math.max(decoded.width, decoded.height);
   final scaled = longest > maxDim
       ? img.copyResize(
@@ -318,41 +331,44 @@ Future<Uint8List> crResizePng(Uint8List src) async {
     return _oversample * math.min(c.w / w, c.h / h);
   });
   final img = d.image;
+  ui.Picture? picture;
+  ui.Image? out;
+  try {
+    final iw = d.w.toDouble();
+    final ih = d.h.toDouble();
+    final size = cr45CanvasSize(d.w, d.h);
+    final cw = size.w;
+    final ch = size.h;
 
-  final iw = d.w.toDouble();
-  final ih = d.h.toDouble();
-  final size = cr45CanvasSize(d.w, d.h);
-  final cw = size.w;
-  final ch = size.h;
+    final twd = cw.toDouble();
+    final thd = ch.toDouble();
+    final scale = math.min(twd / iw, thd / ih); // contain
+    final sw = iw * scale;
+    final sh = ih * scale;
+    final dx = (twd - sw) / 2;
+    final dy = (thd - sh) / 2;
 
-  final twd = cw.toDouble();
-  final thd = ch.toDouble();
-  final scale = math.min(twd / iw, thd / ih); // contain
-  final sw = iw * scale;
-  final sh = ih * scale;
-  final dx = (twd - sw) / 2;
-  final dy = (thd - sh) / 2;
-
-  final recorder = ui.PictureRecorder();
-  final canvas = ui.Canvas(recorder, ui.Rect.fromLTWH(0, 0, twd, thd));
-  canvas.drawRect(
-    ui.Rect.fromLTWH(0, 0, twd, thd),
-    ui.Paint()..color = const ui.Color(0xFF000000),
-  );
-  canvas.drawImageRect(
-    img,
-    _fullRect(img),
-    ui.Rect.fromLTWH(dx, dy, sw, sh),
-    ui.Paint()..filterQuality = ui.FilterQuality.high,
-  );
-  final picture = recorder.endRecording();
-  final out = await picture.toImage(cw, ch);
-  final data = await out.toByteData(format: ui.ImageByteFormat.png);
-
-  img.dispose();
-  out.dispose();
-  picture.dispose();
-  return data!.buffer.asUint8List();
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder, ui.Rect.fromLTWH(0, 0, twd, thd));
+    canvas.drawRect(
+      ui.Rect.fromLTWH(0, 0, twd, thd),
+      ui.Paint()..color = const ui.Color(0xFF000000),
+    );
+    canvas.drawImageRect(
+      img,
+      _fullRect(img),
+      ui.Rect.fromLTWH(dx, dy, sw, sh),
+      ui.Paint()..filterQuality = ui.FilterQuality.high,
+    );
+    picture = recorder.endRecording();
+    out = await picture.toImage(cw, ch);
+    final data = await out.toByteData(format: ui.ImageByteFormat.png);
+    return data!.buffer.asUint8List();
+  } finally {
+    out?.dispose();
+    picture?.dispose();
+    img.dispose();
+  }
 }
 
 /// V5 精确参考官方 97 档分辨率桶表 (宽, 高)。
@@ -538,13 +554,14 @@ Future<Uint8List> crBucketResizePng(Uint8List src) async {
       ui.Paint()..filterQuality = ui.FilterQuality.high,
     );
     final picture = recorder.endRecording();
-    final out = await picture.toImage(bw, bh);
+    ui.Image? out;
     try {
+      out = await picture.toImage(bw, bh);
       final data = await out.toByteData(format: ui.ImageByteFormat.png);
       if (data == null) throw StateError('PNG 编码失败');
       return data.buffer.asUint8List();
     } finally {
-      out.dispose();
+      out?.dispose();
       picture.dispose();
     }
   } finally {
@@ -653,13 +670,20 @@ Future<Uint8List> shrinkForVibeEncode(
     if (raw == null) return src;
     final rgba = raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes);
     if (!rgbaHasAlpha(rgba)) {
+      final w = finalImg.width;
+      final h = finalImg.height;
       final transfer = TransferableTypedData.fromList([rgba]);
-      return await compute(_encodeRgbaJpg, (
-        transfer,
-        finalImg.width,
-        finalImg.height,
-        92,
-      ));
+      out?.dispose();
+      out = null;
+      decoded.dispose();
+      decoded = null;
+      codec.dispose();
+      codec = null;
+      descriptor.dispose();
+      descriptor = null;
+      buffer.dispose();
+      buffer = null;
+      return await compute(_encodeRgbaJpg, (transfer, w, h, 92));
     }
     final png = await finalImg.toByteData(format: ui.ImageByteFormat.png);
     if (png == null) return src;

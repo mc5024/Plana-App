@@ -57,42 +57,51 @@ class _CharLibraryPageState extends ConsumerState<CharLibraryPage> {
     return null;
   }
 
+  final Set<String> _adding = <String>{};
+
   Future<void> _toggle(CharRefEntry e) async {
+    if (_adding.contains(e.id)) return;
     final activeId = _activeItemId(e);
     if (activeId != null) {
       ref.read(generateProvider.notifier).removeCharRef(activeId);
       setState(() {});
       return;
     }
-    final bytes = await _lib.loadImageBytes(e);
-    if (!mounted) return;
-    if (bytes == null) {
-      hintSnack(context, context.l10n.cantReadRef, icon: Icons.error_outline);
-      return;
+    _adding.add(e.id);
+    try {
+      final bytes = await _lib.loadImageBytes(e);
+      if (!mounted) return;
+      if (_activeItemId(e) != null) return;
+      if (bytes == null) {
+        hintSnack(context, context.l10n.cantReadRef, icon: Icons.error_outline);
+        return;
+      }
+      Haptics.selection();
+      final stBefore = ref.read(generateProvider);
+      final hadVibes = stBefore.enabledVibes > 0;
+      final inpaintBlocked =
+          stBefore.inpaint != null &&
+          !crSupportsInpainting(stBefore.params.model);
+      ref
+          .read(generateProvider.notifier)
+          .addCharRef(image: bytes, name: e.name, imageHash: e.id);
+      if (inpaintBlocked) {
+        hintSnack(
+          context,
+          context.l10n.charRefIgnoredInpaint,
+          icon: Icons.block,
+        );
+      } else if (hadVibes) {
+        hintSnack(
+          context,
+          context.l10n.refMutexVibePaused,
+          icon: Icons.swap_horiz,
+        );
+      }
+      setState(() {});
+    } finally {
+      _adding.remove(e.id);
     }
-    Haptics.selection();
-    final stBefore = ref.read(generateProvider);
-    final hadVibes = stBefore.enabledVibes > 0;
-    final inpaintBlocked =
-        stBefore.inpaint != null &&
-        !crSupportsInpainting(stBefore.params.model);
-    ref
-        .read(generateProvider.notifier)
-        .addCharRef(image: bytes, name: e.name, imageHash: e.id);
-    if (inpaintBlocked) {
-      hintSnack(
-        context,
-        context.l10n.charRefIgnoredInpaint,
-        icon: Icons.block,
-      );
-    } else if (hadVibes) {
-      hintSnack(
-        context,
-        context.l10n.refMutexVibePaused,
-        icon: Icons.swap_horiz,
-      );
-    }
-    setState(() {});
   }
 
   // ---- 底部批量操作(作用于已勾选 = 已加入生成的库条目)----
@@ -219,7 +228,7 @@ class _CharLibraryPageState extends ConsumerState<CharLibraryPage> {
   // ---- 导入(右上角 +)----
 
   Future<void> _importImages() async {
-    final files = await pickImageFiles(context);
+    final files = await pickImageFiles(context, max: 30);
     if (files.isEmpty || !mounted) return;
     setState(() => _busy = true);
     var n = 0;

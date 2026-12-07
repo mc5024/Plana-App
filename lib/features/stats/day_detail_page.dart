@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/net/backend_client.dart';
 import '../../core/store/app_stores.dart';
+import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
 import '../generate/models.dart' show modelName;
 import 'key_ledger.dart';
@@ -54,20 +55,78 @@ class DayDetailPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final slivers = bot ? _botSlivers(context, ref) : _keySlivers(context, ref);
     return Scaffold(
       appBar: AppBar(
         title: Text('$label · ${bot ? mode.botTitle : mode.title}'),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
-        children: bot ? _botBody(context, ref) : _keyBody(context, ref),
+      body: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
+            sliver: SliverMainAxisGroup(slivers: slivers),
+          ),
+        ],
       ),
     );
   }
 
+  /// 带卡片底色与浮卡发丝边的懒加载 Sliver 卡片，外观与 [StatsCard] 对齐。
+  Widget _sliverCard(
+    BuildContext context, {
+    required String title,
+    int itemCount = 0,
+    NullableIndexedWidgetBuilder? itemBuilder,
+    Widget? placeholder,
+    Widget? footer,
+  }) {
+    final edge = context.skin.edge;
+    final inner = SliverPadding(
+      padding: const EdgeInsets.all(14),
+      sliver: SliverMainAxisGroup(
+        slivers: [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Text(
+                title,
+                style: context.texts.bodyMedium!.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+          if (placeholder != null)
+            SliverToBoxAdapter(child: placeholder)
+          else if (itemBuilder != null)
+            SliverList.builder(itemCount: itemCount, itemBuilder: itemBuilder),
+          if (footer != null) SliverToBoxAdapter(child: footer),
+        ],
+      ),
+    );
+    Widget card = DecoratedSliver(
+      decoration: BoxDecoration(
+        color: context.scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      sliver: inner,
+    );
+    if (edge != null) {
+      card = DecoratedSliver(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: edge),
+        ),
+        sliver: card,
+      );
+    }
+    return card;
+  }
+
   // ── Bot:服务端明细 ────────────────
 
-  List<Widget> _botBody(BuildContext context, WidgetRef ref) =>
+  List<Widget> _botSlivers(BuildContext context, WidgetRef ref) =>
       mode == DayDetailMode.points
       ? _botWallet(context, ref)
       : _botGens(context, ref);
@@ -80,7 +139,9 @@ class DayDetailPage extends ConsumerWidget {
     final loading = async.isLoading && w == null;
 
     if (!async.isLoading && w == null) {
-      return const [StatsCard(child: Text('当天的流水暂时查不到,稍后再试'))];
+      return const [
+        SliverToBoxAdapter(child: StatsCard(child: Text('当天的流水暂时查不到,稍后再试'))),
+      ];
     }
 
     // 扣款和入账分开合计:两件事,轧差没有意义(那是余额的事)
@@ -95,206 +156,183 @@ class DayDetailPage extends ConsumerWidget {
       }
     }
 
+    Widget? placeholder;
+    if (w == null) {
+      placeholder = Column(children: _skeletonRows(4));
+    } else if (w.items.isEmpty) {
+      placeholder = Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Text(
+          '当天没有钱包流水',
+          style: context.texts.bodySmall!.copyWith(color: scheme.outline),
+        ),
+      );
+    }
+
     return [
-      StatsCard(
-        child: Row(
-          children: [
-            Expanded(
-              child: StatTile(
-                icon: Icons.remove_circle_outline,
-                label: '当日扣款',
-                value: w == null ? null : fmtFen(charged, sign: false),
-                suffix: nCharge > 0 ? '$nCharge 笔' : null,
-                loading: loading,
+      SliverToBoxAdapter(
+        child: StatsCard(
+          child: Row(
+            children: [
+              Expanded(
+                child: StatTile(
+                  icon: Icons.remove_circle_outline,
+                  label: '当日扣款',
+                  value: w == null ? null : fmtFen(charged, sign: false),
+                  suffix: nCharge > 0 ? '$nCharge 笔' : null,
+                  loading: loading,
+                ),
               ),
-            ),
-            Expanded(
-              child: StatTile(
-                icon: Icons.add_circle_outline,
-                label: '当日入账',
-                value: w == null ? null : fmtFen(credited, sign: false),
-                suffix: nCredit > 0 ? '$nCredit 笔' : null,
-                loading: loading,
+              Expanded(
+                child: StatTile(
+                  icon: Icons.add_circle_outline,
+                  label: '当日入账',
+                  value: w == null ? null : fmtFen(credited, sign: false),
+                  suffix: nCredit > 0 ? '$nCredit 笔' : null,
+                  loading: loading,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
-      const SizedBox(height: 10),
-      StatsCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              '逐笔流水',
-              style: context.texts.bodyMedium!.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 2),
-            if (w == null)
-              ..._skeletonRows(4)
-            else if (w.items.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
+      const SliverToBoxAdapter(child: SizedBox(height: 10)),
+      _sliverCard(
+        context,
+        title: '逐笔流水',
+        placeholder: placeholder,
+        itemCount: w?.items.length ?? 0,
+        itemBuilder: (_, i) =>
+            WalletEntryRow(entry: w!.items[i], withDate: false),
+        // 翻页到上限还没到底(见 dayDetailsProvider):合计也只算了列出来的这些
+        footer: w?.nextCursor != null
+            ? Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 4),
                 child: Text(
-                  '当天没有钱包流水',
-                  style: context.texts.bodySmall!.copyWith(
+                  '当天流水较多,只列出了最近 ${fmtInt(w!.items.length)} 笔',
+                  style: context.texts.labelSmall!.copyWith(
                     color: scheme.outline,
                   ),
                 ),
               )
-            else ...[
-              for (final e in w.items)
-                WalletEntryRow(entry: e, withDate: false),
-              // 翻页到上限还没到底(见 dayDetailsProvider):合计也只算了列出来的这些
-              if (w.nextCursor != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4, bottom: 4),
-                  child: Text(
-                    '当天流水较多,只列出了最近 ${fmtInt(w.items.length)} 笔',
-                    style: context.texts.labelSmall!.copyWith(
-                      color: scheme.outline,
-                    ),
-                  ),
-                ),
-            ],
-          ],
-        ),
+            : null,
       ),
     ];
   }
 
   /// 当天的逐笔生成(`/api/user/stats/calls`):合计按逐笔现算。
   List<Widget> _botGens(BuildContext context, WidgetRef ref) {
+    final scheme = context.scheme;
     final callsAsync = ref.watch(dayCallsProvider(day));
     final calls = callsAsync.value;
     final loading = callsAsync.isLoading && calls == null;
 
+    Widget? placeholder;
+    if (loading && calls == null) {
+      placeholder = Column(children: _skeletonRows(4));
+    } else if (calls == null) {
+      placeholder = Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Text(
+          '当天的生成明细暂时查不到,稍后再试',
+          style: context.texts.bodySmall!.copyWith(color: scheme.outline),
+        ),
+      );
+    } else if (calls.isEmpty) {
+      placeholder = Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Text(
+          '该日无生成记录',
+          style: context.texts.bodySmall!.copyWith(color: scheme.outline),
+        ),
+      );
+    }
+
     return [
-      StatsCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: StatTile(
-                    icon: Icons.image_outlined,
-                    label: '当日生图',
-                    value: calls == null ? null : fmtInt(calls.length),
-                    loading: loading,
-                  ),
-                ),
-                Expanded(
-                  child: StatTile(
-                    icon: Icons.toll_outlined,
-                    label: '点数消耗',
-                    value: calls == null
-                        ? null
-                        : fmtInt(calls.fold(0, (s, c) => s + c.anlas)),
-                    loading: loading,
-                  ),
-                ),
-              ],
-            ),
-            if (calls != null) ...[
-              const CardDivider(),
+      SliverToBoxAdapter(
+        child: StatsCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               Row(
                 children: [
                   Expanded(
                     child: StatTile(
-                      icon: Icons.redeem_outlined,
-                      label: '免费张数',
-                      value: fmtInt(calls.where((c) => c.anlas == 0).length),
+                      icon: Icons.image_outlined,
+                      label: '当日生图',
+                      value: calls == null ? null : fmtInt(calls.length),
+                      loading: loading,
                     ),
                   ),
                   Expanded(
                     child: StatTile(
-                      icon: Icons.straighten,
-                      label: '平均步数',
-                      value: () {
-                        final ok = calls.where((c) => c.steps > 0).toList();
-                        return ok.isEmpty
-                            ? '—'
-                            : fmtInt(
-                                ok.fold(0, (s, c) => s + c.steps) / ok.length,
-                              );
-                      }(),
+                      icon: Icons.toll_outlined,
+                      label: '点数消耗',
+                      value: calls == null
+                          ? null
+                          : fmtInt(calls.fold(0, (s, c) => s + c.anlas)),
+                      loading: loading,
                     ),
                   ),
                 ],
               ),
+              if (calls != null) ...[
+                const CardDivider(),
+                Row(
+                  children: [
+                    Expanded(
+                      child: StatTile(
+                        icon: Icons.redeem_outlined,
+                        label: '免费张数',
+                        value: fmtInt(calls.where((c) => c.anlas == 0).length),
+                      ),
+                    ),
+                    Expanded(
+                      child: StatTile(
+                        icon: Icons.straighten,
+                        label: '平均步数',
+                        value: () {
+                          final ok = calls.where((c) => c.steps > 0).toList();
+                          return ok.isEmpty
+                              ? '—'
+                              : fmtInt(
+                                  ok.fold(0, (s, c) => s + c.steps) / ok.length,
+                                );
+                        }(),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ],
-          ],
-        ),
-      ),
-      const SizedBox(height: 10),
-      StatsCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              '逐笔生成',
-              style: context.texts.bodyMedium!.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 2),
-            ..._callRows(context, calls, callsAsync.isLoading),
-          ],
-        ),
-      ),
-    ];
-  }
-
-  /// 逐笔生成行:时间 · 分辨率 · 步数 · 模型 · 扣点/免费。
-  List<Widget> _callRows(
-    BuildContext context,
-    List<CallRecord>? calls,
-    bool loading,
-  ) {
-    final scheme = context.scheme;
-    if (loading && calls == null) return _skeletonRows(4);
-    if (calls == null) {
-      return [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Text(
-            '当天的生成明细暂时查不到,稍后再试',
-            style: context.texts.bodySmall!.copyWith(color: scheme.outline),
           ),
         ),
-      ];
-    }
-    if (calls.isEmpty) {
-      return [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Text(
-            '该日无生成记录',
-            style: context.texts.bodySmall!.copyWith(color: scheme.outline),
-          ),
-        ),
-      ];
-    }
-    return [
-      for (final c in calls)
-        LedgerRow(
-          icon: c.img2img ? Icons.brush_outlined : Icons.image_outlined,
-          title: c.hasParams
-              ? '${c.width}×${c.height}'
-                    '${c.steps > 0 ? ' · ${c.steps} 步' : ''}'
-                    '${c.img2img ? ' · 图生图' : ''}'
-                    '${c.charRefs > 0 ? ' · 角色参考×${c.charRefs}' : ''}'
-              : '生成',
-          sub: [
-            if (c.time != null) _hhmm(c.time!),
-            if (c.model.isNotEmpty) modelName(modelLabel(c.model)),
-          ].join(' · '),
-          trailing: c.anlas > 0 ? '-${fmtInt(c.anlas)} 点' : '免费',
-          trailingColor: c.anlas > 0 ? scheme.primary : scheme.tertiary,
-        ),
+      ),
+      const SliverToBoxAdapter(child: SizedBox(height: 10)),
+      _sliverCard(
+        context,
+        title: '逐笔生成',
+        placeholder: placeholder,
+        itemCount: calls?.length ?? 0,
+        itemBuilder: (_, i) {
+          final c = calls![i];
+          return LedgerRow(
+            icon: c.img2img ? Icons.brush_outlined : Icons.image_outlined,
+            title: c.hasParams
+                ? '${c.width}×${c.height}'
+                      '${c.steps > 0 ? ' · ${c.steps} 步' : ''}'
+                      '${c.img2img ? ' · 图生图' : ''}'
+                      '${c.charRefs > 0 ? ' · 角色参考×${c.charRefs}' : ''}'
+                : '生成',
+            sub: [
+              if (c.time != null) _hhmm(c.time!),
+              if (c.model.isNotEmpty) modelName(modelLabel(c.model)),
+            ].join(' · '),
+            trailing: c.anlas > 0 ? '-${fmtInt(c.anlas)} 点' : '免费',
+            trailingColor: c.anlas > 0 ? scheme.primary : scheme.tertiary,
+          );
+        },
+      ),
     ];
   }
 
@@ -314,7 +352,7 @@ class DayDetailPage extends ConsumerWidget {
 
   // ── Key:本机逐笔 ────────────────
 
-  List<Widget> _keyBody(BuildContext context, WidgetRef ref) {
+  List<Widget> _keySlivers(BuildContext context, WidgetRef ref) {
     final scheme = context.scheme;
     final ledger = ref.watch(appStoresProvider).ledger;
     final key = KeyLedgerStore.dayKey(day);
@@ -322,104 +360,57 @@ class DayDetailPage extends ConsumerWidget {
     final gens = ledger.gensForDay(key);
     final ops = ledger.opsForDay(key);
 
-    final rows = <Widget>[];
-    if (mode == DayDetailMode.gens) {
-      for (final g in gens) {
-        rows.add(
-          LedgerRow(
-            icon: g.inpaint ? Icons.brush_outlined : Icons.image_outlined,
-            title:
-                '${g.width}×${g.height}'
-                '${g.steps > 0 ? ' · ${context.l10n.stepsN(g.steps)}' : ''}'
-                '${g.inpaint ? ' · ${context.l10n.inpaint}' : ''}',
-            sub:
-                '${_hhmm(DateTime.fromMillisecondsSinceEpoch(g.ts))}'
-                '${g.model.isEmpty ? '' : ' · ${modelName(g.model)}'}',
-            trailing: g.pts > 0
-                ? context.l10n.minusPts(fmtInt(g.pts))
-                : context.l10n.free,
-            trailingColor: g.pts > 0 ? scheme.primary : scheme.tertiary,
-          ),
-        );
-      }
-    } else {
+    final List<({int ts, KeyGen? gen, KeyOp? op})>? merged;
+    if (mode == DayDetailMode.points) {
       // 点数详情:计费生成 + 单笔操作,按时间倒序合并
-      final merged = <({int ts, Widget row})>[
+      merged = [
         for (final g in gens)
-          if (g.pts > 0)
-            (
-              ts: g.ts,
-              row: LedgerRow(
-                icon: g.inpaint ? Icons.brush_outlined : Icons.image_outlined,
-                title:
-                    '${context.l10n.genSize(g.width, g.height)}'
-                    '${g.steps > 0 ? ' · ${context.l10n.stepsN(g.steps)}' : ''}',
-                sub: _hhmm(DateTime.fromMillisecondsSinceEpoch(g.ts)),
-                trailing: context.l10n.minusPts(fmtInt(g.pts)),
-              ),
-            ),
-        for (final o in ops)
-          (
-            ts: o.ts,
-            row: LedgerRow(
-              icon: o.type == 'upscale'
-                  ? Icons.zoom_in
-                  : Icons.palette_outlined,
-              title: o.type == 'upscale'
-                  ? context.l10n.upscale4x
-                  : context.l10n.vibeEncoding,
-              sub: _hhmm(DateTime.fromMillisecondsSinceEpoch(o.ts)),
-              trailing: context.l10n.minusPts(fmtInt(o.pts)),
-            ),
-          ),
+          if (g.pts > 0) (ts: g.ts, gen: g, op: null),
+        for (final o in ops) (ts: o.ts, gen: null, op: o),
       ]..sort((a, b) => b.ts.compareTo(a.ts));
-      rows.addAll(merged.map((e) => e.row));
+    } else {
+      merged = null;
     }
 
+    final itemCount = mode == DayDetailMode.gens ? gens.length : merged!.length;
     final opsPts = ops.fold(0, (s, o) => s + o.pts);
     // 明细窗口只保留最近若干条,老日子可能只剩聚合数
     final rolled = (agg?.images ?? 0) > 0 && gens.isEmpty;
 
     return [
-      StatsCard(
-        child: Row(
-          children: [
-            Expanded(
-              child: StatTile(
-                icon: Icons.image_outlined,
-                label: context.l10n.dayGens,
-                value: fmtInt(agg?.images ?? 0),
-                suffix: (agg?.free ?? 0) > 0
-                    ? context.l10n.freeN(agg!.free)
-                    : null,
+      SliverToBoxAdapter(
+        child: StatsCard(
+          child: Row(
+            children: [
+              Expanded(
+                child: StatTile(
+                  icon: Icons.image_outlined,
+                  label: context.l10n.dayGens,
+                  value: fmtInt(agg?.images ?? 0),
+                  suffix: (agg?.free ?? 0) > 0
+                      ? context.l10n.freeN(agg!.free)
+                      : null,
+                ),
               ),
-            ),
-            Expanded(
-              child: StatTile(
-                icon: Icons.toll_outlined,
-                label: context.l10n.estimatedSpend,
-                value: fmtInt((agg?.pts ?? 0) + opsPts),
+              Expanded(
+                child: StatTile(
+                  icon: Icons.toll_outlined,
+                  label: context.l10n.estimatedSpend,
+                  value: fmtInt((agg?.pts ?? 0) + opsPts),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
-      const SizedBox(height: 10),
-      StatsCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              mode == DayDetailMode.points
-                  ? context.l10n.perItemSpend
-                  : context.l10n.perItemGens,
-              style: context.texts.bodyMedium!.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 2),
-            if (rows.isEmpty)
-              Padding(
+      const SliverToBoxAdapter(child: SizedBox(height: 10)),
+      _sliverCard(
+        context,
+        title: mode == DayDetailMode.points
+            ? context.l10n.perItemSpend
+            : context.l10n.perItemGens,
+        placeholder: itemCount == 0
+            ? Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text(
                   rolled
@@ -430,10 +421,47 @@ class DayDetailPage extends ConsumerWidget {
                   ),
                 ),
               )
-            else
-              ...rows,
-          ],
-        ),
+            : null,
+        itemCount: itemCount,
+        itemBuilder: (ctx, i) {
+          if (mode == DayDetailMode.gens) {
+            final g = gens[i];
+            return LedgerRow(
+              icon: g.inpaint ? Icons.brush_outlined : Icons.image_outlined,
+              title:
+                  '${g.width}×${g.height}'
+                  '${g.steps > 0 ? ' · ${ctx.l10n.stepsN(g.steps)}' : ''}'
+                  '${g.inpaint ? ' · ${ctx.l10n.inpaint}' : ''}',
+              sub:
+                  '${_hhmm(DateTime.fromMillisecondsSinceEpoch(g.ts))}'
+                  '${g.model.isEmpty ? '' : ' · ${modelName(g.model)}'}',
+              trailing: g.pts > 0
+                  ? ctx.l10n.minusPts(fmtInt(g.pts))
+                  : ctx.l10n.free,
+              trailingColor: g.pts > 0 ? scheme.primary : scheme.tertiary,
+            );
+          }
+          final item = merged![i];
+          if (item.gen case final g?) {
+            return LedgerRow(
+              icon: g.inpaint ? Icons.brush_outlined : Icons.image_outlined,
+              title:
+                  '${ctx.l10n.genSize(g.width, g.height)}'
+                  '${g.steps > 0 ? ' · ${ctx.l10n.stepsN(g.steps)}' : ''}',
+              sub: _hhmm(DateTime.fromMillisecondsSinceEpoch(g.ts)),
+              trailing: ctx.l10n.minusPts(fmtInt(g.pts)),
+            );
+          }
+          final o = item.op!;
+          return LedgerRow(
+            icon: o.type == 'upscale' ? Icons.zoom_in : Icons.palette_outlined,
+            title: o.type == 'upscale'
+                ? ctx.l10n.upscale4x
+                : ctx.l10n.vibeEncoding,
+            sub: _hhmm(DateTime.fromMillisecondsSinceEpoch(o.ts)),
+            trailing: ctx.l10n.minusPts(fmtInt(o.pts)),
+          );
+        },
       ),
     ];
   }

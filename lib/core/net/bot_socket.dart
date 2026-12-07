@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../app_info.dart' show kAppVersion;
 import '../util/log.dart';
+import 'backend_http.dart' show kAppVersionHeader;
 
 /// 一个任务在 [BotSocket] 上的订阅。
 class BotSubscription {
@@ -74,14 +76,19 @@ class BotSocket {
   void warm(String base, String sessionId, {bool resident = false}) {
     if (base.isEmpty || sessionId.isEmpty) return;
     if (resident) _keep = true;
-    unawaited(_ensure(base, sessionId));
+    unawaited(_ensure(base, sessionId).catchError((_) {}));
     if (_subs.isEmpty) _armIdle();
   }
 
   /// 不再常驻(退出 bot 模式 / 会话没了)。在跑的订阅不受影响,跑完即关。
   void stop() {
     _keep = false;
-    if (_subs.isEmpty) _drop();
+    if (_subs.isEmpty) {
+      _base = '';
+      _sid = '';
+      _connecting = null;
+      _drop();
+    }
   }
 
   void setForeground(bool foreground) {
@@ -105,6 +112,8 @@ class BotSocket {
       if (DateTime.now().difference(_lastRx) > _heartbeatEvery * 2.4) {
         logi('[bot-ws] 回到前台时连接已无应答,重连');
         _restart();
+      } else {
+        _beat(); // 看着还活着也主动探一下,挂起期间断掉的连接能早点暴露
       }
       return;
     }
@@ -130,7 +139,7 @@ class BotSocket {
     if (isOpen && base == _base && sessionId == _sid) {
       _sendSubscribe(sub);
     } else {
-      unawaited(_ensure(base, sessionId));
+      unawaited(_ensure(base, sessionId).catchError((_) {}));
     }
     return sub;
   }
@@ -168,7 +177,10 @@ class BotSocket {
     final sid = _sid;
     final url = '${base.replaceFirst(RegExp(r'^http'), 'ws')}/ws/bot';
     final WebSocket ws;
-    final connecting = WebSocket.connect(url);
+    final connecting = WebSocket.connect(
+      url,
+      headers: {kAppVersionHeader: kAppVersion},
+    );
     try {
       ws = await connecting.timeout(_connectTimeout);
     } catch (e) {
@@ -178,8 +190,8 @@ class BotSocket {
       _scheduleReconnect();
       return;
     }
-    if (base != _base || sid != _sid) {
-      unawaited(ws.close());
+    if (!_wanted || base != _base || sid != _sid) {
+      unawaited(ws.close().catchError((_) {}));
       return;
     }
     _ws = ws;
@@ -291,7 +303,7 @@ class BotSocket {
   /// 换一条新连接,订阅照旧。
   void _restart() {
     _drop();
-    if (_wanted) unawaited(_ensure(_base, _sid));
+    if (_wanted) unawaited(_ensure(_base, _sid).catchError((_) {}));
   }
 
   void _scheduleReconnect() {
@@ -299,7 +311,7 @@ class BotSocket {
     final delay = Duration(seconds: _reconnectDelay);
     _reconnectDelay = _reconnectDelay >= 8 ? 10 : _reconnectDelay * 2;
     _reconnect = Timer(delay, () {
-      if (_wanted) unawaited(_ensure(_base, _sid));
+      if (_wanted) unawaited(_ensure(_base, _sid).catchError((_) {}));
     });
   }
 
@@ -322,8 +334,9 @@ class BotSocket {
     for (final s in _subs.values) {
       s._acked = false;
     }
-    unawaited(_sub?.cancel());
+    final sub = _sub;
     _sub = null;
+    if (sub != null) unawaited(sub.cancel().catchError((_) {}));
     _ws = null;
   }
 
@@ -332,6 +345,6 @@ class BotSocket {
     _teardown();
     _reconnect?.cancel();
     _idle?.cancel();
-    if (ws != null) unawaited(ws.close());
+    if (ws != null) unawaited(ws.close().catchError((_) {}));
   }
 }

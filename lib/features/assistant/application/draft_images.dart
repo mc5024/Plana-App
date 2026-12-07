@@ -18,12 +18,17 @@ class DraftImages extends Notifier<List<PickedImage>> {
 
   /// 加到后面,满了的不收;返回收下了几张。
   int add(Iterable<PickedImage> images) {
-    final take = images.take(kMaxAttach - state.length).toList();
+    final room = kMaxAttach - state.length;
+    if (room <= 0) return 0;
+    final take = images.take(room).toList();
     if (take.isNotEmpty) state = [...state, ...take];
     return take.length;
   }
 
-  void removeAt(int i) => state = [...state]..removeAt(i);
+  void removeAt(int i) {
+    if (i < 0 || i >= state.length) return;
+    state = [...state]..removeAt(i);
+  }
 
   void set(List<PickedImage> images) =>
       state = images.take(kMaxAttach).toList();

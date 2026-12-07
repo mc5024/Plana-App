@@ -34,9 +34,9 @@ Future<PickedImage?> pickImageFile(BuildContext context) async {
   return list.isEmpty ? null : list.first;
 }
 
-/// 选多张图片,取消/空选返回空列表。
-Future<List<PickedImage>> pickImageFiles(BuildContext context) =>
-    _pick(context, multiple: true);
+/// 选多张图片,取消/空选返回空列表。[max] 可限制单次最多勾选张数。
+Future<List<PickedImage>> pickImageFiles(BuildContext context, {int? max}) =>
+    _pick(context, multiple: true, max: max);
 
 /// [pickImagesOrFiles] 的结果:图库与文件浏览器二选一,同一次只有一支非空。
 class PickedSources {
@@ -62,16 +62,19 @@ class PickedSources {
 ///
 /// 文件那支不预读字节:整包 vibe 可能上百 MB(图是 base64),`withData` 会把
 /// 整批堆进内存;交调用方按 `file_read.dart` 流式读。
-Future<PickedSources> pickImagesOrFiles(BuildContext context) async {
+Future<PickedSources> pickImagesOrFiles(
+  BuildContext context, {
+  int? max,
+}) async {
   // iOS 不进入应用内 GalleryPickerPage。图片由 file_picker 转发到
   // PHPickerViewController,文件由 UIDocumentPickerViewController 处理。
   // 两者都是系统界面,这里仅用一个轻量的来源选择表保留原来「图片 / 文件」
   // 两种导入能力。
-  if (Platform.isIOS) return _pickIOSImagesOrFiles(context);
+  if (Platform.isIOS) return _pickIOSImagesOrFiles(context, max: max);
 
   if (await _inAppGallery(context)) {
     if (!context.mounted) return const PickedSources.none();
-    final out = await _gallery(context, multiple: true);
+    final out = await _gallery(context, multiple: true, max: max);
     if (out == null) return const PickedSources.none();
     if (!out.useFileBrowser) {
       return PickedSources.images(out.images);
@@ -91,15 +94,16 @@ const _imageExts = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
 Future<List<PickedImage>> _pick(
   BuildContext context, {
   required bool multiple,
+  int? max,
 }) async {
   // FileType.image 在 iOS 上由 file_picker 使用 PHPickerViewController,
   // 而不是应用内图库。compressionQuality=0 且 withData=true 保留原始字节,
   // 包括 PNG 中的生成参数元数据。
-  if (Platform.isIOS) return _pickSystemImages(multiple: multiple);
+  if (Platform.isIOS) return _pickSystemImages(multiple: multiple, max: max);
 
   if (await _inAppGallery(context)) {
     if (!context.mounted) return const [];
-    final out = await _gallery(context, multiple: multiple);
+    final out = await _gallery(context, multiple: multiple, max: max);
     if (out == null) return const [];
     if (!out.useFileBrowser) return out.images;
     // 用户点了「从文件选」→ 落到下方系统文件浏览器
@@ -111,17 +115,24 @@ Future<List<PickedImage>> _pick(
     withData: true,
     compressionQuality: 0, // 禁止重压缩:PNG 里的生成参数元数据必须原样保留
   );
-  return [
+  final out = [
     for (final f in res?.files ?? const <PlatformFile>[])
       if (f.bytes case final b? when b.isNotEmpty) PickedImage(f.name, b),
   ];
+  if (max != null && out.length > max) return out.sublist(0, max);
+  return out;
 }
 
 /// iOS 系统 Photos 选择器。
 ///
 /// `FileType.image` 是 file_picker 在 iOS 上切换到 PHPicker 的关键；不能用
 /// `FileType.custom`,后者会打开系统 Files 文档选择器而不是照片库。
-Future<List<PickedImage>> _pickSystemImages({required bool multiple}) async {
+///
+/// PHPicker 的勾选上限 file_picker 没有暴露,[max] 只能在选完后截断。
+Future<List<PickedImage>> _pickSystemImages({
+  required bool multiple,
+  int? max,
+}) async {
   final res = await FilePicker.platform.pickFiles(
     type: FileType.image,
     allowMultiple: multiple,
@@ -129,7 +140,9 @@ Future<List<PickedImage>> _pickSystemImages({required bool multiple}) async {
     // 不让系统/插件重压缩,以免丢掉 PNG 元数据。
     compressionQuality: 0,
   );
-  return _pickedImagesFromFiles(res?.files ?? const <PlatformFile>[]);
+  final out = _pickedImagesFromFiles(res?.files ?? const <PlatformFile>[]);
+  if (max != null && out.length > max) return out.sublist(0, max);
+  return out;
 }
 
 List<PickedImage> _pickedImagesFromFiles(Iterable<PlatformFile> files) => [
@@ -141,7 +154,10 @@ List<PickedImage> _pickedImagesFromFiles(Iterable<PlatformFile> files) => [
 /// 这个弹层不展示任何媒体内容,因此不会替代系统选择器。
 enum _IOSPickSource { photos, files }
 
-Future<PickedSources> _pickIOSImagesOrFiles(BuildContext context) async {
+Future<PickedSources> _pickIOSImagesOrFiles(
+  BuildContext context, {
+  int? max,
+}) async {
   final source = await showCupertinoModalPopup<_IOSPickSource>(
     context: context,
     builder: (ctx) => CupertinoActionSheet(
@@ -165,7 +181,9 @@ Future<PickedSources> _pickIOSImagesOrFiles(BuildContext context) async {
 
   switch (source) {
     case _IOSPickSource.photos:
-      return PickedSources.images(await _pickSystemImages(multiple: true));
+      return PickedSources.images(
+        await _pickSystemImages(multiple: true, max: max),
+      );
     case _IOSPickSource.files:
       final res = await FilePicker.platform.pickFiles(
         type: FileType.any,
@@ -194,10 +212,11 @@ Future<bool> _inAppGallery(BuildContext context) async {
 Future<GalleryPickOutcome?> _gallery(
   BuildContext context, {
   required bool multiple,
+  int? max,
 }) => Navigator.of(context).push<GalleryPickOutcome>(
   MaterialPageRoute(
     fullscreenDialog: true,
-    builder: (_) => GalleryPickerPage(multiple: multiple),
+    builder: (_) => GalleryPickerPage(multiple: multiple, max: max),
   ),
 );
 

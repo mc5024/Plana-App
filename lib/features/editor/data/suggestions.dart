@@ -126,11 +126,13 @@ const _metaCap = 20000;
 /// `long hair`、查的是 `long_hair`,**下划线写法的提示词一条都命中不了**:
 /// 注音层整条空白、词条栏没热度,还会把这些词全都白送去后端问一遍。
 /// 连续空白同理(`long   hair` 也查不到)。
+final _reMetaSpaces = RegExp(r'\s+');
+
 String metaKey(String text) => text
     .trim()
     .toLowerCase()
     .replaceAll('_', ' ')
-    .replaceAll(RegExp(r'\s+'), ' ');
+    .replaceAll(_reMetaSpaces, ' ');
 
 /// 回填某标签的中文名/热度(键见 [metaKey])。由 `TagCompletion` 与 `TagTranslationService` 调用。
 /// 上限防无界增长(清空只影响反查显示,重查询即回填)。

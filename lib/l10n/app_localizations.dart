@@ -1258,24 +1258,6 @@ abstract class AppLocalizations {
   /// **'已合并到「{name}」'**
   String mergedInto(String name);
 
-  /// No description provided for @inspirationAllExist.
-  ///
-  /// In zh, this message translates to:
-  /// **'灵感库里都已有了'**
-  String get inspirationAllExist;
-
-  /// No description provided for @inspirationSavedSkipped.
-  ///
-  /// In zh, this message translates to:
-  /// **'已存 {saved} 条到灵感库,{skipped} 条已有'**
-  String inspirationSavedSkipped(int saved, int skipped);
-
-  /// No description provided for @inspirationSaved.
-  ///
-  /// In zh, this message translates to:
-  /// **'已存 {saved} 条到灵感库'**
-  String inspirationSaved(int saved);
-
   /// No description provided for @inspirationAlreadyHas.
   ///
   /// In zh, this message translates to:
@@ -4915,7 +4897,7 @@ abstract class AppLocalizations {
   /// No description provided for @deleteTokenBody.
   ///
   /// In zh, this message translates to:
-  /// **'将从本机删除「{name}」,直连能同时出的张数也会少一路。'**
+  /// **'将从本机删除「{name}」。'**
   String deleteTokenBody(String name);
 
   /// No description provided for @tokenManage.
@@ -11967,6 +11949,558 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'筛选会和分类、搜索一起生效'**
   String get communityFilterHint;
+
+  /// No description provided for @newAlbumGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'新建分组'**
+  String get newAlbumGroup;
+
+  /// No description provided for @renameAlbumGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'重命名分组'**
+  String get renameAlbumGroup;
+
+  /// No description provided for @albumGroupName.
+  ///
+  /// In zh, this message translates to:
+  /// **'分组名称'**
+  String get albumGroupName;
+
+  /// No description provided for @albumGroupNameInvalid.
+  ///
+  /// In zh, this message translates to:
+  /// **'请输入 1–40 个字符的分组名称'**
+  String get albumGroupNameInvalid;
+
+  /// No description provided for @albumGroupNameExists.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个分组名称已存在'**
+  String get albumGroupNameExists;
+
+  /// No description provided for @albumGroupDeleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'分组已被删除'**
+  String get albumGroupDeleted;
+
+  /// No description provided for @ungroupedAlbums.
+  ///
+  /// In zh, this message translates to:
+  /// **'未分组'**
+  String get ungroupedAlbums;
+
+  /// No description provided for @albumGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'分组'**
+  String get albumGroup;
+
+  /// No description provided for @moveToGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'移至分组'**
+  String get moveToGroup;
+
+  /// No description provided for @removeFromGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'移出分组'**
+  String get removeFromGroup;
+
+  /// No description provided for @ungroupQ.
+  ///
+  /// In zh, this message translates to:
+  /// **'解散「{name}」？'**
+  String ungroupQ(String name);
+
+  /// No description provided for @ungroupBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'只解散分组，里面的相册和图片都会保留。'**
+  String get ungroupBody;
+
+  /// No description provided for @ungroupAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'解散分组'**
+  String get ungroupAction;
+
+  /// No description provided for @groupUngrouped.
+  ///
+  /// In zh, this message translates to:
+  /// **'已解散「{name}」'**
+  String groupUngrouped(String name);
+
+  /// No description provided for @movedAlbumsToGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'已将 {n} 个相册移至「{name}」'**
+  String movedAlbumsToGroup(int n, String name);
+
+  /// No description provided for @removedAlbumsFromGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'已将 {n} 个相册移出分组'**
+  String removedAlbumsFromGroup(int n);
+
+  /// No description provided for @albumsAlreadyInGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'所选相册已在「{name}」'**
+  String albumsAlreadyInGroup(String name);
+
+  /// No description provided for @albumsAlreadyUngrouped.
+  ///
+  /// In zh, this message translates to:
+  /// **'所选相册尚未分组'**
+  String get albumsAlreadyUngrouped;
+
+  /// No description provided for @noAlbumsInGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂无相册'**
+  String get noAlbumsInGroup;
+
+  /// No description provided for @newAlbumInGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'在此分组新建相册'**
+  String get newAlbumInGroup;
+
+  /// No description provided for @moveUp.
+  ///
+  /// In zh, this message translates to:
+  /// **'上移'**
+  String get moveUp;
+
+  /// No description provided for @moveDown.
+  ///
+  /// In zh, this message translates to:
+  /// **'下移'**
+  String get moveDown;
+
+  /// No description provided for @googleDrive.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 云端硬盘'**
+  String get googleDrive;
+
+  /// No description provided for @account.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号'**
+  String get account;
+
+  /// No description provided for @connecting.
+  ///
+  /// In zh, this message translates to:
+  /// **'连接中…'**
+  String get connecting;
+
+  /// No description provided for @notConnected.
+  ///
+  /// In zh, this message translates to:
+  /// **'未连接'**
+  String get notConnected;
+
+  /// No description provided for @backupToDrive.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份到 Google 云端硬盘'**
+  String get backupToDrive;
+
+  /// No description provided for @restoreFromDrive.
+  ///
+  /// In zh, this message translates to:
+  /// **'从 Google 云端硬盘恢复'**
+  String get restoreFromDrive;
+
+  /// No description provided for @exportToFile.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出到文件'**
+  String get exportToFile;
+
+  /// No description provided for @disconnectGoogleTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'断开 Google 账号'**
+  String get disconnectGoogleTitle;
+
+  /// No description provided for @disconnectGoogleBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'云端硬盘里的备份会保留,重新连接同一账号即可恢复。'**
+  String get disconnectGoogleBody;
+
+  /// No description provided for @disconnect.
+  ///
+  /// In zh, this message translates to:
+  /// **'断开'**
+  String get disconnect;
+
+  /// No description provided for @cancelled.
+  ///
+  /// In zh, this message translates to:
+  /// **'已取消'**
+  String get cancelled;
+
+  /// No description provided for @googleSignInFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 登录失败:{error}'**
+  String googleSignInFailed(String error);
+
+  /// No description provided for @googleSignInUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 登录不可用:{error}'**
+  String googleSignInUnavailable(String error);
+
+  /// No description provided for @googleNotConnected.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有连接 Google 账号'**
+  String get googleNotConnected;
+
+  /// No description provided for @googleAuthExpired.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 授权已失效,请重新连接'**
+  String get googleAuthExpired;
+
+  /// No description provided for @googleConnectTimeout.
+  ///
+  /// In zh, this message translates to:
+  /// **'连接 Google 超时,请检查网络'**
+  String get googleConnectTimeout;
+
+  /// No description provided for @googleUnreachable.
+  ///
+  /// In zh, this message translates to:
+  /// **'连不上 Google,请检查网络'**
+  String get googleUnreachable;
+
+  /// No description provided for @driveQuotaFull.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 云端硬盘空间不足'**
+  String get driveQuotaFull;
+
+  /// No description provided for @driveRateLimited.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 云端硬盘请求太频繁,稍后再试'**
+  String get driveRateLimited;
+
+  /// No description provided for @driveHttpError.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 云端硬盘出错({code})'**
+  String driveHttpError(int code);
+
+  /// No description provided for @driveNoUploadUrl.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 云端硬盘没给上传地址'**
+  String get driveNoUploadUrl;
+
+  /// No description provided for @driveBadUploadUrl.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 云端硬盘上传地址异常'**
+  String get driveBadUploadUrl;
+
+  /// No description provided for @driveBackupCorrupt.
+  ///
+  /// In zh, this message translates to:
+  /// **'云端硬盘里的备份损坏'**
+  String get driveBackupCorrupt;
+
+  /// No description provided for @driveReadFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'读取云端硬盘失败:{error}'**
+  String driveReadFailed(String error);
+
+  /// No description provided for @driveNoBackupYet.
+  ///
+  /// In zh, this message translates to:
+  /// **'云端硬盘里还没有备份'**
+  String get driveNoBackupYet;
+
+  /// No description provided for @driveFreeNotEnough.
+  ///
+  /// In zh, this message translates to:
+  /// **'云端硬盘剩余 {free},放不下'**
+  String driveFreeNotEnough(String free);
+
+  /// No description provided for @driveFreeNeed.
+  ///
+  /// In zh, this message translates to:
+  /// **'云端硬盘剩余 {free},这次要传 {need}'**
+  String driveFreeNeed(String free, String need);
+
+  /// No description provided for @comparing.
+  ///
+  /// In zh, this message translates to:
+  /// **'比对中…'**
+  String get comparing;
+
+  /// No description provided for @comparingPct.
+  ///
+  /// In zh, this message translates to:
+  /// **'比对中 {pct}%'**
+  String comparingPct(int pct);
+
+  /// No description provided for @readingProgress.
+  ///
+  /// In zh, this message translates to:
+  /// **'读取中…'**
+  String get readingProgress;
+
+  /// No description provided for @readFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'读取失败'**
+  String get readFailed;
+
+  /// No description provided for @noBackupYet.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂无备份'**
+  String get noBackupYet;
+
+  /// No description provided for @nothingToBackup.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地没有可备份的内容'**
+  String get nothingToBackup;
+
+  /// No description provided for @nothingToExport.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地没有可导出的内容'**
+  String get nothingToExport;
+
+  /// No description provided for @chooseBackupContent.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择要备份的内容'**
+  String get chooseBackupContent;
+
+  /// No description provided for @chooseRestoreContent.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择要恢复的内容'**
+  String get chooseRestoreContent;
+
+  /// No description provided for @chooseExportContent.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择要导出的内容'**
+  String get chooseExportContent;
+
+  /// No description provided for @toUploadPreviews.
+  ///
+  /// In zh, this message translates to:
+  /// **'要上传预览 {size}'**
+  String toUploadPreviews(String size);
+
+  /// No description provided for @toUploadSize.
+  ///
+  /// In zh, this message translates to:
+  /// **'要上传 {size}'**
+  String toUploadSize(String size);
+
+  /// No description provided for @noChanges.
+  ///
+  /// In zh, this message translates to:
+  /// **'无改动'**
+  String get noChanges;
+
+  /// No description provided for @exported.
+  ///
+  /// In zh, this message translates to:
+  /// **'已导出'**
+  String get exported;
+
+  /// No description provided for @minutesAgoN.
+  ///
+  /// In zh, this message translates to:
+  /// **'{n} 分钟前'**
+  String minutesAgoN(int n);
+
+  /// No description provided for @hoursAgoN.
+  ///
+  /// In zh, this message translates to:
+  /// **'{n} 小时前'**
+  String hoursAgoN(int n);
+
+  /// No description provided for @daysAgoN.
+  ///
+  /// In zh, this message translates to:
+  /// **'{n} 天前'**
+  String daysAgoN(int n);
+
+  /// No description provided for @backingUpToDrive.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在备份到 Google 云端硬盘'**
+  String get backingUpToDrive;
+
+  /// No description provided for @restoringFromDrive.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在从 Google 云端硬盘恢复'**
+  String get restoringFromDrive;
+
+  /// No description provided for @driveStageReading.
+  ///
+  /// In zh, this message translates to:
+  /// **'读取云端硬盘'**
+  String get driveStageReading;
+
+  /// No description provided for @driveStagePrepPreviews.
+  ///
+  /// In zh, this message translates to:
+  /// **'整理预览'**
+  String get driveStagePrepPreviews;
+
+  /// No description provided for @driveStageCompare.
+  ///
+  /// In zh, this message translates to:
+  /// **'比对'**
+  String get driveStageCompare;
+
+  /// No description provided for @driveStageUploadPreviews.
+  ///
+  /// In zh, this message translates to:
+  /// **'上传预览'**
+  String get driveStageUploadPreviews;
+
+  /// No description provided for @driveStageUploadVibes.
+  ///
+  /// In zh, this message translates to:
+  /// **'上传 Vibe'**
+  String get driveStageUploadVibes;
+
+  /// No description provided for @driveStageWriteManifest.
+  ///
+  /// In zh, this message translates to:
+  /// **'写入清单'**
+  String get driveStageWriteManifest;
+
+  /// No description provided for @driveStageRestorePreviews.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复预览'**
+  String get driveStageRestorePreviews;
+
+  /// No description provided for @driveStageRestoreVibes.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复 Vibe'**
+  String get driveStageRestoreVibes;
+
+  /// No description provided for @driveRestoring.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复中'**
+  String get driveRestoring;
+
+  /// No description provided for @previewUploadAborted.
+  ///
+  /// In zh, this message translates to:
+  /// **'预览上传失败({error})，已中止覆写云端清单'**
+  String previewUploadAborted(String error);
+
+  /// No description provided for @previewUploadFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'预览上传失败:{error}'**
+  String previewUploadFailed(String error);
+
+  /// No description provided for @jobDoneTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'{verb}完成'**
+  String jobDoneTitle(String verb);
+
+  /// No description provided for @jobPartialTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'{verb}没有全部完成'**
+  String jobPartialTitle(String verb);
+
+  /// No description provided for @jobDoneSummary.
+  ///
+  /// In zh, this message translates to:
+  /// **'{verb}完成:{detail}'**
+  String jobDoneSummary(String verb, String detail);
+
+  /// No description provided for @previewsUploadedN.
+  ///
+  /// In zh, this message translates to:
+  /// **'预览上传 {n}'**
+  String previewsUploadedN(int n);
+
+  /// No description provided for @previewsFailedN.
+  ///
+  /// In zh, this message translates to:
+  /// **'{n} 张预览没传上'**
+  String previewsFailedN(int n);
+
+  /// No description provided for @vibeRestoredPartial.
+  ///
+  /// In zh, this message translates to:
+  /// **'Vibe 恢复 {ok} 条、失败 {failed} 条'**
+  String vibeRestoredPartial(int ok, int failed);
+
+  /// No description provided for @vibeFailedN.
+  ///
+  /// In zh, this message translates to:
+  /// **'Vibe 失败 {n} 条'**
+  String vibeFailedN(int n);
+
+  /// No description provided for @countAdded.
+  ///
+  /// In zh, this message translates to:
+  /// **'新增 {n}'**
+  String countAdded(int n);
+
+  /// No description provided for @countUpdated.
+  ///
+  /// In zh, this message translates to:
+  /// **'覆盖 {n}'**
+  String countUpdated(int n);
+
+  /// No description provided for @countSkipped.
+  ///
+  /// In zh, this message translates to:
+  /// **'跳过 {n}'**
+  String countSkipped(int n);
+
+  /// No description provided for @countFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'失败 {n}'**
+  String countFailed(int n);
+
+  /// No description provided for @assistantQueueFull.
+  ///
+  /// In zh, this message translates to:
+  /// **'排队消息或附图已达上限'**
+  String get assistantQueueFull;
+
+  /// No description provided for @modelCharCapTruncated.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前模型最多支持 {cap} 个角色，已截断 {dropped} 个'**
+  String modelCharCapTruncated(int cap, int dropped);
 }
 
 class _AppLocalizationsDelegate

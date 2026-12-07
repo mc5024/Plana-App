@@ -159,7 +159,8 @@ class CharLibrary extends AsyncNotifier<List<CharRefEntry>> {
           final bytes = await ent.readAsBytes();
           final tf = File('${_thumbsDir.path}/$id.png');
           if (!await tf.exists()) {
-            await tf.writeAsBytes(
+            await writeBytesAtomic(
+              tf,
               await coverResizePng(bytes, 256, 256, keepAlpha: true),
             );
           }
@@ -199,11 +200,12 @@ class CharLibrary extends AsyncNotifier<List<CharRefEntry>> {
     if (dup != null) return dup;
 
     final fileName = '$id.img';
-    await File('${_filesDir.path}/$fileName').writeAsBytes(bytes);
+    await writeBytesAtomic(File('${_filesDir.path}/$fileName'), bytes);
     try {
-      await thumbOf(
-        CharRefEntry(id: id, name: '', fileName: fileName),
-      ).writeAsBytes(await coverResizePng(bytes, 256, 256, keepAlpha: true));
+      await writeBytesAtomic(
+        thumbOf(CharRefEntry(id: id, name: '', fileName: fileName)),
+        await coverResizePng(bytes, 256, 256, keepAlpha: true),
+      );
     } catch (_) {}
 
     final entry = CharRefEntry(

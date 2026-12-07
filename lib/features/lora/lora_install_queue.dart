@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/bot_session_store.dart';
@@ -144,6 +146,15 @@ class LoraInstallQueue extends Notifier<List<LoraInstallJob>> {
     if (next.length != state.length) state = next;
   }
 
+  /// 仅摘掉指定已消费的已完成条目，避免误清其它并发安装完但尚未消费的任务。
+  void removeFinished(int versionId) {
+    final next = [
+      for (final j in state)
+        if (j.versionId != versionId || j.pending) j,
+    ];
+    if (next.length != state.length) state = next;
+  }
+
   Future<void> _pump() async {
     if (_running) return;
     _running = true;
@@ -163,22 +174,26 @@ class LoraInstallQueue extends Notifier<List<LoraInstallJob>> {
         if (sid == null || sid.isEmpty) {
           _patch(vid, status: LoraInstallStatus.failed, message: '暂未开放');
         } else {
-          // 下载期间每秒把机房侧进度贴上来(拿不到不影响下载本身)
-          final ticker = Stream.periodic(const Duration(seconds: 1)).listen((
-            _,
-          ) async {
-            try {
-              final items = await ref
-                  .read(backendClientProvider)
-                  .loraInstallProgress();
-              final p = items
-                  .where((x) => x.versionId == job.versionId)
-                  .firstOrNull;
-              if (p != null) {
-                _patch(vid, downloaded: p.downloaded, total: p.total);
-              }
-            } catch (_) {}
-          });
+          // 下载期间串行每秒轮询机房侧进度（非重入，拿不到不影响下载本身）
+          var polling = true;
+          unawaited(() async {
+            while (polling) {
+              await Future<void>.delayed(const Duration(seconds: 1));
+              if (!polling) break;
+              try {
+                final items = await ref
+                    .read(backendClientProvider)
+                    .loraInstallProgress();
+                if (!polling) break;
+                final p = items
+                    .where((x) => x.versionId == job.versionId)
+                    .firstOrNull;
+                if (p != null) {
+                  _patch(vid, downloaded: p.downloaded, total: p.total);
+                }
+              } catch (_) {}
+            }
+          }());
           try {
             final res = await ref
                 .read(backendClientProvider)
@@ -195,7 +210,7 @@ class LoraInstallQueue extends Notifier<List<LoraInstallJob>> {
           } catch (e) {
             _patch(vid, status: LoraInstallStatus.failed, message: '$e');
           } finally {
-            await ticker.cancel();
+            polling = false;
           }
         }
         // 这一趟的最终态。被 clearFinished 抢先摘掉就没什么可通知的了。
@@ -211,7 +226,7 @@ class LoraInstallQueue extends Notifier<List<LoraInstallJob>> {
   }
 
   /// 按 versionId 就地更新那一条(队列里 versionId 唯一,见 [enqueue])。
-  /// 对不上号就什么都不做 —— 那条已被 [clearFinished] 摘掉了。
+  /// 对不上号或字段无变化就什么都不做 —— 那条已被 [clearFinished] 摘掉了。
   void _patch(
     int versionId, {
     LoraInstallStatus? status,
@@ -220,18 +235,25 @@ class LoraInstallQueue extends Notifier<List<LoraInstallJob>> {
     int? downloaded,
     int? total,
   }) {
+    final idx = state.indexWhere((j) => j.versionId == versionId);
+    if (idx < 0) return;
+    final cur = state[idx];
+    final next = cur.copyWith(
+      status: status,
+      lrId: lrId,
+      message: message,
+      downloaded: downloaded,
+      total: total,
+    );
+    if (next.status == cur.status &&
+        next.lrId == cur.lrId &&
+        next.message == cur.message &&
+        next.downloaded == cur.downloaded &&
+        next.total == cur.total) {
+      return;
+    }
     state = [
-      for (final j in state)
-        if (j.versionId == versionId)
-          j.copyWith(
-            status: status,
-            lrId: lrId,
-            message: message,
-            downloaded: downloaded,
-            total: total,
-          )
-        else
-          j,
+      for (var i = 0; i < state.length; i++) i == idx ? next : state[i],
     ];
   }
 }
