@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
@@ -19,12 +18,7 @@ const TextStyle kEditorBaseStyle = TextStyle(
 
 // ---- tag 宽度补偿(web chip 的 max(英文宽, 译文宽) 定总宽,移植到字符串模型)----
 // 译文比词宽时,给词尾逗号动态加 letterSpacing 把下一词推开——注音地皮恒足,
-// 相邻译文不再重叠。TextField 与注音/圈框/排序层共用同一间距,布局始终同构。
-//
-// 注意:这里**没有任何隐藏字符的手段**。折叠体不进正文(占位符 `<#名字>` +
-// 旁路表,见 editor_models 的折叠占位符一节),正文所见即所有——此前两版
-// 「藏字」实现(fontSize 0.01 / 负 letterSpacing 收零)都在真机字形引擎上
-// 翻了车(撑宽换行 / 鬼缩进),教训:不要跟断行器搏斗。
+// 相邻译文不再重叠。TextField 与注音/圈框层共用同一间距,布局始终同构。
 
 /// 注音字号(与 _FuriganaPainter 的 _transSize 一致,宽度测量用)。
 const TextStyle kTransMeasureStyle = TextStyle(fontSize: 9.5, height: 1);
@@ -118,10 +112,9 @@ TextSpan measureSpan(
   base: base,
 );
 
-/// 光标驱动编辑器的文本控制器:文本含**原样权重语法**(`N::tag::`/`{}`/`[]`)
-/// 与折叠占位符 `<#名字>`,[buildTextSpan] 现算 token 做文字着色:禁用灰+
-/// 删除线,`::`/括号等记号淡显 45%,折叠占位符整体 primary(尖括号淡一档)。
-/// 权重底色不在这里画——由 AnnotatedField 的权重底色绘制层负责。
+/// 光标驱动编辑器的文本控制器:文本含原样权重语法(`N::tag::`/`{}`/`[]`),
+/// [buildTextSpan] 按 token 做文字着色:禁用灰+删除线,`::`/括号等记号淡显 45%。
+/// 权重底色由 AnnotatedField 的权重底色绘制层负责。
 /// 只改颜色不改字号字重,与绘制层布局一致。
 class RichTagController extends TextEditingController {
   RichTagController({super.text});
@@ -129,10 +122,6 @@ class RichTagController extends TextEditingController {
   /// 注音翻译开关(编辑器设置)。关掉时不再做译文宽度补偿——
   /// 注音层同时被 AnnotatedField 摘除,无布局同构需求。
   bool showTrans = true;
-
-  /// 折叠表(名字 → 折叠体),由页面随编辑器状态灌入。
-  /// 只用于判定哪些 `<#x>` 是真占位符(挂了号才染色/热区),不参与布局。
-  Map<String, String> foldBodies = const {};
 
   int _refreshTick = 0;
 
@@ -143,10 +132,6 @@ class RichTagController extends TextEditingController {
   int _parsedRev = -1;
   List<Tok> _cachedToks = const [];
   List<WeightSpan> _cachedSpans = const [];
-
-  String? _refsText;
-  Map<String, String> _refsBodies = const {};
-  List<FoldRef> _cachedRefs = const [];
 
   String? _spacingText;
   int _spacingRev = -1;
@@ -167,19 +152,6 @@ class RichTagController extends TextEditingController {
     _cachedToks = toks;
     _cachedSpans = spans;
     return (toks, spans);
-  }
-
-  /// 按当前文本与折叠表复用折叠占位符解析结果。
-  List<FoldRef> foldRefsFor(String t) {
-    final bodies = foldBodies;
-    if (_refsText == t && mapEquals(_refsBodies, bodies)) {
-      return _cachedRefs;
-    }
-    final refs = parseFoldRefs(t, bodies);
-    _refsText = t;
-    _refsBodies = bodies.isEmpty ? const {} : Map<String, String>.of(bodies);
-    _cachedRefs = refs;
-    return refs;
   }
 
   static Object _layoutStyleKey(TextStyle s) => (
@@ -233,7 +205,6 @@ class RichTagController extends TextEditingController {
     final pal = context.editor;
     final t = text;
     final (toks, spans) = parsedFor(t);
-    final refs = foldRefsFor(t);
     final spacing = spacingFor(
       t,
       MediaQuery.textScalerOf(context),
@@ -273,7 +244,6 @@ class RichTagController extends TextEditingController {
     Color? curColor;
     var curStrike = false;
     var ti = 0;
-    var fi = 0;
 
     void flush() {
       if (buf.isEmpty) return;
@@ -296,22 +266,11 @@ class RichTagController extends TextEditingController {
       while (ti < toks.length && toks[ti].segEnd <= k) {
         ti++;
       }
-      while (fi < refs.length && refs[fi].end <= k) {
-        fi++;
-      }
       final inTok =
           ti < toks.length && k >= toks[ti].segStart && k < toks[ti].segEnd;
       Color c;
       var strike = false;
-      Color? fc;
-      if (fi < refs.length && k >= refs[fi].start && k < refs[fi].end) {
-        final r = refs[fi];
-        final edge = k == r.start || k == r.end - 1;
-        fc = edge ? scheme.primary.withValues(alpha: .40) : scheme.primary;
-      }
-      if (fc != null) {
-        c = fc;
-      } else if (!inTok) {
+      if (!inTok) {
         // 逗号/空隙灰;组权重记号按组方向着色
         c = groupMarkColor(k) ?? scheme.outline;
       } else {

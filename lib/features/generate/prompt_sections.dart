@@ -485,14 +485,12 @@ List<PromptSection> normalizeSections(List<PromptSection> list) {
   return out;
 }
 
-/// 整段的词都标成禁用(`~tag~`)。折叠先摊开:折叠单元套不了禁用。
+/// 整段的词都标成禁用(`~tag~`)。历史折叠记号先剥离。
 String disableAllTags(String draft) {
   final plain = stripFolds(draft);
-  final n = topLevelUnits(plain, const {}).length;
+  final n = topLevelUnits(plain).length;
   if (n == 0) return plain;
-  return setUnitsDisabled(plain, const {}, [
-    for (var i = 0; i < n; i++) i,
-  ], true);
+  return setUnitsDisabled(plain, [for (var i = 0; i < n; i++) i], true);
 }
 
 /// 多选「合并」:勾的几格合成一格。留下的是勾选里的主体(勾了的话,主体删不掉),

@@ -37,7 +37,7 @@ void main() {
     expect(translationOf('blush'), isNotNull);
   }, timeout: const Timeout(Duration(seconds: 60)));
 
-  test('transOf:自带译名优先,缺则反查;画师/OC 不反查', () {
+  test('transOf:自带译名优先,缺则反查', () {
     cacheTagMeta('cache only tag', trans: '只在缓存里');
     const own = Suggestion(
       text: 'cache only tag',
@@ -51,13 +51,6 @@ void main() {
       ),
       '只在缓存里',
       reason: 'D 站来的行没有 trans,得回头查缓存',
-    );
-    expect(
-      transOf(
-        const Suggestion(text: 'cache only tag', kind: SuggestionKind.artist),
-      ),
-      isNull,
-      reason: '画师串的名字不是 Danbooru 标签,反查只会串味',
     );
   });
 

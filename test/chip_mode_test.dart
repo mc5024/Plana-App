@@ -17,8 +17,8 @@ void main() {
   // 空框退格删最后一枚(见 editor_page 的 _chipBackspace)。芯片流没有光标,
   // 标签也不是输入框里的字符,退格落不到它们身上 —— 这条口径就是那一下的定义。
   group('退格删末枚', () {
-    int lastIdx(String t) => topLevelUnits(t, const {}).length - 1;
-    String back(String t) => deleteUnits(t, const {}, {lastIdx(t)}).$1;
+    int lastIdx(String t) => topLevelUnits(t).length - 1;
+    String back(String t) => deleteUnits(t, {lastIdx(t)}).$1;
 
     test('逐枚删,前面的原样留着', () {
       expect(back('a, b, c'), 'a, b');
@@ -201,7 +201,7 @@ void main() {
   // 芯片模式过去把 `1.3::a, b::` 摊成「每颗各挂一个 ×1.3」——同一件事说 N 遍,
   // 还看不出这几枚是一起被加权的。改成圈一块、读数只报一次,判据全在 unitGroups。
   group('unitGroups:一个权重罩住几枚才算组', () {
-    List<UnitGroup> g(String t) => unitGroups(t, topLevelUnits(t, const {}));
+    List<UnitGroup> g(String t) => unitGroups(t, topLevelUnits(t));
 
     test('罩住两枚以上 = 组,给出首末下标与该层倍率', () {
       final r = g('1.3::empty eyes, panting::, hello');
@@ -263,8 +263,7 @@ void main() {
 
   // 组记号(`1.3::` 与收尾的 `::`)落在词条 seg 之外,搬动时跟着组员走。
   group('搬动时权重组记号跟着组员走', () {
-    String mv(String t, Set<int> sel, int to) =>
-        moveUnits(t, const {}, sel, to);
+    String mv(String t, Set<int> sel, int to) => moveUnits(t, sel, to);
 
     test('选中整组搬到末尾:记号跟着走,不留下来吞别的词', () {
       expect(mv('1.3::a, b::, c, d', {0, 1}, 4), 'c, d, 1.3::a, b::');

@@ -13,9 +13,6 @@ final editorProvider = NotifierProvider<EditorNotifier, EditorState>(
 );
 
 /// 光标驱动定稿:字符串就是真相,正/负各一条(含原样权重语法)。
-/// 折叠体不在正文里(正文只有 `<#名字>` 占位符),存 [foldBodies];
-/// 只增不删且跨会话留存于撤销档(解散/删除只动正文,表项留着给撤销兜底),
-/// 定稿与草稿都经 [expandFolds] 拼回完整语法后再算。
 /// 撤销栈按编辑目标跨会话长效(见 [_UndoArchive]),退出编辑器不重置。
 class EditorState {
   const EditorState({
@@ -23,7 +20,6 @@ class EditorState {
     this.negativeText = '',
     this.activePositive = true,
     this.canUndo = false,
-    this.foldBodies = const {},
   });
 
   final String positiveText;
@@ -31,26 +27,21 @@ class EditorState {
   final bool activePositive;
   final bool canUndo;
 
-  /// 折叠表:占位符名字 → 折叠体(正/负两侧共用,载入时已跨侧去重)。
-  final Map<String, String> foldBodies;
-
   String get activeText => activePositive ? positiveText : negativeText;
 
-  /// 当前段定稿(占位符展开 + 剔除编辑期语法)。token 读数用。
-  String get activeOutput => outputOf(expandFolds(activeText, foldBodies));
+  /// 当前段定稿(剔除禁用等编辑期语法)。token 读数用。
+  String get activeOutput => outputOf(activeText);
 
   EditorState copyWith({
     String? positiveText,
     String? negativeText,
     bool? activePositive,
     bool? canUndo,
-    Map<String, String>? foldBodies,
   }) => EditorState(
     positiveText: positiveText ?? this.positiveText,
     negativeText: negativeText ?? this.negativeText,
     activePositive: activePositive ?? this.activePositive,
     canUndo: canUndo ?? this.canUndo,
-    foldBodies: foldBodies ?? this.foldBodies,
   );
 }
 
@@ -58,13 +49,10 @@ class EditorState {
 /// 记着那时建出的一格:撤回时一并拿掉,不然同一批词原处、新格各一份。
 typedef _Snap = (String pos, String neg, PromptSection? extracted);
 
-/// 单个编辑目标(主提示词/某角色)的撤销档。**进程级长效**:退出编辑器
-/// 不清空,重进接着撤,只在进程结束或角色被删时消亡。折叠表一并留存且
-/// 只增不删 —— 历史快照里的占位符要靠它才解析得回(会话内「表只增不删」
-/// 原则的跨会话延伸;表悬空会让占位符漏成 `#名字` 字面量进提示词)。
+/// 单个编辑目标(主提示词/某角色)的撤销档。进程级长效:退出编辑器不清空,
+/// 重进接着撤,只在进程结束或目标被删时消亡。
 class _UndoArchive {
   final List<_Snap> snaps = [];
-  Map<String, String> folds = const {};
 }
 
 class EditorNotifier extends Notifier<EditorState> {
@@ -122,33 +110,12 @@ class EditorNotifier extends Notifier<EditorState> {
           !live.contains(k.substring('$_canvasId/'.length)),
     );
     final arc = _arc;
-    // 草稿(完整折叠语法)→ 正文占位符 + 折叠表。负面侧避开正面已占的
-    // 名字,两侧共同避开撤销档已占的名字(同名同体复用,不同体加序号 ——
-    // 免得本次载入的折叠顶掉历史快照还指望着的同名旧折叠体)。
-    final (posText, posBodies) = collapseFolds(positive, seed: arc.folds);
-    final (negText, negBodies) = collapseFolds(
-      negative,
-      seed: {...arc.folds, ...posBodies},
-    );
-    arc.folds = {...arc.folds, ...posBodies, ...negBodies};
     state = EditorState(
-      positiveText: posText,
-      negativeText: negText,
+      positiveText: stripFolds(positive),
+      negativeText: stripFolds(negative),
       activePositive: startPositive,
       canUndo: arc.snaps.isNotEmpty,
-      foldBodies: arc.folds,
     );
-  }
-
-  /// 注册一个折叠体(补全插入画师串 / OC 标签组时),返回占位符该用的名字
-  /// (重名且内容不同时自动加序号)。表只增不删——撤销回带占位符的旧文本时
-  /// 仍能解析。
-  String registerFold(String name, String body) {
-    final n = uniqueFoldName(name, body, state.foldBodies);
-    final next = {...state.foldBodies, n: body};
-    _arc.folds = next; // 撤销档同步留存:快照回带占位符时仍解析得回
-    state = state.copyWith(foldBodies: next);
-    return n;
   }
 
   void _scheduleWriteBack() {
@@ -166,9 +133,8 @@ class EditorNotifier extends Notifier<EditorState> {
     if (canvasId == null) return;
     final id = _charId;
     final sectionId = _sectionId;
-    // 草稿 = 占位符展开回完整折叠语法(下次载入原样收回);定稿再剔编辑期语法
-    final posDraft = expandFolds(state.positiveText, state.foldBodies);
-    final negDraft = expandFolds(state.negativeText, state.foldBodies);
+    final posDraft = state.positiveText;
+    final negDraft = state.negativeText;
     final pos = outputOf(posDraft);
     final neg = outputOf(negDraft);
     final posRaw = draftOf(posDraft, pos);
@@ -305,8 +271,6 @@ class EditorNotifier extends Notifier<EditorState> {
     });
   }
 
-  String outputPositive() =>
-      outputOf(expandFolds(state.positiveText, state.foldBodies));
-  String outputNegative() =>
-      outputOf(expandFolds(state.negativeText, state.foldBodies));
+  String outputPositive() => outputOf(state.positiveText);
+  String outputNegative() => outputOf(state.negativeText);
 }

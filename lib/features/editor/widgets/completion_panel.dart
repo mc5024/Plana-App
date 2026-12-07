@@ -15,7 +15,7 @@ import '../../generate/widgets/common.dart' show hintSnack;
 import '../data/suggestions.dart';
 import '../data/tag_completion.dart';
 import '../data/tag_translation_service.dart';
-import 'completion_bar.dart' show canShowWiki, suggestionGlyph;
+import 'completion_bar.dart' show suggestionGlyph;
 import '../../../l10n/l10n.dart';
 
 /// 补全条目的副标题(译文 / 来源),展开列表与详情弹窗共用。
@@ -27,13 +27,8 @@ String? suggestionSubtitle(Suggestion s) {
         s.source,
       ].whereType<String>().where((e) => e.isNotEmpty).join(' · ');
     case SuggestionKind.work:
-      return transOf(s);
-    case SuggestionKind.oc:
-      return s.source;
     case SuggestionKind.tag:
       return transOf(s);
-    case SuggestionKind.artist:
-      return s.trans;
   }
 }
 
@@ -64,7 +59,6 @@ Future<Suggestion?> showSuggestionWikiDialog(
 /// - 顶部抓手 + 查询标题/项数 + 排序胶囊 + 收起钮
 /// - 命中 ≥2 个分类时显示横向筛选胶囊,选「全部」时保留轻量分节标
 /// - 每行:命中高亮的词名/译文 · 热度 · ⓘ 弹窗看 Wiki(长按行亦可;作品行另附骰子抽角色)· `+` 连续插入
-/// - ⓘ 给标签 / 角色 / 作品:画风与 OC 为本机灵感库条目,无 Danbooru 词条
 class CompletionPanel extends ConsumerStatefulWidget {
   const CompletionPanel({
     super.key,
@@ -145,15 +139,11 @@ class _CompletionPanelState extends ConsumerState<CompletionPanel> {
 
   String _insertKey(Suggestion s) => '${s.kind.name}:${s.text}';
 
-  /// 热度 / 字母只在组内排:本地库的 OC 始终在公共库前面(同 completion_bar)。
   List<Suggestion> _sorted(List<Suggestion> xs) {
     int cmp(Suggestion a, Suggestion b) => _byHeat
         ? b.count.compareTo(a.count)
         : a.text.toLowerCase().compareTo(b.text.toLowerCase());
-    return [
-      ...xs.where((s) => s.local).toList()..sort(cmp),
-      ...xs.where((s) => !s.local).toList()..sort(cmp),
-    ];
+    return [...xs]..sort(cmp);
   }
 
   void _selectFilter(SuggestionKind? kind) {
@@ -214,10 +204,7 @@ class _CompletionPanelState extends ConsumerState<CompletionPanel> {
   Widget build(BuildContext context) {
     final scheme = context.scheme;
 
-    // 自有库(画师 / OC)在前,上游角色 / 作品 / 标签在后,与横向条一致。
     final allSections = <(SuggestionKind, String, List<Suggestion>)>[
-      (SuggestionKind.artist, context.l10n.kindArtist, widget.result.artists),
-      (SuggestionKind.oc, 'OC', widget.result.ocs),
       (
         SuggestionKind.character,
         context.l10n.characters,
@@ -540,7 +527,7 @@ class _CompletionPanelState extends ConsumerState<CompletionPanel> {
   Widget _row(Suggestion s, {required bool showDivider}) {
     final scheme = context.scheme;
     final isWork = s.kind == SuggestionKind.work;
-    final canWiki = canShowWiki(s.kind);
+    final canWiki = !s.natural;
     final subtitle = suggestionSubtitle(s);
     final count = isWork ? null : formatCount(s.count);
     final added = _inserted[_insertKey(s)] ?? 0;

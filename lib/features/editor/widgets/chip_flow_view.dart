@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_skin.dart';
@@ -72,9 +71,7 @@ double _transRowHeight(double fontSize) =>
     (fontSize - _kTransDrop) * _kTransLine + 1;
 
 /// 芯片流视图(web 移动端 FullscreenEditor 芯片模式的形态):整体替换注音
-/// 富文本,每个**顶层单元**一颗 chip —— 散标签是普通词条 chip(英文+译文双行,
-/// 带权重角标/禁用删除线),折叠段是一颗 `#名字` chip(和普通标签同款外观,
-/// 只多个折叠符号与主色边)。
+/// 富文本,每个顶层单元一颗 chip(英文+译文双行,带权重角标/禁用删除线)。
 ///
 /// 交互分两个阶段:
 ///  1. 选:点 chip 加选/取消(可多选)。这个阶段点什么都不会移动东西。
@@ -83,17 +80,12 @@ double _transRowHeight(double fontSize) =>
 ///     这个阶段**照样能点芯片加减选中** —— 搬到一半发现漏了一个,不必退出来
 ///     重选;选空或选到没落点时由外层自动退回选择阶段。
 ///
-/// 折叠 chip 和散标签一视同仁,选中即整块移动(moveUnits 保证记号跟随不卷入)。
-/// 选中后的操作(权重/禁用/删除/解散)全在底部面板上 —— 这里没有光标,正文里
-/// 那套「点标题解散」在本视图不存在。
-///
 /// 末尾跟一个输入框:芯片模式下这是唯一的打字入口,补全照常吸在键盘上。
 /// 没选中时点空白 = 聚焦它(直接接着打字,不用瞄准那个小框)。
 class ChipFlowView extends StatefulWidget {
   const ChipFlowView({
     super.key,
     required this.controller,
-    required this.foldBodies,
     required this.selection,
     required this.onSelectionChanged,
     required this.onMove,
@@ -109,9 +101,6 @@ class ChipFlowView extends StatefulWidget {
   });
 
   final RichTagController controller;
-
-  /// 折叠表(名字 -> 折叠体):识别占位符 + 数成员。
-  final Map<String, String> foldBodies;
 
   /// 已选顶层单元下标。**状态提在页面上** —— 底部批量操作条要读它,
   /// 而且改完文本后要由页面决定清不清选中。
@@ -185,34 +174,28 @@ class _ChipFlowViewState extends State<ChipFlowView>
   );
   bool _pulsing = false;
 
-  /// 仅内容、折叠表、显式刷新或译文缓存版本变化时驱动芯片流重建。
+  /// 仅内容、显式刷新或译文缓存版本变化时驱动芯片流重建。
   final _docRev = ValueNotifier<int>(0);
   late String _lastDocText;
-  Map<String, String> _lastDocBodies = const {};
   int _lastRefreshTick = 0;
   int _lastTransRev = -1;
 
   String? _parsedText;
-  Map<String, String> _parsedBodies = const {};
   int _parsedRev = -1;
   List<TopUnit> _units = const [];
   List<UnitGroup> _groups = const [];
   Map<int, UnitGroup> _groupByFirst = const {};
-  Map<String, int> _foldCounts = const {};
 
   void _syncDoc({required bool notify}) {
     final text = widget.controller.text;
-    final bodies = widget.foldBodies;
     final tick = widget.controller.refreshTick;
     final rev = transCacheRev;
     final changed =
         text != _lastDocText ||
-        !mapEquals(bodies, _lastDocBodies) ||
         tick != _lastRefreshTick ||
         rev != _lastTransRev;
     if (!changed) return;
     _lastDocText = text;
-    _lastDocBodies = bodies.isEmpty ? const {} : Map<String, String>.of(bodies);
     _lastRefreshTick = tick;
     _lastTransRev = rev;
     if (notify) _docRev.value++;
@@ -221,38 +204,24 @@ class _ChipFlowViewState extends State<ChipFlowView>
   void _onController() => _syncDoc(notify: true);
 
   void _ensureParsed(String text) {
-    final bodies = widget.foldBodies;
     final rev = transCacheRev;
-    if (_parsedText == text &&
-        _parsedRev == rev &&
-        mapEquals(_parsedBodies, bodies)) {
+    if (_parsedText == text && _parsedRev == rev) {
       return;
     }
-    final units = topLevelUnits(text, bodies);
+    final units = topLevelUnits(text);
     final groups = unitGroups(text, units);
     final byFirst = {for (final g in groups) g.first: g};
-    final foldCounts = <String, int>{};
-    for (final u in units) {
-      if (!u.isFold) continue;
-      final name = u.fold!.name;
-      foldCounts.putIfAbsent(name, () => parseToks(bodies[name] ?? '').length);
-    }
     _parsedText = text;
-    _parsedBodies = bodies.isEmpty ? const {} : Map<String, String>.of(bodies);
     _parsedRev = rev;
     _units = units;
     _groups = groups;
     _groupByFirst = byFirst;
-    _foldCounts = foldCounts;
   }
 
   @override
   void initState() {
     super.initState();
     _lastDocText = widget.controller.text;
-    _lastDocBodies = widget.foldBodies.isEmpty
-        ? const {}
-        : Map<String, String>.of(widget.foldBodies);
     _lastRefreshTick = widget.controller.refreshTick;
     _lastTransRev = transCacheRev;
     widget.controller.addListener(_onController);
@@ -359,7 +328,7 @@ class _ChipFlowViewState extends State<ChipFlowView>
     final sel = _sel.toList()..sort();
     if (sel.isEmpty) return;
     Haptics.medium();
-    final n = topLevelUnits(widget.controller.text, widget.foldBodies).length;
+    final n = topLevelUnits(widget.controller.text).length;
     // 收前先把在途动画归位(value=1 → 现有 Transform 位移为 0,量到干净布局)
     _moveAnim.value = 1;
     final oldRects = _measureRects(n);
@@ -493,9 +462,8 @@ class _ChipFlowViewState extends State<ChipFlowView>
         }
         bool pendingOf(TopUnit u) =>
             widget.showTrans &&
-            !u.isFold &&
-            u.tok!.trans == null &&
-            widget.translating(u.tok!.name);
+            u.tok.trans == null &&
+            widget.translating(u.tok.name);
         _syncPulse(units.any(pendingOf));
         return GestureDetector(
           // 没选中时点空白 = 聚焦输入框:芯片之间的缝隙本来什么也不是,
@@ -625,18 +593,7 @@ class _ChipFlowViewState extends State<ChipFlowView>
     bool translating,
     double band,
   ) {
-    if (u.isFold) {
-      return _FoldChip(
-        key: _chipKeys[i],
-        name: u.fold!.name,
-        count: _memberCount(u.fold!),
-        fontSize: widget.fontSize,
-        selected: sel.contains(i),
-        onTap: () => _tapChip(i),
-        onLongPress: () => _longPressChip(i),
-      );
-    }
-    final tok = u.tok!;
+    final tok = u.tok;
     return _TagChip(
       key: _chipKeys[i],
       tok: tok,
@@ -651,8 +608,6 @@ class _ChipFlowViewState extends State<ChipFlowView>
       onLongPress: () => _longPressChip(i),
     );
   }
-
-  int _memberCount(FoldRef f) => _foldCounts[f.name] ?? 0;
 
   /// 落位阶段里被选中的那几枚是**搬运物**:淡出读作「已拿起」,好让用户一眼
   /// 分清「要搬的」和「可以落在哪儿」。点击本身由 [_tapChip] 挡掉。
@@ -852,91 +807,6 @@ class _GroupBand extends StatelessWidget {
             ),
             ...children,
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 折叠 chip:和普通标签同款外观(单行,主色系),前缀 `#` 折叠符号 + 成员数。
-/// 点它选中/移动,和散标签一视同仁;解散在正文点标题做。
-class _FoldChip extends StatelessWidget {
-  const _FoldChip({
-    super.key,
-    required this.name,
-    required this.count,
-    required this.fontSize,
-    required this.selected,
-    required this.onTap,
-    required this.onLongPress,
-  });
-
-  final String name;
-  final int count;
-  final double fontSize;
-  final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = context.scheme;
-    return Material(
-      color: selected
-          ? scheme.primaryContainer
-          : scheme.primary.withValues(alpha: .10),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(9),
-        side: BorderSide(
-          color: selected
-              ? scheme.primary
-              : scheme.primary.withValues(alpha: .45),
-          width: selected ? 1.6 : 1,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: fontSize * 0.7,
-            vertical: 6,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '#',
-                style: TextStyle(
-                  fontSize: fontSize,
-                  fontWeight: FontWeight.w700,
-                  color: scheme.primary,
-                ),
-              ),
-              const SizedBox(width: 3),
-              Flexible(
-                child: Text(
-                  name,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: fontSize,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurface,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 5),
-              Text(
-                '$count',
-                style: mono(
-                  context,
-                  size: fontSize - _kTransDrop,
-                  weight: FontWeight.w700,
-                ).copyWith(color: scheme.primary.withValues(alpha: .8)),
-              ),
-            ],
-          ),
         ),
       ),
     );

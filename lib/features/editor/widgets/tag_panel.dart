@@ -1540,8 +1540,6 @@ class BatchPanel extends StatelessWidget {
     required this.anyEnabled,
     this.groupMult,
     this.onSelectGroup,
-    this.onUnfold,
-    this.foldCount = 0,
     required this.onCopy,
     this.onExtract,
     required this.onWrap,
@@ -1567,10 +1565,10 @@ class BatchPanel extends StatelessWidget {
   /// 面板本地的统一数值权重读数(换一批选中即重置 1.0)。
   final double mult;
 
-  /// 所选里有能加权的连续段(全是零散折叠单元时没有,见 weightRuns)。
+  /// 所选里有能加权的连续段。
   final bool canWeight;
 
-  /// 所选里有散标签(折叠单元不能禁用)。
+  /// 所选里有可禁用的词条。
   final bool canDisable;
 
   /// 选中里还有启用的 → 动作为「禁用」;全禁 → 「启用」。作用于整批。
@@ -1582,14 +1580,7 @@ class BatchPanel extends StatelessWidget {
   /// 把选中扩到整个权重组(扩了才能调组权重);null=没有更外层的组。
   final VoidCallback? onSelectGroup;
 
-  /// 恰好选中一枚折叠段时的「展开」入口。芯片模式里没有正文可点标题,
-  /// 解散只能从这儿走;null = 选的不是单枚折叠。
-  final VoidCallback? onUnfold;
-
-  /// 该折叠段的成员数(与 [onUnfold] 同进同退):展开会摊出多少枚,先说清楚。
-  final int foldCount;
-
-  /// 复制所选(折叠摊平成成员,权重/禁用记号照搬)。
+  /// 复制所选(权重/禁用记号照搬)。
   final VoidCallback onCopy;
 
   /// 把所选提取出来新建一个分区;null = 不给(角色会话没有分区)。
@@ -1693,50 +1684,6 @@ class BatchPanel extends StatelessWidget {
                           ),
                           child: Text(
                             context.l10n.selectWholeGroup,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: scheme.onSecondaryContainer,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            if (onUnfold != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 5),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.unfold_more,
-                      size: 15,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        context.l10n.foldSegment(foldCount),
-                        style: context.texts.labelSmall!.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                    Material(
-                      color: scheme.secondaryContainer,
-                      borderRadius: BorderRadius.circular(9),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: onUnfold,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 5,
-                          ),
-                          child: Text(
-                            context.l10n.expand,
                             style: TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w600,

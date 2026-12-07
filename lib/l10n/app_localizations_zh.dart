@@ -1484,11 +1484,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get extractAsSection => '提取为新分区';
 
   @override
-  String foldSegment(int n) {
-    return '折叠段 · $n 个标签';
-  }
-
-  @override
   String get expand => '展开';
 
   @override
@@ -1543,7 +1538,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get entitySuggestions => '实体建议';
 
   @override
-  String get entitySuggestionsDesc => '补全中包含画师 / 角色 / OC / 作品';
+  String get entitySuggestionsDesc => '补全中包含角色 / 作品';
 
   @override
   String get autoComma => '选词自动补逗号';
@@ -1571,9 +1566,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get weightStepDesc => '数值 +/− 每步的调整量';
-
-  @override
-  String get kindArtist => '画师';
 
   @override
   String get kindWork => '作品';
@@ -1637,9 +1629,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get cantExtractFold => '所选和折叠连在一起,没法提取';
-
-  @override
   String extractedTo(String name) {
     return '已提取到「$name」';
   }
@@ -1674,9 +1663,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get saveAndBack => '保存并返回';
-
-  @override
-  String get localLibrary => '本地库';
 
   @override
   String get untitledVibe => '未命名 Vibe';

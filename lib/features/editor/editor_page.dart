@@ -40,7 +40,7 @@ import '../generate/display_names.dart';
 ///   翻译绘制层画在词下。底部只一件事——光标点在词里(含多词名内部空格)
 ///   →词条栏;逗号/词条间空隙/行尾或打字中→补全。
 /// - **芯片流**(web 移动端同款):一枚标签一颗 chip,点选/多选/⊕ 搬运,
-///   打字走尾部输入框。没有光标,改名从词条栏进,折叠解散从批量面板进。
+///   打字走尾部输入框。没有光标,改名从词条栏进。
 ///
 /// 两种形态共用同一个 [RichTagController] —— 芯片模式下正文没挂在树上,
 /// 但所有改文本的操作仍旧改它,于是切回来时状态天然一致。
@@ -182,7 +182,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
       final gen = ref.read(generateProvider);
       // 角色 / 分区会话即使没命中(已被删)也**不**退回主提示词:那正是
       // 这个页面从前的 bug——回写会静默盖掉用户的主提示词。
-      // 载入原文草稿(带回禁用/折叠);草稿过期(提示词被编辑器之外改过)
+      // 载入原文草稿(带回禁用标记);草稿过期(提示词被编辑器之外改过)
       // 时 pickEditorText 自动退回定稿。
       final (String pos, String neg) = switch ((id, sectionId)) {
         (null, null) => (
@@ -301,13 +301,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
     if (mounted && !_focus.hasFocus) _feedTranslation(_controller.text);
   }
 
-  /// 补全结果里没译文的行,交给同一条后端翻译通道(共享库 → LLM → 回写)。
-  ///
-  /// D 站给的行只有 `/api/tags/wiki` 那一路中文名,wiki 没写中文别名的就空着 ——
-  /// web 那边正是在这一步回头去取翻译,app 先前漏了整步。到货后
-  /// [_refreshAnnotations] 重建补全条,[transOf] 现查即显示。
-  ///
-  /// 只喂标签与角色:画师串 / OC 是本地库实体,名字不是 Danbooru 标签。
+  /// 补全结果里没译文的行交给后端翻译通道(共享库 → LLM → 回写)。
   void _feedSuggestTranslation(SuggestResult res) {
     _transSvc.request([
       for (final s in res.flat)
@@ -367,7 +361,6 @@ class _EditorPageState extends ConsumerState<EditorPage>
       _setChromeHidden(false);
     }
     if (text != _prevText) {
-      if (_guardFoldEdit(text)) return; // 折叠被啃 → 改判为整只删,已自行落地
       _prevText = text;
       _syncedText = text;
       _notifier.editActive(text);
@@ -382,70 +375,8 @@ class _EditorPageState extends ConsumerState<EditorPage>
       }
       // 双击/长按选词 → 扩到整枚词条;改完选区会再进一次监听走 _routeCursor
       if (_captureTagSelection(prevSel)) return;
-      if (_snapCaretOutOfFold()) return;
       _routeCursor(); // 纯移光标 → 右邻判定
     }
-  }
-
-  // ---- 折叠在正文里的交互 ----
-  // 正文里折叠只是占位符 `<#名字>`(折叠体在 EditorState.foldBodies 表里,
-  // 不进 TextField)。一次性:单击标题热区即解散(占位符原地换成内容)。
-  // 占位符是原子整体:光标不进内部、退格落在上面整只删——啃烂占位符会留下
-  // 解析不出的残渣。多字删除是主动划选,不拦(删掉占位符 = 删掉折叠,合理)。
-
-  Map<String, String> get _foldBodies => ref.read(editorProvider).foldBodies;
-
-  /// 单击折叠标题:一次性解散,占位符原地替换为折叠体。
-  void _unfoldByName(String name) {
-    for (final r in parseFoldRefs(_controller.text, _foldBodies)) {
-      if (r.name != name) continue;
-      _applyText(unfoldRef(_controller.text, r, _foldBodies), r.start);
-      // 展开的意图是「摊开看」,不是「查首个词」:光标落在展开内容的
-      // 头一个词上,路由会把它的词条面板弹出来 —— 压掉。
-      if (_panelTok != null) setState(() => _panelTok = null);
-      Haptics.selection();
-      return;
-    }
-  }
-
-  /// 光标落进占位符内部 → 吸到最近的边缘。处理了返回 true。
-  ///
-  /// **必须 _muting 包住 selection 写入**:改 selection 会同步 notifyListeners →
-  /// 重入本 _onCtrl。不 mute 虽不至死循环(吸附后 off 已在边缘不再匹配),但会
-  /// 平白多走一轮路由;mute 后手动 _routeCursor 归位 dock,干净一次到位。
-  bool _snapCaretOutOfFold() {
-    final sel = _controller.selection;
-    if (!sel.isValid || !sel.isCollapsed) return false;
-    final off = sel.baseOffset;
-    for (final r in parseFoldRefs(_controller.text, _foldBodies)) {
-      if (off <= r.start || off >= r.end) continue;
-      _muting = true;
-      final to = (off - r.start) < (r.end - off) ? r.start : r.end;
-      _prevSel = TextSelection.collapsed(offset: to);
-      _controller.selection = _prevSel;
-      _muting = false;
-      _routeCursor();
-      return true;
-    }
-    return false;
-  }
-
-  /// 单字删除若落在占位符上,改判为整只删除。删除点 d 用闭区间
-  /// (`>= r.start`):退格删的是 d 左边那个字,d 落在 start 时删的正是
-  /// `<`,该算命中。
-  bool _guardFoldEdit(String next) {
-    if (next.length != _prevText.length - 1) return false;
-    final d = _controller.selection.baseOffset;
-    if (d < 0) return false;
-    for (final r in parseFoldRefs(_prevText, _foldBodies)) {
-      if (d >= r.start && d < r.end) {
-        final (out, cursor) = deleteFoldRef(_prevText, r);
-        _applyText(out, cursor);
-        Haptics.selection();
-        return true;
-      }
-    }
-    return false;
   }
 
   /// 双击/长按选词的 tag 捕获(web handleDoubleClick 同款):
@@ -523,31 +454,17 @@ class _EditorPageState extends ConsumerState<EditorPage>
               (off > toks[i].nameStart && off < toks[i].nameEnd))) {
         tok = toks[i];
       }
-      // 折叠占位符不是词条:词条栏对它没有任何有意义的操作
-      // (权重/禁用/删除该走整块语义),点标题解散才是它的交互。
-      if (tok case final Tok hit) {
-        for (final r in parseFoldRefs(text, _foldBodies)) {
-          if (r.start == hit.segStart && r.end == hit.segEnd) {
-            tok = null;
-            break;
-          }
-        }
-      }
     }
     _setPanelTok(tok);
   }
 
-  /// 芯片模式的「路由」:选中恰好一枚散标签时把光标(不可见,但 _tokAtCursor
-  /// 那一整套操作都读它)挪到该词名上,词条栏随之出这一枚;选中折叠段或多选
-  /// 则不出词条栏,交给批量面板。
-  ///
-  /// 光标同步是这套复用的关键:词条栏的加权/禁用/删除/SD 转换全都从光标反查
-  /// 词条,同步一次就全部原样可用,不必为芯片模式再写一份。
+  /// 芯片模式的「路由」:选中恰好一枚标签时把光标同步到该词名上,词条栏随之出这一枚;
+  /// 多选则交给批量面板。
   void _syncChipCursor() {
     _clearSuggest();
     final text = _controller.text;
-    final units = topLevelUnits(text, _foldBodies);
-    // 文本被改短(删除/展开)后旧下标可能越界,先滤掉再谈选中了什么
+    final units = topLevelUnits(text);
+    // 文本被改短后旧下标可能越界,先滤掉再谈选中了什么
     final live = {
       for (final i in _chipSel)
         if (i >= 0 && i < units.length) i,
@@ -556,14 +473,14 @@ class _EditorPageState extends ConsumerState<EditorPage>
     Tok? tok;
     if (live.length == 1) {
       final u = units[live.first];
-      final at = u.isFold ? u.start : u.tok!.nameStart;
+      final at = u.tok.nameStart;
       if (_controller.selection.baseOffset != at) {
         _muting = true;
         _prevSel = TextSelection.collapsed(offset: at);
         _controller.selection = _prevSel;
         _muting = false;
       }
-      if (!u.isFold && _settings.enableTagPanel) tok = u.tok;
+      if (_settings.enableTagPanel) tok = u.tok;
     }
     _setPanelTok(tok);
   }
@@ -696,8 +613,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
               _pick(s);
             },
             onInsert: _chipMode
-                ? (s) =>
-                      _appendTag(_insertTextOf(s, plainSlot: true), quiet: true)
+                ? (s) => _appendTag(s.text, quiet: true)
                 : _insertAppend,
             onCollapse: () => Navigator.of(ctx).pop(),
           ),
@@ -712,7 +628,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
 
   /// 长按补全横条上的标签 / 角色 / 作品芯片:弹出居中详情弹窗,点「使用」后落地。
   Future<void> _openSuggestDetail(Suggestion s) async {
-    if (!canShowWiki(s.kind)) return;
+    if (s.natural) return;
     Haptics.selection();
     final picked = await showSuggestionWikiDialog(
       context,
@@ -757,22 +673,6 @@ class _EditorPageState extends ConsumerState<EditorPage>
     if (mounted && !_chipMode) _focus.requestFocus();
   }
 
-  /// 建议的落地文本。画师串 / OC 标签组这类**一次带进来一整组**的建议
-  /// 自动折叠:内容注册进折叠表,正文只落占位符 `<#名字>`;单枚标签照常平铺。
-  ///
-  /// 两处不折:
-  /// - 角色提示词(charId != null)—— 折叠只服务主提示词;
-  /// - 落点不干净([plainSlot] = false,即被 `{}` / `N::` / `~` 包着)——
-  ///   占位符要独占一段才是折叠单元,塞半截词里徒增乱子。
-  String _insertTextOf(Suggestion s, {required bool plainSlot}) {
-    final ins = s.insertText ?? s.text;
-    if (widget.charId != null || !plainSlot) return ins;
-    final body = ins.trim();
-    if (parseToks(body).length < 2) return ins; // 单枚不折,折了徒增记号
-    final name = _notifier.registerFold(s.text, body);
-    return foldRefLiteral(name);
-  }
-
   /// `+` 连续插入:把建议追加为当前词后的新标签,弹层保持打开、结果冻结。
   /// 走独立路径(不经 [_routeCursor]),避免清掉正在浏览的补全列表。
   void _insertAppend(Suggestion s) {
@@ -782,8 +682,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
       0,
       text.length,
     );
-    // 追加到词条之后,落点天然干净
-    final ins = _insertTextOf(s, plainSlot: true);
+    final ins = s.text;
     final newText = '${text.substring(0, at)}, $ins${text.substring(at)}';
     final cursor = at + 2 + ins.length;
     _muting = true;
@@ -819,11 +718,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
     _prevSel = _controller.selection;
     _muting = false;
     _notifier.editActive(text, structural: structural, extracted: extracted);
-    // 打字走 _onCtrl 会喂翻译,这条路径 _muting 压掉了 _onCtrl,必须自己喂 ——
-    // 否则**所有**程序化改文本(折叠展开/补全插入/多选批量)带进来的新词
-    // 都问不到后端翻译,只能退出重进页面才补上(_syncFromProvider 那次)。
-    // 折叠展开尤其明显:折叠体里的词此前只在旁路表里,正文从没见过它们。
-    // request() 内部按「已问过/已有译文」去重,重复调很便宜。
+    // _muting 压掉了 _onCtrl,程序化改文本后主动喂后端翻译通道。
     _feedTranslation(text);
     _reroute();
   }
@@ -854,7 +749,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
     // 打出来的),输入框清空接着打下一枚。
     if (_chipMode) {
       _resetInput();
-      _appendTag(_insertTextOf(s, plainSlot: true));
+      _appendTag(s.text);
       _inputFocus.requestFocus();
       return;
     }
@@ -862,9 +757,8 @@ class _EditorPageState extends ConsumerState<EditorPage>
     final off = _controller.selection.baseOffset;
     final toks = parseToks(text);
     final i = tokIndexAt(text, off, toks);
+    final ins = s.text;
     if (i < 0) {
-      // 光标在逗号/空隙上:落点干净
-      final ins = _insertTextOf(s, plainSlot: true);
       final replaced = text.replaceRange(off, off, ins);
       final (withComma, cursor) = _withTrailingComma(
         replaced,
@@ -880,18 +774,11 @@ class _EditorPageState extends ConsumerState<EditorPage>
     final cut = off.clamp(t.nameStart, t.nameEnd);
     final rightName = text.substring(cut, t.nameEnd).trimLeft();
     if (rightName.isEmpty) {
-      // 整枚替换:被替换的词条本身没有权重/禁用语法时,落点才算干净
-      final ins = _insertTextOf(
-        s,
-        plainSlot: t.segStart == t.nameStart && t.segEnd == t.nameEnd,
-      );
       final newText = text.replaceRange(t.nameStart, t.nameEnd, ins);
       final end = t.segEnd + (ins.length - (t.nameEnd - t.nameStart));
       final (withComma, cursor) = _withTrailingComma(newText, end);
       _applyText(withComma, cursor);
     } else {
-      // 拆分现有 token:落点夹在半截词里,不折
-      final ins = _insertTextOf(s, plainSlot: false);
       final newText = text.replaceRange(
         t.nameStart,
         t.nameEnd,
@@ -1021,7 +908,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
   /// 出来重选。只有两种情况自动退出:选空了(没东西可搬)、或选到没有有效落点
   /// (比如全选了,搬到哪儿都还是原样),那时留在落位阶段只会是个点不动的空壳。
   void _setChipSel(Set<int> next, {bool enterPlacing = false}) {
-    final units = topLevelUnits(_controller.text, _foldBodies).length;
+    final units = topLevelUnits(_controller.text).length;
     setState(() {
       _chipSel = next;
       _chromeHidden = false; // 点了芯片 = 要操作了,面板得在
@@ -1042,7 +929,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
   void _chipLongPress(int i) {
     if (_chipPlacing) return;
     final next = _chipSel.contains(i) ? {..._chipSel} : {i};
-    final units = topLevelUnits(_controller.text, _foldBodies).length;
+    final units = topLevelUnits(_controller.text).length;
     if (chipValidGaps(next, units).isEmpty) return; // 没有落点就别进空阶段
     Haptics.medium(); // 拾起
     _setChipSel(next, enterPlacing: true);
@@ -1103,11 +990,9 @@ class _EditorPageState extends ConsumerState<EditorPage>
       _chipDelete();
       return;
     }
-    final units = topLevelUnits(_controller.text, _foldBodies);
+    final units = topLevelUnits(_controller.text);
     if (units.isEmpty) return;
-    final (text, cursor) = deleteUnits(_controller.text, _foldBodies, {
-      units.length - 1,
-    });
+    final (text, cursor) = deleteUnits(_controller.text, {units.length - 1});
     _applyText(text, cursor);
   }
 
@@ -1191,19 +1076,14 @@ class _EditorPageState extends ConsumerState<EditorPage>
     return best;
   }
 
-  /// 复制所选:折叠摊平成成员(占位符出了这个 app 没意义),其余原文照搬,
-  /// 权重/禁用记号一并带走,逗号拼接。
+  /// 复制所选:原文照搬,权重/禁用记号一并带走,逗号拼接。
   void _copyUnits(Set<int> sel) {
     final text = _controller.text;
-    final units = topLevelUnits(text, _foldBodies);
+    final units = topLevelUnits(text);
     final ordered = sel.where((i) => i >= 0 && i < units.length).toList()
       ..sort();
     final parts = [
-      for (final i in ordered)
-        if (units[i].isFold)
-          _foldBodies[units[i].fold!.name] ?? ''
-        else
-          text.substring(units[i].start, units[i].end),
+      for (final i in ordered) text.substring(units[i].start, units[i].end),
     ];
     final out = [
       for (final p in parts)
@@ -1218,25 +1098,14 @@ class _EditorPageState extends ConsumerState<EditorPage>
     );
   }
 
-  /// 提取所选为新分区:所选从这一段拿掉,原样(权重、禁用、折叠都带着)放进
-  /// 新建的一格,接在分区列表最后;在负面页提取的进那一格的负面。
-  /// [remove] 按各自的多选方式删掉所选并清掉选中,返回删后的正文与光标。
-  ///
-  /// 先删后建:删不动(选区和折叠连在同一个组里,同「删除」会原样退回)就
-  /// 不建格。这一步进撤销档时记着建出的那一格,撤回正文时一并拿掉。
-  /// 整组选中时组权重跟着走,只取一部分不带(见 [extractUnitsDraft])。
+  /// 提取所选为新分区:所选从这一段拿掉,原样(权重、禁用都带着)放进新建的一格,
+  /// 接在分区列表最后;在负面页提取的进那一格的负面。
   void _extractUnits(Set<int> sel, (String, int) Function() remove) {
     final text = _controller.text;
-    final draft = expandFolds(
-      extractUnitsDraft(text, _foldBodies, sel),
-      _foldBodies,
-    ).trim();
+    final draft = extractUnitsDraft(text, sel).trim();
     if (draft.isEmpty) return;
     final (next, cursor) = remove();
-    if (next == text) {
-      hintSnack(context, context.l10n.cantExtractFold);
-      return;
-    }
+    if (next == text) return;
     final section = ref
         .read(generateProvider.notifier)
         .addSectionFrom(
@@ -1253,7 +1122,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
   }
 
   void _chipExtract() => _extractUnits(_chipSel, () {
-    final out = deleteUnits(_controller.text, _foldBodies, _chipSel);
+    final out = deleteUnits(_controller.text, _chipSel);
     _setChipSel({});
     return out;
   });
@@ -1268,21 +1137,19 @@ class _EditorPageState extends ConsumerState<EditorPage>
     });
   }
 
-  /// 多选移动落地:所选顶层单元整批搬到间隙 [to]。折叠占位符作为一整块
-  /// 移动;保留分隔/换行排版。搬完清空选中(这一批已经放到位了)。
+  /// 多选移动落地:所选顶层单元整批搬到间隙 [to],保留分隔/换行排版并清空选中。
   void _moveUnits(int to) {
-    final next = moveUnits(_controller.text, _foldBodies, _chipSel, to);
+    final next = moveUnits(_controller.text, _chipSel, to);
     _setChipSel({}); // 顺带退出落位阶段
     _applyText(next, _controller.selection.baseOffset.clamp(0, next.length));
   }
 
-  /// 批量禁用/启用的目标态:所选里**第一枚散标签**的反态,全体向它对齐
-  /// (web 同款语义);全是折叠 → null,没得禁用。两处多选共用。
+  /// 批量禁用/启用的目标态:所选第一枚词条的反态,全体向它对齐。
   bool? _disableTarget(List<TopUnit> units, Iterable<int> sel) {
     final ordered = sel.toList()..sort();
     for (final i in ordered) {
       if (i < 0 || i >= units.length) continue;
-      if (units[i].tok case final t?) return !t.disabled;
+      return !units[i].tok.disabled;
     }
     return null;
   }
@@ -1300,7 +1167,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
 
   void _chipWrap(bool up) {
     if (_chipSel.isEmpty) return;
-    _applyChip(batchWrapUnits(_controller.text, _foldBodies, _chipSel, up: up));
+    _applyChip(batchWrapUnits(_controller.text, _chipSel, up: up));
   }
 
   void _chipStepMult(bool up) {
@@ -1309,28 +1176,24 @@ class _EditorPageState extends ConsumerState<EditorPage>
     final next =
         ((_chipMult + (up ? step : -step)) * 100).roundToDouble() / 100;
     _chipMult = next;
-    _applyChip(
-      batchSetMultUnits(_controller.text, _foldBodies, _chipSel, next),
-    );
+    _applyChip(batchSetMultUnits(_controller.text, _chipSel, next));
   }
 
   void _chipClearWeight() {
     if (_chipSel.isEmpty) return;
     _chipMult = 1.0;
-    _applyChip(batchClearWeightUnits(_controller.text, _foldBodies, _chipSel));
+    _applyChip(batchClearWeightUnits(_controller.text, _chipSel));
   }
 
   void _chipToggleDisabled() {
-    final units = topLevelUnits(_controller.text, _foldBodies);
+    final units = topLevelUnits(_controller.text);
     final target = _disableTarget(units, _chipSel);
-    if (target == null) return; // 全是折叠,没得禁用
-    _applyChip(
-      setUnitsDisabled(_controller.text, _foldBodies, _chipSel, target),
-    );
+    if (target == null) return;
+    _applyChip(setUnitsDisabled(_controller.text, _chipSel, target));
   }
 
   void _chipDelete() {
-    final (text, cursor) = deleteUnits(_controller.text, _foldBodies, _chipSel);
+    final (text, cursor) = deleteUnits(_controller.text, _chipSel);
     _setChipSel({});
     _applyText(text, cursor);
   }
@@ -1347,16 +1210,6 @@ class _EditorPageState extends ConsumerState<EditorPage>
   /// 芯片模式的「选中整组」:把组盖住的单元全收进选中(文本模式那版改的是
   /// 选区,这边没有选区可改)。
   void _chipSelectGroup(Set<int> covered) => _setChipSel(covered);
-
-  /// 芯片模式解散折叠:选中的那一枚折叠段原地摊成成员。
-  void _chipUnfold() {
-    final units = topLevelUnits(_controller.text, _foldBodies);
-    if (_chipSel.length != 1) return;
-    final i = _chipSel.first;
-    if (i < 0 || i >= units.length || !units[i].isFold) return;
-    _setChipSel({});
-    _unfoldByName(units[i].fold!.name);
-  }
 
   // ---- 划词多选批量操作(dock 批量面板;逐词应用,应用后保持选区)----
 
@@ -1395,9 +1248,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
   void _multiWrap(bool up) {
     final r = _multiRange;
     if (r == null) return;
-    _applyBatchKeep(
-      batchWrapUnits(_controller.text, _foldBodies, _rangeSel(r), up: up),
-    );
+    _applyBatchKeep(batchWrapUnits(_controller.text, _rangeSel(r), up: up));
   }
 
   void _multiStepMult(bool up) {
@@ -1407,18 +1258,14 @@ class _EditorPageState extends ConsumerState<EditorPage>
     final next =
         ((_multiMult + (up ? step : -step)) * 100).roundToDouble() / 100;
     _multiMult = next;
-    _applyBatchKeep(
-      batchSetMultUnits(_controller.text, _foldBodies, _rangeSel(r), next),
-    );
+    _applyBatchKeep(batchSetMultUnits(_controller.text, _rangeSel(r), next));
   }
 
   void _multiClear() {
     final r = _multiRange;
     if (r == null) return;
     _multiMult = 1.0;
-    _applyBatchKeep(
-      batchClearWeightUnits(_controller.text, _foldBodies, _rangeSel(r)),
-    );
+    _applyBatchKeep(batchClearWeightUnits(_controller.text, _rangeSel(r)));
   }
 
   /// 划词批量的「选中整组」:选区扩到整个权重组,经选区监听重进面板。
@@ -1432,18 +1279,15 @@ class _EditorPageState extends ConsumerState<EditorPage>
     );
   }
 
-  /// 批量禁用/启用:与多选模式同一条语义(第一枚散标签定目标,折叠跳过)。
-  /// 从前按词条区间套 `~`,选区扫过折叠占位符时会把折叠拆散。
+  /// 批量禁用/启用:所选第一枚词条定目标,全体对齐。
   void _multiToggleDisabled() {
     final r = _multiRange;
     if (r == null) return;
     final sel = _rangeSel(r);
-    final units = topLevelUnits(_controller.text, _foldBodies);
+    final units = topLevelUnits(_controller.text);
     final target = _disableTarget(units, sel);
     if (target == null) return;
-    _applyBatchKeep(
-      setUnitsDisabled(_controller.text, _foldBodies, sel, target),
-    );
+    _applyBatchKeep(setUnitsDisabled(_controller.text, sel, target));
   }
 
   void _multiDelete() {
@@ -1619,10 +1463,6 @@ class _EditorPageState extends ConsumerState<EditorPage>
     final settings =
         ref.watch(editorSettingsProvider).value ?? const EditorSettings();
     _controller.showTrans = settings.showTranslation;
-    // 折叠表灌进控制器(着色/热区/药丸判占位符用);registerFold/load 改表
-    // 即触发本 build 重灌 + 重绘。
-    final foldBodies = ref.watch(editorProvider.select((s) => s.foldBodies));
-    _controller.foldBodies = foldBodies;
     // 完整版权重面板 / 批量面板弹出时收起顶栏;单行精简版与补全条不收顶栏。
     final dock = _dock();
     final compactDock = dock is TagPanel && dock.compact;
@@ -1642,7 +1482,6 @@ class _EditorPageState extends ConsumerState<EditorPage>
       child: settings.chipMode
           ? ChipFlowView(
               controller: _controller,
-              foldBodies: foldBodies,
               selection: _chipSel,
               onSelectionChanged: _setChipSel,
               onLongPressChip: _chipLongPress,
@@ -1669,7 +1508,6 @@ class _EditorPageState extends ConsumerState<EditorPage>
                     showWeightWash: settings.showWeightWash,
                     fontSize: settings.fontSize,
                     onCursorDrag: _setCursorDragging,
-                    onFoldTap: _unfoldByName,
                     hint: context.l10n.editorInputHint,
                   ),
                 ),
@@ -1858,26 +1696,14 @@ class _EditorPageState extends ConsumerState<EditorPage>
     required VoidCallback onDelete,
     required VoidCallback onClose,
     required VoidCallback onExtract,
-    VoidCallback? onUnfold,
   }) {
-    final units = topLevelUnits(_controller.text, _foldBodies);
+    final units = topLevelUnits(_controller.text);
     final live = {
       for (final i in sel)
         if (i >= 0 && i < units.length) i,
     };
-    var canDisable = false;
-    var anyEnabled = false;
-    for (final i in live) {
-      if (units[i].tok case final t?) {
-        // 折叠单元不能禁用(套 ~ 会把折叠拆散),全是折叠时这个键就该灰着
-        canDisable = true;
-        if (!t.disabled) anyEnabled = true;
-      }
-    }
-    // 「展开」只在恰好选中一枚折叠段时给:多选里混着折叠,展开谁都说不清
-    final fold = live.length == 1 && units[live.first].isFold
-        ? units[live.first].fold!
-        : null;
+    final canDisable = live.isNotEmpty;
+    final anyEnabled = live.any((i) => !units[i].tok.disabled);
     final group = _groupSelOf(units, live);
     return BatchPanel(
       key: key,
@@ -1890,10 +1716,6 @@ class _EditorPageState extends ConsumerState<EditorPage>
       onSelectGroup: group == null
           ? null
           : () => onSelectGroup(group.$1, group.$2),
-      onUnfold: fold == null ? null : onUnfold,
-      foldCount: fold == null
-          ? 0
-          : parseToks(_foldBodies[fold.name] ?? '').length,
       onCopy: () => _copyUnits(live),
       // 分区只属于主提示词:角色会话不给
       onExtract: widget.charId == null ? onExtract : null,
@@ -1941,7 +1763,6 @@ class _EditorPageState extends ConsumerState<EditorPage>
           onDelete: _chipDelete,
           onClose: () => _setChipSel({}),
           onExtract: _chipExtract,
-          onUnfold: _chipUnfold,
         );
       }
     } else if (_multiRange != null) {
@@ -2000,7 +1821,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
             ? null
             : _chipMode
             ? () {
-                final units = topLevelUnits(_controller.text, _foldBodies);
+                final units = topLevelUnits(_controller.text);
                 final g = _groupSelOf(units, _chipSel);
                 if (g != null) _chipSelectGroup(g.$2);
               }

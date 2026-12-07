@@ -3,7 +3,7 @@
 /// 此文件不依赖任何编辑器模型,避免循环引用。
 library;
 
-enum SuggestionKind { tag, character, oc, work, artist }
+enum SuggestionKind { tag, character, work }
 
 class Suggestion {
   const Suggestion({
@@ -13,29 +13,20 @@ class Suggestion {
     this.source,
     this.note,
     this.count = 0,
-    this.insertText,
     this.natural = false,
-    this.local = false,
   });
 
   /// 英文标签 / 实体名
   final String text;
   final SuggestionKind kind;
 
-  /// 实际插入 prompt 的载荷(为空则用 [text])。画师=artist_string、OC=tag_group;
-  /// 作品**不用**这个字段(默认插作品 tag 本身),随机角色见 [randomPick]。
-  final String? insertText;
-
   /// 「翻译为英文」自然语言行:选中时才把 [text](中文)整句翻成英文再替换。
   final bool natural;
-
-  /// 出自本机的灵感库,而不是后端公共库。目前只有 OC 两边都有,本地的排前面。
-  final bool local;
 
   /// 中文翻译
   final String? trans;
 
-  /// 来源。角色 = 出处作品;OC = 「本地库」或公共库作者(见 `ArtistOcLibrary.search`)。
+  /// 角色出处作品
   final String? source;
 
   /// 附注(作品的插入说明)
@@ -51,9 +42,7 @@ class Suggestion {
     String? source,
     String? note,
     int? count,
-    String? insertText,
     bool? natural,
-    bool? local,
   }) => Suggestion(
     text: text ?? this.text,
     kind: kind ?? this.kind,
@@ -61,9 +50,7 @@ class Suggestion {
     source: source ?? this.source,
     note: note ?? this.note,
     count: count ?? this.count,
-    insertText: insertText ?? this.insertText,
     natural: natural ?? this.natural,
-    local: local ?? this.local,
   );
 }
 
@@ -162,42 +149,22 @@ void cacheTagMeta(String text, {String? trans, int? count}) {
 class SuggestResult {
   const SuggestResult({
     this.characters = const [],
-    this.ocs = const [],
     this.works = const [],
-    this.artists = const [],
     this.tags = const [],
   });
 
   final List<Suggestion> characters;
-  final List<Suggestion> ocs;
   final List<Suggestion> works;
-  final List<Suggestion> artists;
   final List<Suggestion> tags;
 
-  bool get hasEntities =>
-      characters.isNotEmpty ||
-      ocs.isNotEmpty ||
-      works.isNotEmpty ||
-      artists.isNotEmpty;
+  bool get hasEntities => characters.isNotEmpty || works.isNotEmpty;
 
   bool get isEmpty => tags.isEmpty && !hasEntities;
 
-  int get total =>
-      characters.length +
-      ocs.length +
-      works.length +
-      artists.length +
-      tags.length;
+  int get total => characters.length + works.length + tags.length;
 
-  /// 横向态排列:实体(画师/角色/OC/作品)优先,后接标签
-  /// 全部建议,与两个补全界面同序(自有库在前,见 completion_bar)。
-  List<Suggestion> get flat => [
-    ...artists,
-    ...ocs,
-    ...characters,
-    ...works,
-    ...tags,
-  ];
+  /// 实体(角色 / 作品)优先,后接标签。
+  List<Suggestion> get flat => [...characters, ...works, ...tags];
 }
 
 /// 热度缩写:1200 → 1.2k,320000 → 320k;<1000 不显示(返回 null)
@@ -279,15 +246,6 @@ const _characters = <Suggestion>[
   ),
 ];
 
-const _ocs = <Suggestion>[
-  Suggestion(
-    text: '雪莉',
-    kind: SuggestionKind.oc,
-    note: '插入为角色配置(正/负两段)',
-    trans: '我的 OC',
-  ),
-];
-
 const _works = <Suggestion>[
   Suggestion(
     text: 'yuru yuri',
@@ -337,7 +295,7 @@ List<Suggestion> _filter(List<Suggestion> src, String q) {
   return [for (final e in scored) e.$2];
 }
 
-/// 主查询:按四类分别过滤排序。alphabetical=true 时标签改按字母序。
+/// 主查询:按角色 / 作品 / 标签分别过滤排序。alphabetical=true 时标签改按字母序。
 SuggestResult querySuggestions(String query, {bool alphabetical = false}) {
   final q = query.trim();
   if (q.isEmpty) return const SuggestResult();
@@ -347,7 +305,6 @@ SuggestResult querySuggestions(String query, {bool alphabetical = false}) {
   }
   return SuggestResult(
     characters: _filter(_characters, q),
-    ocs: _filter(_ocs, q),
     works: _filter(_works, q),
     tags: tags,
   );
@@ -374,11 +331,7 @@ OfflineTagMeta? offlineTagMeta;
 String? transOf(Suggestion s) {
   final t = s.trans;
   if (t != null && t.isNotEmpty) return t;
-  return switch (s.kind) {
-    // 画师串 / OC 是本地库实体,名字不是 Danbooru 标签,反查只会串味
-    SuggestionKind.artist || SuggestionKind.oc => null,
-    _ => translationOf(s.text),
-  };
+  return translationOf(s.text);
 }
 
 /// 供注音流反查某个已确定标签的中文翻译(网络回填缓存 → 离线词库 → 内置兜底)

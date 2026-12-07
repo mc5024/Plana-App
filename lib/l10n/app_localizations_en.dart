@@ -1583,17 +1583,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get extractAsSection => 'Extract as New Section';
 
   @override
-  String foldSegment(int n) {
-    String _temp0 = intl.Intl.pluralLogic(
-      n,
-      locale: localeName,
-      other: '$n tags',
-      one: '1 tag',
-    );
-    return 'Fold · $_temp0';
-  }
-
-  @override
   String get expand => 'Expand';
 
   @override
@@ -1651,7 +1640,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get entitySuggestionsDesc =>
-      'Include artists / characters / OCs / works in suggestions';
+      'Include characters / works in suggestions';
 
   @override
   String get autoComma => 'Auto Comma';
@@ -1682,9 +1671,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get weightStepDesc => 'How much each +/− step changes the value';
-
-  @override
-  String get kindArtist => 'Artists';
 
   @override
   String get kindWork => 'Works';
@@ -1761,10 +1747,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get cantExtractFold =>
-      'The selection is joined to a fold and can\'t be extracted';
-
-  @override
   String extractedTo(String name) {
     return 'Extracted to “$name”';
   }
@@ -1800,9 +1782,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get saveAndBack => 'Save and Return';
-
-  @override
-  String get localLibrary => 'Local';
 
   @override
   String get untitledVibe => 'Untitled Vibe';

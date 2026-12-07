@@ -4,8 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/util/nai_tokenizer.dart';
-import '../../editor/editor_models.dart'
-    show outputOf, parseFolds, pickEditorText;
+import '../../editor/editor_models.dart' show outputOf, pickEditorText;
 import '../../editor/editor_page.dart';
 import '../../inspiration/codex/codex_favorites.dart' show CodexFavorite;
 import '../../inspiration/codex/codex_models.dart' show CodexMeta, CodexType;
@@ -926,79 +925,27 @@ class _Preview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
-    // 停用:字灰掉再加一道删除线,一眼看出这一格不进载荷
-    final style = context.texts.bodyMedium!.copyWith(
-      color: enabled ? scheme.onSurfaceVariant : scheme.outline,
-      decoration: enabled ? null : TextDecoration.lineThrough,
-      decorationColor: scheme.outline,
-      decorationThickness: 2,
-    );
-    final pieces = previewPieces(draft);
-    if (pieces.isEmpty) {
+    final text = outputOf(draft);
+    if (text.isEmpty) {
       return Text(
         context.l10n.tapToEdit,
         maxLines: 1,
         style: context.texts.bodyMedium!.copyWith(color: scheme.outline),
       );
     }
-    final spans = <InlineSpan>[];
-    for (var i = 0; i < pieces.length; i++) {
-      final p = pieces[i];
-      if (i > 0) {
-        // 折叠签之间空一格就够,纯文本之间照写逗号
-        final pill = p.fold || pieces[i - 1].fold;
-        spans.add(TextSpan(text: pill ? ' ' : ', '));
-      }
-      spans.add(
-        p.fold
-            ? WidgetSpan(
-                alignment: PlaceholderAlignment.middle,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 1,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    p.text,
-                    style: context.texts.labelMedium!.copyWith(
-                      color: style.color,
-                      decoration: style.decoration,
-                      decorationColor: style.decorationColor,
-                    ),
-                  ),
-                ),
-              )
-            : TextSpan(text: p.text),
-      );
-    }
-    return Text.rich(
-      TextSpan(children: spans),
+    // 停用:字灰掉再加一道删除线,一眼看出这一格不进载荷
+    return Text(
+      text,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: style,
+      style: context.texts.bodyMedium!.copyWith(
+        color: enabled ? scheme.onSurfaceVariant : scheme.outline,
+        decoration: enabled ? null : TextDecoration.lineThrough,
+        decorationColor: scheme.outline,
+        decorationThickness: 2,
+      ),
     );
   }
-}
-
-/// 预览片段:折叠只取名字,折叠之间的文字取定稿(禁用词剔掉)。
-List<({String text, bool fold})> previewPieces(String draft) {
-  String clean(String s) =>
-      outputOf(s).replaceAll(RegExp(r'^[,，\s]+|[,，\s]+$'), '');
-  final out = <({String text, bool fold})>[];
-  var at = 0;
-  for (final f in parseFolds(draft)) {
-    final before = clean(draft.substring(at, f.start));
-    if (before.isNotEmpty) out.add((text: before, fold: false));
-    if (f.name.trim().isNotEmpty) out.add((text: f.name.trim(), fold: true));
-    at = f.end;
-  }
-  final rest = clean(draft.substring(at));
-  if (rest.isNotEmpty) out.add((text: rest, fold: false));
-  return out;
 }
 
 /// 负面预览:前 3 个 tag + "+N" 溢出提示;没写返回空串。提示词卡与角色卡共用。

@@ -148,21 +148,8 @@ class WeightSpan {
   final double mult;
 }
 
-/// 折叠组 `<#名字: a, b>` —— 把一串词条收成一个命名整体。**仅编辑期语法**:
-/// [outputOf] 剥掉记号只留内容,NAI 永远拿不到它;记号本身靠原文草稿持久化
-/// (见 [pickEditorText])。记号落在词条 seg 之外(属分隔区),故删词/改权重/
-/// 排序天然不碰折叠语法。
-///
-/// **恒为最外层且不嵌套**:批量加权包出来的是 `<#名字: {a, b}>` 而非
-/// `{<#名字: a, b}>`(见 [_touchesFold] 的记号回避),解析顺序也据此固定
-/// 为「先剥折叠、再剥权重组」。
-///
-/// 开记号是 `<#` 两字符哨兵、名字后必须是**冒号加空格**,两道都满足才算
-/// 折叠。少一道都不行:早期用的 `<名字:` 会把 SD 生态的 `<lora:x:0.8>`、
-/// `<hypernet:f:1>` 误当折叠剥成 `x:0.8`,而本 app 带 SD→NAI 转换工具,
-/// 用户粘这类串是可预期的——那是把用户的提示词**静默改写后发给 NAI**。
-/// 颜文字 tag(`>_<`、`<o>_<o>`、`:<`、`<3`)本来就不含「冒号+空格」,
-/// 两版都安全,但哨兵让这条保证不再依赖巧合。见 fold_test.dart 的对抗用例。
+/// 历史折叠草稿的区间 `<#名字: a, b#>` / `<#名字: a, b>`。
+/// 仅用于兼容剥离旧草稿([stripFolds])及历史图库快照检索([parseFolds])。
 class FoldSpan {
   const FoldSpan({
     required this.start,
@@ -306,7 +293,7 @@ bool _closesWithTailDigits(String text, Match m) {
   final c = text[k];
   if (!_wordCharRe.hasMatch(c)) {
     // 符号只认紧贴的:`x :3::` 那种隔着空格的不猜
-    if (k != m.start - 1 || c == kFoldZw || ',，\n\r{[(~|}])'.contains(c)) {
+    if (k != m.start - 1 || ',，\n\r{[(~|}])'.contains(c)) {
       return false;
     }
     if (c == ':') {
@@ -820,17 +807,12 @@ List<Tok> _parse(
     // 闭记号要在权重组收口**之前**量 body 右界:组的 `}`/`]` 属于 body 内容。
     var foldEnd = -1, foldBodyE = -1;
     if (b > a && foldOpen >= 0) {
-      if (b - 2 >= a &&
-          text[b - 2] == kFoldClose[0] &&
-          text[b - 1] == kFoldClose[1]) {
-        // 专用收尾记号 [kFoldClose]:一眼定死,不必猜
+      if (b - 2 >= a && text[b - 2] == '#' && text[b - 1] == '>') {
         foldEnd = b;
         b = trimR(a, b - 2);
         foldBodyE = b;
       } else {
-        // 老草稿的裸 `>`:内容自己也可能带尖括号,只有**不欠着 body 里的 `<`**
-        // 时段尾那个 `>` 才是尾巴。`</artist>>` 于是收对了 —— 前一个 `>` 替
-        // `</artist` 收口,最后那个才是折叠的。见 [foldAngle] / [kFoldClose]。
+        // 兼容早期裸 `>` 收尾的旧草稿:不欠 body 里的 `<` 时段尾 `>` 才算闭合
         var depth = foldAngle;
         for (var k = a; k < b; k++) {
           final c = text[k];
@@ -907,25 +889,14 @@ List<Tok> _parse(
   return res;
 }
 
-/// 折叠的收尾记号。**不是**裸 `>`:折叠体就是一段提示词,里面本来就可能带
-/// 尖括号 —— `<artist>…</artist>` 这类包裹、`<lora:x:1>`、`<3` 颜文字,裸 `>`
-/// 判不清哪个才是尾巴。`#>` 与开头的 `<#` 对称,内容里撞不上。
-///
-/// 老草稿(裸 `>` 收尾)照常读得回,走 [parseToks] 里数尖括号那一支兜底;
-/// 读回来再存一次就换成这个写法,不必迁移历史数据。
-const String kFoldClose = '#>';
-
-/// `<` 后面这个字符像不像 `<artist>` / `</artist>` 那种标签开头。
-///
-/// 只认字母与 `/`:`<3`、`>_<` 这类颜文字标签同样带尖括号,把它们也算成
-/// 一层的话,反过来会把折叠**真正**的尾巴当成它们的收口吃掉。
+/// `<` 后面这个字符是否像 `<artist>` / `</artist>` 标签开头(兼容旧草稿解析)。
 bool _isTagOpen(String c) {
   if (c == '/') return true;
   final u = c.codeUnitAt(0);
   return (u >= 0x41 && u <= 0x5A) || (u >= 0x61 && u <= 0x7A);
 }
 
-/// 折叠列表(按出现顺序,不嵌套故互不重叠)。
+/// 兼容解析历史折叠草稿区间(按出现顺序,互不重叠)。
 List<FoldSpan> parseFolds(String text) {
   final out = <FoldSpan>[];
   parseToks(text, folds: out);
@@ -1245,25 +1216,11 @@ String toggleTokDisabled(String text, Tok tok) {
   return (a, b);
 }
 
-/// 改写区间是否压到了折叠记号。折叠恒为最外层,批量加权/清除只作用于成员,
-/// 包出来是 `<#名字: {a, b}#>`;把 `<#名字:` 卷进去会得到 `{<#名字: a, b}#>`,
-/// 记号错位、折叠再也解析不出来 —— 这种选区宁可不改。
-bool _touchesFold(String text, int a, int b) {
-  for (final f in parseFolds(text)) {
-    if (a < f.bodyStart && b > f.start) return true;
-    if (a < f.end && b > f.bodyEnd) return true;
-  }
-  return false;
-}
-
 /// 批量改写前,把「和选区交叠、却没被整个选中」的组拆成成员各自的权重
 /// (`1.2::a, b::` → `1.2::a::, 1.2::b::`,`{a, b}` → `{a}, {b}`):每枚词的
 /// 权重不变,只是选区边界上不再压着组记号。
 ///
-/// 整个包住选区的括号组留着 —— 在里面加权、套括号都合法。整个包住选区的
-/// 数值组只在 [keepEnclosingNum] 时留着:数值权重不嵌套,选区要写自己的
-/// 数值(加减 / 清除)就得先把外面那层拆开。拆不动(组员里有折叠占位符,
-/// 给它单独套记号会把折叠拆散)时返回 null。
+/// 整个包住选区的括号组留着;整个包住选区的数值组只在 [keepEnclosingNum] 时留着。
 String? _explodeAround(
   String text,
   int first,
@@ -1298,15 +1255,13 @@ String? _explodeAround(
       out = u;
       continue;
     }
-    final next = _explode(out, toks, hit);
-    if (next == null) return null;
-    out = next;
+    out = _explode(out, toks, hit);
   }
   return null;
 }
 
-/// 把组 [g] 拆成成员各自的权重;组员里有折叠占位符时返回 null。
-String? _explode(String text, List<Tok> toks, _GroupInfo g) {
+/// 把组 [g] 拆成成员各自的权重。
+String _explode(String text, List<Tok> toks, _GroupInfo g) {
   final edits = <(int, int, String)>[
     ?(g.closeStart < 0
         ? null
@@ -1314,7 +1269,6 @@ String? _explode(String text, List<Tok> toks, _GroupInfo g) {
   ];
   for (var i = g.lastTok; i >= g.firstTok; i--) {
     final t = toks[i];
-    if (t.name.contains(kFoldZw)) return null;
     if (g.brace) {
       final core = text.substring(t.coreStart, t.coreEnd);
       edits.add((t.coreStart, t.coreEnd, g.mult > 1 ? '{$core}' : '[$core]'));
@@ -1354,7 +1308,6 @@ String batchWrap(String text, int first, int last, {required bool up}) {
   final src = _batchSource(text, first, l, keepEnclosingNum: true);
   if (src == null || parseToks(src).length != toks.length) return text;
   final (a, b) = _rangeBounds(src, first, l);
-  if (_touchesFold(src, a, b)) return text;
   final sub = src.substring(a, b);
   return src.replaceRange(a, b, up ? '{$sub}' : '[$sub]');
 }
@@ -1378,7 +1331,6 @@ String batchSetMult(String text, int first, int last, double m) {
   final mm = (m * 100).roundToDouble() / 100;
   final cleaned = _cleanJoin(toks, first, l);
   final (a, b) = _rangeBounds(src, first, l);
-  if (_touchesFold(src, a, b)) return text;
   final result = (mm - 1.0).abs() >= 0.005
       ? naiNumWeight(fmtMult(mm), cleaned)
       // 只清不包时,原来开头那枚前缀若截断着前一个没收口的组,替它收口
@@ -1399,7 +1351,6 @@ String batchClearWeight(String text, int first, int last) {
   final toks = parseToks(src);
   if (toks.length != toks0.length) return text;
   final (a, b) = _rangeBounds(src, first, l);
-  if (_touchesFold(src, a, b)) return text;
   final close = _truncatedAt(src, a, toks[first].nameStart) ? '::' : '';
   return src.replaceRange(a, b, '$close${_cleanJoin(toks, first, l)}');
 }
@@ -1440,7 +1391,6 @@ String batchSetDisabled(String text, int first, int last, bool disabled) =>
     return (text, toks[first].segStart);
   }
   final (a, b) = _rangeBounds(src, first, l);
-  if (_touchesFold(src, a, b)) return (text, toks[first].segStart);
   // 同 deleteTok:优先吞右侧逗号,否则吞左侧
   final (s, e) = _withSeparator(src, a, b);
   final close = !_truncatedAt(src, a, parseToks(src)[first].nameStart)
@@ -1551,15 +1501,12 @@ String reorderToks(String text, int from, int to) {
   return (a, b);
 }
 
-/// 剥掉折叠记号,内容原样保留(含分隔与换行)。[outputOf] 的一环。
-/// 内容被剔空的折叠(成员全被禁用)整只删掉并吞一侧逗号——否则
-/// `a, <n: ~b~>, c` 会留下 `a, , c` 这样的空段发给 NAI。
+/// 剥掉历史折叠记号,内容原样保留(含分隔与换行)。
+/// 内容被剔空时整段删掉并吞一侧逗号。
 String stripFolds(String text) {
   final folds = parseFolds(text);
   if (folds.isEmpty) return text;
   var out = text;
-  // 倒序改写(折叠互不重叠且从左到右收集),前面的下标不漂移;
-  // 单只折叠内先删尾记号再删头记号,同理。
   for (final f in folds.reversed) {
     if (out.substring(f.bodyStart, f.bodyEnd).trim().isEmpty) {
       final (a, b) = _withSeparator(out, f.start, f.end);
@@ -1572,234 +1519,27 @@ String stripFolds(String text) {
   return out;
 }
 
-/// 折叠名里不能出现分隔与记号字符,否则解析必错位。空名兜底为「折叠」。
+/// 历史折叠名归一化(兼容历史图库快照按折叠名归类)。
 String sanitizeFoldName(String s) {
   final out = s
-      .replaceAll(kFoldZw, '') // 零宽空格是占位符边界,名字里混入会毁掉解析
+      .replaceAll('\u200b', '')
       .replaceAll(RegExp(r'[,，:<>\r\n\t]'), ' ')
       .trim();
   return out.isEmpty ? '折叠' : out;
 }
 
-/// 区间能否折叠:与任何既有折叠交叠则不行(折叠不嵌套)。
-/// 按解析结果判而不是扫 `<`/`>` 字符——`>_<`、`<3` 这类颜文字 tag 是
-/// 合法内容,不该因为长得像记号就被拦住。
-/// 按钮可用态与 [foldRange] 的拒绝条件同源,不会出现「点了没反应」。
-bool canFoldRange(String text, int first, int last) {
-  final infos = <_GroupInfo>[];
-  final toks = _parse(text, groupInfos: infos);
-  if (toks.isEmpty || first >= toks.length) return false;
-  final l = _clampLast(toks, last);
-  // 折叠恒为最外层:选区落在权重组里、或跨过组边界,折叠记号就得嵌进组里
-  for (final g in infos) {
-    if (g.empty || g.lastTok < first || g.firstTok > l) continue;
-    if (g.firstTok < first || g.lastTok > l) return false;
-  }
-  final (a, b) = _rangeBounds(text, first, l);
-  for (final f in parseFolds(text)) {
-    if (a < f.end && b > f.start) return false;
-  }
-  return true;
-}
-
-/// 把词条区间 [first, last] 包成命名折叠。不可折时原样返回。
-String foldRange(String text, int first, int last, String name) {
-  if (!canFoldRange(text, first, last)) return text;
-  final toks = parseToks(text);
-  final l = _clampLast(toks, last);
-  final (a, b) = _rangeBounds(text, first, l);
-  final sub = text.substring(a, b);
-  return text.replaceRange(
-    a,
-    b,
-    '<#${sanitizeFoldName(name)}: $sub$kFoldClose',
-  );
-}
-
-/// 把一串标签包成命名折叠,供编辑器补全批量加入时调用。
-///
-/// 三种情况原样返回不折:
-/// - 空串;
-/// - 只有一枚标签 —— 折一枚没有意义,徒增记号;
-/// - 串里已经有折叠 —— 折叠不嵌套。
-String foldWrap(String name, String tags) {
-  final t = tags.trim();
-  if (t.isEmpty) return t;
-  if (parseToks(t).length < 2) return t;
-  if (parseFolds(t).isNotEmpty) return t;
-  return '<#${sanitizeFoldName(name)}: $t$kFoldClose';
-}
-
-// ---- 折叠占位符(编辑器会话内的表现形式)----
-//
-// 折叠体**不进 TextField**:正文里只放短占位符 `​#名字​`(外观即
-// `#名字`,边界是零宽空格),折叠体存在编辑器
-// 会话的旁路表(名字 → 内容)里;载入时 [collapseFolds] 把草稿的完整语法拆成
-// 「占位符 + 表」,回写时 [expandFolds] 拼回完整语法落草稿。
-//
-// 为什么绕这一道:此前把完整语法留在正文、靠渲染层把折叠体「藏」起来
-// (fontSize 0.01 → 真机字形引擎 clamp 亚像素字号,长折叠体累积撑爆行宽;
-// 负 letterSpacing 收零 → 真机断行器算出鬼缩进)。任何在 EditableText 里藏字
-// 的手段都是在跟字形引擎搏斗,测试环境(Ahem 字体)全过、真机接连翻车。
-// 占位符方案下 **TextField 里没有任何不显示的字符**——正文所见即所有,
-// 这类 bug 从机制上消失。消息 app 的 @mention chip 同款架构。
-
-/// 占位符边界:零宽空格(U+200B)。**字体层面**无宽度——不是样式技巧,
-/// 与此前翻车的 fontSize/letterSpacing 藏字是两回事;肉眼只看到 `#名字`。
-/// 键盘打不出它,占位符因此**不可能**与用户手打的文本相撞,比 `<#…>`
-/// 字面边界更稳(那版外观带尖括号,也可能被手打字符误触)。
-const String kFoldZw = '​';
-
-/// 占位符:`​#名字​`(两侧零宽空格)。名字沿用 [sanitizeFoldName] 的字符集。
-final _foldRefRe = RegExp('$kFoldZw#([^$kFoldZw<>:,，\r\n]+)$kFoldZw');
-
-/// 拼一枚占位符字面量。
-String foldRefLiteral(String name) => '$kFoldZw#$name$kFoldZw';
-
-/// 正文里的一枚折叠占位符。
-class FoldRef {
-  const FoldRef(this.start, this.end, this.name);
-
-  /// 前导零宽空格下标 / 尾随零宽空格之后。
-  final int start;
-  final int end;
-  final String name;
-
-  /// 标题可见段 `#名字`(去掉两侧零宽空格),药丸底纹与点击热区用。
-  (int, int) get titleRange => (start + 1, end - 1);
-}
-
-/// 扫出正文里的全部占位符(名字必须在 [bodies] 里挂了号才算折叠——
-/// 用户手打的 `<#xx>` 不认,当普通文本走)。
-List<FoldRef> parseFoldRefs(String text, Map<String, String> bodies) => [
-  for (final m in _foldRefRe.allMatches(text))
-    if (bodies.containsKey(m.group(1)!)) FoldRef(m.start, m.end, m.group(1)!),
-];
-
-/// 草稿(完整语法)→ (正文, 折叠表)。完整折叠 `<#名字: 内容#>` 收成占位符,
-/// 内容进表;重名且内容不同 → 追加「 2」「 3」去重(名字是表键,必须唯一)。
-/// [seed] 是已占用的名字表(正/负两侧共用一张表时,后收的一侧要避开先收的)。
-(String, Map<String, String>) collapseFolds(
-  String draft, {
-  Map<String, String> seed = const {},
-}) {
-  final folds = parseFolds(draft);
-  if (folds.isEmpty) return (draft, const {});
-  final bodies = <String, String>{};
-  var out = draft;
-  for (final f in folds.reversed) {
-    final body = draft.substring(f.bodyStart, f.bodyEnd).trim();
-    var name = f.name;
-    var n = 2;
-    bool taken(String s) =>
-        (bodies.containsKey(s) && bodies[s] != body) ||
-        (seed.containsKey(s) && seed[s] != body);
-    while (taken(name)) {
-      name = '${f.name} ${n++}';
-    }
-    bodies[name] = body;
-    out = out.replaceRange(f.start, f.end, foldRefLiteral(name));
-  }
-  return (out, bodies);
-}
-
-/// 给 [name] 找一个在 [taken] 里未占用(或同体可复用)的名字。
-/// 插入路径(补全的画师串 / OC)注册折叠体时用。
-String uniqueFoldName(String name, String body, Map<String, String> taken) {
-  final base = sanitizeFoldName(name);
-  var out = base;
-  var n = 2;
-  while (taken.containsKey(out) && taken[out] != body) {
-    out = '$base ${n++}';
-  }
-  return out;
-}
-
-/// (正文, 折叠表)→ 草稿(完整语法)。按占位符所处的逗号段分三种情况:
-/// - 段恰为占位符自身 → 还原完整折叠 `<#名字: 内容#>`(下次载入原样收回);
-/// - 段为 `~<#名字>~`(折叠被整只禁用)→ 内容逐成员套 `~`(折叠随之解散);
-/// - 其余(被 `{}` / `N::` 组语法包住等)→ 内容裸铺进去(组权重照常作用于
-///   成员,折叠解散)——完整语法塞在组记号里会错位解析不出,宁可降级也
-///   绝不让记号漏给 NAI。
-String expandFolds(String text, Map<String, String> bodies) {
-  final refs = parseFoldRefs(text, bodies);
-  var out = text;
-  for (final r in refs.reversed) {
-    final body = bodies[r.name]!;
-    // 占位符所处逗号段
-    var a = r.start;
-    while (a > 0 &&
-        out[a - 1] != ',' &&
-        out[a - 1] != '，' &&
-        out[a - 1] != '\n') {
-      a--;
-    }
-    var b = r.end;
-    while (b < out.length && out[b] != ',' && out[b] != '，' && out[b] != '\n') {
-      b++;
-    }
-    final seg = out.substring(a, b).trim();
-    final String ins;
-    if (seg == foldRefLiteral(r.name)) {
-      ins = '<#${r.name}: $body$kFoldClose';
-    } else if (seg == '~${foldRefLiteral(r.name)}~') {
-      final toks = parseToks(body);
-      ins = toks.isEmpty
-          ? ''
-          : batchSetDisabled(body, 0, toks.length - 1, true);
-      // 替换含两侧 ~(整段重写)
-      out = out.replaceRange(
-        out.indexOf('~', a),
-        out.indexOf('~', r.end) + 1,
-        ins,
-      );
-      continue;
-    } else {
-      ins = body;
-    }
-    out = out.replaceRange(r.start, r.end, ins);
-  }
-  return out;
-}
-
-/// 顶层单元:排序视图的基本单位——一枚散标签,或一枚折叠占位符。
-/// 折叠作为**一个整体**移动,绝不会被拆散或让别的标签卷进去。
+/// 顶层单元:芯片流与多选批量操作的基本单位。
 class TopUnit {
-  const TopUnit(this.start, this.end, this.fold, this.tok);
+  const TopUnit(this.start, this.end, this.tok);
   final int start;
   final int end;
-
-  /// 折叠单元:非空;散标签单元:null。
-  final FoldRef? fold;
-
-  /// 散标签单元:非空;折叠单元:null。
-  final Tok? tok;
-
-  bool get isFold => fold != null;
+  final Tok tok;
 }
 
-/// 把正文切成顶层单元序列。占位符必须独占一个逗号段(tok 与 ref 区间恰好
-/// 重合)才算折叠单元;被杂字符粘连(`x<#n>`)的降级为普通标签,不误伤。
-List<TopUnit> topLevelUnits(String text, Map<String, String> bodies) {
-  final refs = parseFoldRefs(text, bodies);
-  final toks = parseToks(text);
-  final units = <TopUnit>[];
-  for (final t in toks) {
-    FoldRef? hit;
-    for (final r in refs) {
-      if (r.start == t.segStart && r.end == t.segEnd) {
-        hit = r;
-        break;
-      }
-    }
-    units.add(
-      hit != null
-          ? TopUnit(t.segStart, t.segEnd, hit, null)
-          : TopUnit(t.segStart, t.segEnd, null, t),
-    );
-  }
-  return units;
-}
+/// 把正文切成顶层单元序列。
+List<TopUnit> topLevelUnits(String text) => [
+  for (final t in parseToks(text)) TopUnit(t.segStart, t.segEnd, t),
+];
 
 /// 末尾追加一枚顶层单元(芯片模式尾部输入框的落地口径)。
 /// 正文原本怎么收尾就怎么接:已有逗号只补空格,已有换行直接接在新行上,
@@ -1848,9 +1588,9 @@ String appendUnit(String text, String tag) {
 
 /// 顶层单元重排:把第 [from] 个单元移到 [to](移除后下标)。槽位法——各单元
 /// 原文按新序填回原有槽,槽间分隔(逗号/换行)原样保留。
-String reorderUnits(String text, Map<String, String> bodies, int from, int to) {
+String reorderUnits(String text, int from, int to) {
   text = _unchain(text, 0, text.length); // 连写的几枚先拆开,同 [reorderToks]
-  final units = topLevelUnits(text, bodies);
+  final units = topLevelUnits(text);
   if (from < 0 || from >= units.length || from == to) return text;
   final segs = [for (final u in units) text.substring(u.start, u.end)];
   final moved = segs.removeAt(from);
@@ -1867,21 +1607,16 @@ String reorderUnits(String text, Map<String, String> bodies, int from, int to) {
 ///
 /// 槽间分隔(逗号/换行)原样留在原地,不会因为搬动而多出或吃掉逗号;权重组
 /// 记号跟着组员走(见 [_moveWithGroups])。
-String moveUnits(
-  String text,
-  Map<String, String> bodies,
-  Iterable<int> from,
-  int to,
-) {
+String moveUnits(String text, Iterable<int> from, int to) {
   text = _unchain(text, 0, text.length); // 连写的几枚先拆开,同 [reorderToks]
-  final units = topLevelUnits(text, bodies);
+  final units = topLevelUnits(text);
   final n = units.length;
   final sel = {
     for (final i in from)
       if (i >= 0 && i < n) i,
   }.toList()..sort();
   if (sel.isEmpty || sel.length == n) return text;
-  final grouped = _moveWithGroups(text, bodies, units, sel, to);
+  final grouped = _moveWithGroups(text, units, sel, to);
   if (grouped != null) return grouped;
   // 以下为组记号解析不出时的兜底:选中整组连记号一起搬,其余走槽位法
   for (final g in unitGroups(text, units)) {
@@ -1932,7 +1667,6 @@ bool joinsGroupOnMove(int first, int last, Set<int> sel, int to, int n) {
 /// 记号不在分隔里、或改写后复核不过时返回 null。
 String? _moveWithGroups(
   String text,
-  Map<String, String> bodies,
   List<TopUnit> units,
   List<int> sel,
   int to,
@@ -2073,17 +1807,15 @@ String? _moveWithGroups(
     return out.toString();
   }
 
-  // 复核:单元个数、名字、禁用、折叠与有效倍率都与预期一致
+  // 复核:单元个数、名字、禁用与有效倍率都与预期一致
   bool ok(String out) {
     final t2 = parseToks(out);
-    final u2 = topLevelUnits(out, bodies);
-    if (t2.length != n || u2.length != n) return false;
+    if (t2.length != n) return false;
     for (var j = 0; j < n; j++) {
       final was = toks[order[j]];
       final m = was.ownMult * groupMultAt(j, (g) => span[g]!);
       if (t2[j].name != was.name ||
           t2[j].disabled != was.disabled ||
-          u2[j].isFold != units[order[j]].isFold ||
           (t2[j].effMult - m).abs() > 1e-6) {
         return false;
       }
@@ -2098,14 +1830,8 @@ String? _moveWithGroups(
   return null;
 }
 
-/// 选中单元切成**极大连续段**。权重类批量按段整体包裹(`{a, b}` /
-/// `m::a, b::`),段与段互不牵连 —— 多选模式可以跳着选,没选中的词绝不能被
-/// 卷进同一层括号里;划词多选天然只有一段,与从前逐字节一致。
-///
-/// 只含一枚折叠单元的段丢弃:给占位符**单独**套括号 / `::`,它的区间就不再
-/// 与 tok 段重合,[topLevelUnits] 当场把它降级成普通标签,折叠就散了(同
-/// [setUnitsDisabled] 的顾虑)。段里还有别的词条时括号落在**组**上,占位符
-/// 自身区间不变,折叠安然无恙。
+/// 选中单元切成**极大连续段**。权重类批量按段整体包裹(`{a, b}` / `m::a, b::`),
+/// 段与段互不牵连,未选中的词不会被卷进同一层括号里。
 List<(int, int)> weightRuns(List<TopUnit> units, Iterable<int> idx) {
   final sel = {
     for (final i in idx)
@@ -2118,7 +1844,7 @@ List<(int, int)> weightRuns(List<TopUnit> units, Iterable<int> idx) {
     while (j + 1 < sel.length && sel[j + 1] == sel[j] + 1) {
       j++;
     }
-    if (k != j || !units[sel[k]].isFold) runs.add((sel[k], sel[j]));
+    runs.add((sel[k], sel[j]));
     k = j + 1;
   }
   return runs;
@@ -2215,65 +1941,40 @@ List<UnitGroup> unitGroups(String text, List<TopUnit> units) {
 
 /// 顶层单元多选的权重批量(套括号 / 统一数值 / 清除):按 [weightRuns] 切出的
 /// 连续段逐段应用,**倒序** —— 后面的段先改,前面的段下标不漂移。
-///
-/// 段边界直接喂给范围版 `batch*`:[topLevelUnits] 与 [parseToks] 一一对应
-/// (一个逗号段一枚),单元下标与词条下标本就是同一个空间。
-String batchWrapUnits(
-  String text,
-  Map<String, String> bodies,
-  Iterable<int> idx, {
-  required bool up,
-}) {
+String batchWrapUnits(String text, Iterable<int> idx, {required bool up}) {
   var out = text;
-  for (final (a, b) in weightRuns(topLevelUnits(text, bodies), idx).reversed) {
+  for (final (a, b) in weightRuns(topLevelUnits(text), idx).reversed) {
     out = batchWrap(out, a, b, up: up);
   }
   return out;
 }
 
-String batchSetMultUnits(
-  String text,
-  Map<String, String> bodies,
-  Iterable<int> idx,
-  double m,
-) {
+String batchSetMultUnits(String text, Iterable<int> idx, double m) {
   var out = text;
-  for (final (a, b) in weightRuns(topLevelUnits(text, bodies), idx).reversed) {
+  for (final (a, b) in weightRuns(topLevelUnits(text), idx).reversed) {
     out = batchSetMult(out, a, b, m);
   }
   return out;
 }
 
-String batchClearWeightUnits(
-  String text,
-  Map<String, String> bodies,
-  Iterable<int> idx,
-) {
+String batchClearWeightUnits(String text, Iterable<int> idx) {
   var out = text;
-  for (final (a, b) in weightRuns(topLevelUnits(text, bodies), idx).reversed) {
+  for (final (a, b) in weightRuns(topLevelUnits(text), idx).reversed) {
     out = batchClearWeight(out, a, b);
   }
   return out;
 }
 
-/// 顶层单元多选设禁用。**折叠单元跳过** —— 给占位符套上 `~` 会让它的区间
-/// 不再与 tok 段重合,[topLevelUnits] 当场把它降级成普通标签,折叠就散了。
-///
-/// 倒序逐个应用,前面的下标不漂移(同 [_batchEach])。
-String setUnitsDisabled(
-  String text,
-  Map<String, String> bodies,
-  Iterable<int> idx,
-  bool disabled,
-) {
+/// 顶层单元多选设禁用,倒序逐个应用。
+String setUnitsDisabled(String text, Iterable<int> idx, bool disabled) {
   final sel = idx.toList()..sort();
   var out = text;
   for (var k = sel.length - 1; k >= 0; k--) {
-    final units = topLevelUnits(out, bodies);
+    final units = topLevelUnits(out);
     final i = sel[k];
     if (i < 0 || i >= units.length) continue;
     final t = units[i].tok;
-    if (t == null || t.disabled == disabled) continue;
+    if (t.disabled == disabled) continue;
     out = toggleTokDisabled(out, t);
   }
   return out;
@@ -2282,20 +1983,10 @@ String setUnitsDisabled(
 /// 收了口的权重组以收口记号结尾。
 final _closedGroupEnd = RegExp(r'(\}|\]|::)$');
 
-/// 「提取为新分区」的草稿:所选单元按原顺序原样拼起来(权重、禁用、折叠占位符
-/// 都带着),逗号分隔;折叠由调用方 [expandFolds]。
-///
-/// 所选**整个盖住**的权重组连组记号一起带走(`0.8::a, b::` 两枚都选中 → 原样
-/// `0.8::a, b::`;删除那头本来就会连记号一起删,不带走权重就两边都没了)。只取
-/// 了组里一部分的照旧只取词本身 —— 组权重属于整组,拆出一两个词不该带走。
-/// 没收口的组(打到文末 / 被下一个前缀截断)不带:单独成格后会一路漏到后面
-/// 拼上的分区里。
-String extractUnitsDraft(
-  String text,
-  Map<String, String> bodies,
-  Iterable<int> sel,
-) {
-  final units = topLevelUnits(text, bodies);
+/// 「提取为新分区」的草稿:所选单元按原顺序原样拼起来(权重与禁用都带着),逗号分隔。
+/// 所选整个盖住且已收口的权重组连组记号一起带走。
+String extractUnitsDraft(String text, Iterable<int> sel) {
+  final units = topLevelUnits(text);
   final picked = {
     for (final i in sel)
       if (i >= 0 && i < units.length) i,
@@ -2339,41 +2030,21 @@ String extractUnitsDraft(
   ].join(', ');
 }
 
-/// 顶层单元多选删除 → (新文本, 光标)。折叠走 [deleteFoldRef](整只删,
-/// 不啃出残渣),散标签走 [deleteTok];同样倒序,下标不漂移。
-(String, int) deleteUnits(
-  String text,
-  Map<String, String> bodies,
-  Iterable<int> idx,
-) {
+/// 顶层单元多选删除 → (新文本, 光标),倒序应用。
+(String, int) deleteUnits(String text, Iterable<int> idx) {
   final sel = idx.toList()..sort();
   var out = text;
   var cursor = 0;
   for (var k = sel.length - 1; k >= 0; k--) {
-    final units = topLevelUnits(out, bodies);
+    final units = topLevelUnits(out);
     final i = sel[k];
     if (i < 0 || i >= units.length) continue;
-    final u = units[i];
-    final (next, c) = u.isFold
-        ? deleteFoldRef(out, u.fold!)
-        : deleteTok(out, u.tok!);
+    final (next, c) = deleteTok(out, units[i].tok);
     out = next;
     cursor = c;
   }
   return (out, cursor.clamp(0, out.length));
 }
-
-/// 整只删除折叠占位符(连同一侧分隔)→ (新文本, 光标)。折叠是 app 造的整体,
-/// 正文里不给逐字啃——啃烂占位符会留下解析不出的残渣。
-(String, int) deleteFoldRef(String text, FoldRef r) {
-  final (a, b) = _withSeparator(text, r.start, r.end);
-  final out = text.replaceRange(a, b, '');
-  return (out, a.clamp(0, out.length));
-}
-
-/// 解散折叠(一次性):占位符原地替换为内容,标题消失、成员平铺。
-String unfoldRef(String text, FoldRef r, Map<String, String> bodies) =>
-    text.replaceRange(r.start, r.end, bodies[r.name] ?? '');
 
 bool _allInRange(int first, int last, Set<int> set) {
   for (var i = first; i <= last; i++) {
@@ -2387,7 +2058,7 @@ bool _allInRange(int first, int last, Set<int> set) {
 /// 早期按段 join(', ') 重组会抹掉用户换行,故改为原文剔除式。
 String outputOf(String text) {
   if (!text.contains('~')) {
-    return stripFolds(text).replaceAll(kFoldZw, '').trim();
+    return stripFolds(text).replaceAll('\u200b', '').trim();
   }
   var out = text;
   while (true) {
@@ -2476,21 +2147,17 @@ String outputOf(String text) {
     if (next.length >= out.length) break;
     out = next;
   }
-  // 零宽空格是占位符边界(仅编辑期),孤儿占位符降级直传时把它滤干净
-  return stripFolds(out).replaceAll(kFoldZw, '').trim();
+  return stripFolds(out).replaceAll('\u200b', '').trim();
 }
 
 int estimateTokens(String output) =>
     (output.length / 2.2).round().clamp(0, 999);
 
 // ---- 编辑器原文草稿 ----
-// 禁用 `~tag~` 与折叠 `<#名字: …>` 是**仅编辑期**的语法:[outputOf] 会把它们
-// 剥掉,所以定稿里没有它们,只回写定稿的话退出编辑器就丢。故定稿旁另存一份
-// 原文草稿。有效性**只在读取侧判定**——草稿剔除编辑期语法后必须等于定稿,
-// 否则说明提示词被编辑器之外改过(导入/灵感追加/清空/权重工具),草稿已过期。
-// 这样写入方一个都不用改,也不会出现陈年草稿顶掉用户新提示词的鬼故事。
+// 禁用 `~tag~` 是仅编辑期语法:[outputOf] 会将其剔除,故定稿旁另存原文草稿。
+// 有效性在读取侧判定:草稿经 [outputOf] 须等于定稿,否则视为过期并退回定稿。
 
-/// 取编辑器该载入的文本:草稿有效则用草稿(带回禁用/折叠),否则用定稿。
+/// 取编辑器该载入的文本:草稿有效则用草稿(带回禁用标记),否则用定稿。
 String pickEditorText(String raw, String finalText) =>
     raw.isNotEmpty && outputOf(raw) == finalText ? raw : finalText;
 

@@ -210,32 +210,6 @@ class BraceGroup extends Node {
   ];
 }
 
-class Fold extends Node {
-  Fold(this.name, this.members, this.sep, {this.legacy = false});
-  final String name;
-  final List<Node> members;
-  final String sep;
-  final bool legacy;
-  @override
-  String render() =>
-      '<#$name: ${members.map((m) => m.render()).join(sep)}'
-      '${legacy ? '>' : '#>'}';
-  @override
-  List<Exp> exp(double o, bool d) => [for (final m in members) ...m.exp(o, d)];
-  @override
-  List<Node> shrink() => [
-    if (members.length > 1)
-      for (var i = 0; i < members.length; i++)
-        Fold(name, [...members]..removeAt(i), sep, legacy: legacy),
-    if (legacy) Fold(name, members, sep),
-    if (name != 'f') Fold('f', members, sep, legacy: legacy),
-    if (sep != ', ') Fold(name, members, ', ', legacy: legacy),
-    for (var i = 0; i < members.length; i++)
-      for (final s in members[i].shrink())
-        Fold(name, [...members]..[i] = s, sep, legacy: legacy),
-  ];
-}
-
 class Prompt {
   Prompt(this.nodes, this.seps, {this.lead = '', this.tail = ''});
   final List<Node> nodes;
@@ -259,7 +233,7 @@ class Prompt {
       final n = nodes[i];
       if (i > 0 && seps[i - 1].isEmpty) {
         final prev = nodes[i - 1];
-        if (!prev.endsWithClose || n is Fold) return false;
+        if (!prev.endsWithClose) return false;
         if (prev.gluedDigitClose && !n.startsWithNum) return false;
       }
       if (n is NumGroup && !n.closed) {
@@ -366,10 +340,10 @@ class Gen {
     ];
   }
 
-  Node top({bool allowFold = true}) {
+  Node top() {
     final x = r.nextDouble();
-    if (x < .40) return single();
-    if (x < .70) {
+    if (x < .45) return single();
+    if (x < .78) {
       return NumGroup(
         pick(weights),
         members(inNum: true),
@@ -379,19 +353,7 @@ class Gen {
         spB: chance(.3),
       );
     }
-    if (x < .85) {
-      return BraceGroup(pick([1, 1, 2, -1]), members(inNum: false), pick(seps));
-    }
-    if (allowFold) {
-      final k = 1 + r.nextInt(3);
-      return Fold(
-        pick(['画师', 'f', 'oc 2']),
-        [for (var i = 0; i < k; i++) top(allowFold: false)],
-        pick(seps),
-        legacy: chance(.2),
-      );
-    }
-    return single();
+    return BraceGroup(pick([1, 1, 2, -1]), members(inNum: false), pick(seps));
   }
 
   Prompt prompt() {
@@ -410,9 +372,7 @@ class Gen {
       }
       final ss = <String>[
         for (var i = 1; i < nodes.length; i++)
-          nodes[i - 1].endsWithClose && nodes[i] is! Fold && chance(.25)
-              ? ''
-              : pick(seps),
+          nodes[i - 1].endsWithClose && chance(.25) ? '' : pick(seps),
       ];
       final p = Prompt(
         nodes,
@@ -609,19 +569,8 @@ Snap snap(String t) => [
     }
   }
 
-  // 批量(连续区间)。跨折叠边界的选区按设计拒绝改写(折叠恒为最外层),不查
-  final folds = parseFolds(text);
-  bool crossesFold(int a, int b) {
-    for (final f in folds) {
-      final inside = [for (var k = a; k <= b; k++) f.holds(toks[k])];
-      if (inside.contains(true) && inside.contains(false)) return true;
-    }
-    return false;
-  }
-
   for (var a = 0; a < toks.length; a++) {
     for (var b = a + 1; b < toks.length && b <= a + 2; b++) {
-      if (crossesFold(a, b)) continue;
       final range = {for (var k = a; k <= b; k++) k};
       {
         final out = batchSetMult(text, a, b, 1.3);
@@ -762,7 +711,7 @@ void main() {
       '<',
       '>',
       '#',
-      kFoldZw,
+      '\u200b',
       '_',
       'x9',
       '0.5::',
@@ -794,14 +743,12 @@ void main() {
             batchClearWeight(s, 0, toks.length - 1);
             batchDelete(s, 0, toks.length - 1);
             reorderToks(s, 0, toks.length - 1);
-            foldRange(s, 0, 1, 'n');
           }
           outputOf(s);
-          final (body, bodies) = collapseFolds(s);
-          expandFolds(body, bodies);
-          final units = topLevelUnits(body, bodies);
-          unitGroups(body, units);
-          if (units.length >= 2) moveUnits(body, bodies, [0], units.length);
+          stripFolds(s);
+          final units = topLevelUnits(s);
+          unitGroups(s, units);
+          if (units.length >= 2) moveUnits(s, [0], units.length);
         },
         returnsNormally,
         reason: show(s),

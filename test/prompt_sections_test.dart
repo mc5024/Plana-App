@@ -15,8 +15,6 @@ import 'package:plana_app/features/generate/models.dart';
 import 'package:plana_app/features/generate/prompt_presets.dart';
 import 'package:plana_app/features/generate/prompt_sections.dart';
 import 'package:plana_app/features/generate/state_codec.dart';
-import 'package:plana_app/features/generate/widgets/prompt_card.dart'
-    show previewPieces;
 import 'package:plana_app/features/inspiration/tag_models.dart';
 
 class _Presets extends PromptPresetsNotifier {
@@ -105,10 +103,10 @@ void main() {
     );
   });
 
-  test('生成快照:分区拼进主提示词、不再带分区,主体的折叠草稿一并保住', () {
+  test('生成快照:分区拼进主提示词、不再带分区,主体的禁用草稿一并保住', () {
     final s = GenerateState.initial().copyWith(
       prompt: '1girl, solo',
-      promptRaw: '<#人物: 1girl, solo#>',
+      promptRaw: '1girl, ~smile~, solo',
       negativePrompt: 'bad anatomy',
       sections: withEntrySections(const [], '1girl, solo', [
         _a12,
@@ -118,8 +116,7 @@ void main() {
     expect(snap.sections, isEmpty);
     expect(snap.prompt, '1girl, solo, artist:wlop, artist:ask');
     expect(snap.negativePrompt, 'bad anatomy, lowres, blurry');
-    // 主体里原有的折叠还在,导回创作页时还是一个整体
-    expect(parseFolds(snap.promptRaw).single.name, '人物');
+    expect(snap.promptRaw, '1girl, ~smile~, solo, artist:wlop, artist:ask');
     expect(pickEditorText(snap.promptRaw, snap.prompt), snap.promptRaw);
     // 没分区的快照原样过
     final plain = GenerateState.initial().copyWith(prompt: 'x');
@@ -223,15 +220,6 @@ void main() {
       ], newId: _nextId),
       isEmpty,
     );
-  });
-
-  test('预览:折叠显示名字,禁用词剔掉,零散词照写', () {
-    expect(previewPieces('1girl, ~smile~, <#A12: a, b#>, night'), [
-      (text: '1girl', fold: false),
-      (text: 'A12', fold: true),
-      (text: 'night', fold: false),
-    ]);
-    expect(previewPieces(''), isEmpty);
   });
 
   test('加一格连主体一起建;删到只剩主体就回到没分区;撤销放回原位', () {

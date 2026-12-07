@@ -2692,12 +2692,6 @@ abstract class AppLocalizations {
   /// **'提取为新分区'**
   String get extractAsSection;
 
-  /// No description provided for @foldSegment.
-  ///
-  /// In zh, this message translates to:
-  /// **'折叠段 · {n} 个标签'**
-  String foldSegment(int n);
-
   /// No description provided for @expand.
   ///
   /// In zh, this message translates to:
@@ -2809,7 +2803,7 @@ abstract class AppLocalizations {
   /// No description provided for @entitySuggestionsDesc.
   ///
   /// In zh, this message translates to:
-  /// **'补全中包含画师 / 角色 / OC / 作品'**
+  /// **'补全中包含角色 / 作品'**
   String get entitySuggestionsDesc;
 
   /// No description provided for @autoComma.
@@ -2865,12 +2859,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'数值 +/− 每步的调整量'**
   String get weightStepDesc;
-
-  /// No description provided for @kindArtist.
-  ///
-  /// In zh, this message translates to:
-  /// **'画师'**
-  String get kindArtist;
 
   /// No description provided for @kindWork.
   ///
@@ -2974,12 +2962,6 @@ abstract class AppLocalizations {
   /// **'已复制 {n} 项'**
   String copiedItems(int n);
 
-  /// No description provided for @cantExtractFold.
-  ///
-  /// In zh, this message translates to:
-  /// **'所选和折叠连在一起,没法提取'**
-  String get cantExtractFold;
-
   /// No description provided for @extractedTo.
   ///
   /// In zh, this message translates to:
@@ -3039,12 +3021,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'保存并返回'**
   String get saveAndBack;
-
-  /// No description provided for @localLibrary.
-  ///
-  /// In zh, this message translates to:
-  /// **'本地库'**
-  String get localLibrary;
 
   /// No description provided for @untitledVibe.
   ///

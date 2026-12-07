@@ -14,7 +14,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-import 'package:plana_app/features/editor/data/artist_oc_library.dart';
 import 'package:plana_app/features/editor/data/local_tag_db.dart';
 import 'package:plana_app/features/editor/data/suggestions.dart';
 import 'package:plana_app/features/editor/data/tag_completion.dart';
@@ -85,7 +84,6 @@ void main() {
   TagCompletion makeCompletion(http.Client c) => TagCompletion(
     baseUrl: _base,
     localDb: LocalTagDb(),
-    artistOcLib: const ArtistOcLibrary(),
     client: c,
   );
 
@@ -108,7 +106,6 @@ void main() {
     final tc = TagCompletion(
       baseUrl: _base,
       localDb: LocalTagDb(),
-      artistOcLib: const ArtistOcLibrary(),
       client: down,
     );
     final miku = await tc.query('hatsune mi');

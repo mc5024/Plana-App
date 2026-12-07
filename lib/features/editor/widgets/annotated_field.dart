@@ -1,7 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' show BoxHeightStyle, LineMetrics;
 
-import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/gestures.dart' show computePanSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderProxyBox;
@@ -38,7 +36,6 @@ class AnnotatedField extends StatefulWidget {
     this.fontSize = 16,
     this.onCursorDrag,
     this.scrollController,
-    this.onFoldTap,
   });
 
   final RichTagController controller;
@@ -59,9 +56,6 @@ class AnnotatedField extends StatefulWidget {
   final ValueChanged<bool>? onCursorDrag;
 
   final ScrollController? scrollController;
-
-  /// 单击折叠标题 `#名字`:一次性解散(记号删掉、内容平铺)。
-  final void Function(String name)? onFoldTap;
 
   @override
   State<AnnotatedField> createState() => _AnnotatedFieldState();
@@ -177,14 +171,13 @@ class _AnnotatedFieldState extends State<AnnotatedField> {
   final _keep = KeepInViewTracker();
   TextSelection? _lastSel;
 
-  /// 仅在正文内容、折叠表、显式刷新或译文缓存版本变化时递增,纯光标/选区变化不触发叠层重建。
+  /// 仅在正文内容、显式刷新或译文缓存版本变化时递增,纯光标/选区变化不触发叠层重建。
   final _docRev = ValueNotifier<int>(0);
   late String _lastText;
-  Map<String, String> _lastBodies = const {};
   int _lastRefreshTick = 0;
   int _lastTransRev = -1;
 
-  /// 四层叠层(折叠底纹 / 权重底色 / 注音 / 折叠热区)共享的文本排版快照。
+  /// 权重底色层与注音层共享的文本排版快照。
   _LayoutSnapshot? _snap;
   final _staleSnaps = <_LayoutSnapshot>[];
 
@@ -194,17 +187,14 @@ class _AnnotatedFieldState extends State<AnnotatedField> {
   void _syncDocTracking({required bool notify}) {
     final c = widget.controller;
     final text = c.text;
-    final bodies = c.foldBodies;
     final tick = c.refreshTick;
     final rev = transCacheRev;
     final changed =
         text != _lastText ||
-        !mapEquals(bodies, _lastBodies) ||
         tick != _lastRefreshTick ||
         rev != _lastTransRev;
     if (!changed) return;
     _lastText = text;
-    _lastBodies = bodies.isEmpty ? const {} : Map<String, String>.of(bodies);
     _lastRefreshTick = tick;
     _lastTransRev = rev;
     if (notify) _docRev.value++;
@@ -218,14 +208,12 @@ class _AnnotatedFieldState extends State<AnnotatedField> {
   }) {
     final c = widget.controller;
     final text = c.text;
-    final bodies = c.foldBodies;
     final withSpacing = widget.showTrans;
     final rev = transCacheRev;
     final cur = _snap;
     if (cur != null &&
         cur.matches(
           text: text,
-          bodies: bodies,
           base: base,
           maxWidth: maxWidth,
           scaler: scaler,
@@ -235,7 +223,6 @@ class _AnnotatedFieldState extends State<AnnotatedField> {
       return cur;
     }
     final (toks, spans) = c.parsedFor(text);
-    final refs = c.foldRefsFor(text);
     final spacing = c.spacingFor(
       text,
       scaler,
@@ -244,7 +231,6 @@ class _AnnotatedFieldState extends State<AnnotatedField> {
     );
     final next = _LayoutSnapshot(
       text: text,
-      bodies: bodies.isEmpty ? const {} : Map<String, String>.of(bodies),
       base: base,
       maxWidth: maxWidth,
       scaler: scaler,
@@ -252,7 +238,6 @@ class _AnnotatedFieldState extends State<AnnotatedField> {
       revision: rev,
       toks: toks,
       spans: spans,
-      refs: refs,
       spacing: spacing,
     );
     if (cur != null) {
@@ -303,8 +288,6 @@ class _AnnotatedFieldState extends State<AnnotatedField> {
     widget.focusNode.addListener(_onFocusChanged);
     _lastSel = widget.controller.selection;
     _lastText = widget.controller.text;
-    final bodies = widget.controller.foldBodies;
-    _lastBodies = bodies.isEmpty ? const {} : Map<String, String>.of(bodies);
     _lastRefreshTick = widget.controller.refreshTick;
     _lastTransRev = transCacheRev;
     widget.controller.addListener(_onController);
@@ -370,25 +353,6 @@ class _AnnotatedFieldState extends State<AnnotatedField> {
                 final maxWidth = constraints.maxWidth - _kCaretMargin;
                 return Stack(
                   children: [
-                    // 折叠底纹层(最底):标题 `#名字` 一颗药丸,点它即解散。
-                    // 不受权重高亮开关影响:折叠是结构,不是权重。
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: AnimatedBuilder(
-                          animation: _docRev,
-                          builder: (_, _) => CustomPaint(
-                            painter: _FoldPainter(
-                              snap: _snapshotFor(
-                                base: base,
-                                maxWidth: maxWidth,
-                                scaler: scaler,
-                              ),
-                              title: scheme.primary.withValues(alpha: .16),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
                     // 权重底色层:贴字形高度的圆角色带,范围含权重记号,
                     // 组=开记号到闭记号整条;嵌套/叠加权重=多层半透明叠色。
                     if (widget.showWeightWash)
@@ -458,38 +422,6 @@ class _AnnotatedFieldState extends State<AnnotatedField> {
                             hintStyle: base.copyWith(color: scheme.outline),
                           ),
                         ),
-                      ),
-                    ),
-                    // 折叠标题点击层(最上):**只**覆盖 `#名字` 矩形,单击 = 一次性解散。
-                    // 独立热区而不是靠光标落点驱动 —— 光标移动/方向键/选择经过折叠时
-                    // 不再误触发;矩形之外没有 widget,点击照常穿透给 TextField 定位
-                    // 光标。同一 controller 布局,矩形与绘制层严格对齐。
-                    Positioned.fill(
-                      child: AnimatedBuilder(
-                        animation: _docRev,
-                        builder: (_, _) {
-                          final rects = _snapshotFor(
-                            base: base,
-                            maxWidth: maxWidth,
-                            scaler: scaler,
-                          ).foldTitleRects;
-                          if (rects.isEmpty) return const SizedBox.shrink();
-                          return Stack(
-                            children: [
-                              for (final (name, r) in rects)
-                                Positioned(
-                                  left: r.left,
-                                  top: r.top,
-                                  width: r.width,
-                                  height: r.height,
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () => widget.onFoldTap?.call(name),
-                                  ),
-                                ),
-                            ],
-                          );
-                        },
                       ),
                     ),
                   ],
@@ -627,11 +559,10 @@ class _WatchedHandles extends MaterialTextSelectionControls
   }
 }
 
-/// 四层叠层共享的文本排版快照:一次 parseToks / 一次 measureSpan / 一次 TextPainter.layout。
+/// 权重底色层与注音层共享的文本排版快照。
 class _LayoutSnapshot {
   _LayoutSnapshot({
     required this.text,
-    required this.bodies,
     required this.base,
     required this.maxWidth,
     required this.scaler,
@@ -639,12 +570,10 @@ class _LayoutSnapshot {
     required this.revision,
     required this.toks,
     required this.spans,
-    required this.refs,
     required this.spacing,
   });
 
   final String text;
-  final Map<String, String> bodies;
   final TextStyle base;
   final double maxWidth;
   final TextScaler scaler;
@@ -652,18 +581,15 @@ class _LayoutSnapshot {
   final int revision;
   final List<Tok> toks;
   final List<WeightSpan> spans;
-  final List<FoldRef> refs;
   final Map<int, double> spacing;
 
   TextPainter? _layout;
   List<LineMetrics>? _lines;
   List<double>? _lineTops;
-  List<(String, Rect)>? _foldRects;
   bool _disposed = false;
 
   bool matches({
     required String text,
-    required Map<String, String> bodies,
     required TextStyle base,
     required double maxWidth,
     required TextScaler scaler,
@@ -671,7 +597,6 @@ class _LayoutSnapshot {
     required int revision,
   }) =>
       this.text == text &&
-      mapEquals(this.bodies, bodies) &&
       this.base == base &&
       this.maxWidth == maxWidth &&
       this.scaler == scaler &&
@@ -708,27 +633,6 @@ class _LayoutSnapshot {
     _lines = lines;
     _lineTops = tops;
     return (lines, tops);
-  }
-
-  /// 折叠标题 `#名字` 的命中矩形(跨行则多条)→ (名字, 行盒)。
-  List<(String, Rect)> get foldTitleRects {
-    final cached = _foldRects;
-    if (cached != null) return cached;
-    if (refs.isEmpty) return _foldRects = const [];
-    final tp = layout;
-    if (tp == null) return _foldRects = const [];
-    final out = <(String, Rect)>[];
-    for (final r0 in refs) {
-      final (a, b) = r0.titleRange;
-      for (final box in tp.getBoxesForSelection(
-        TextSelection(baseOffset: a, extentOffset: b),
-        boxHeightStyle: BoxHeightStyle.max,
-      )) {
-        final r = box.toRect();
-        if (r.width > 0.5) out.add((r0.name, r));
-      }
-    }
-    return _foldRects = out;
   }
 
   void dispose() {
@@ -784,44 +688,6 @@ class _FuriganaPool {
   }
 
   void dispose() => clear();
-}
-
-/// 折叠底纹层:占位符标题 `#名字` 范围一颗圆角药丸——「这是一枚折叠、点我
-/// 解散」全靠它(加 primary 字色)说清楚。占位符是真实正文字符,零布局技巧。
-class _FoldPainter extends CustomPainter {
-  _FoldPainter({required this.snap, required this.title});
-
-  final _LayoutSnapshot snap;
-  final Color title;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (snap.refs.isEmpty) return;
-    final layout = snap.layout;
-    if (layout == null) return;
-
-    final paint = Paint()..color = title;
-    for (final r0 in snap.refs) {
-      final (a, b) = r0.titleRange; // `#名字`
-      for (final box in layout.getBoxesForSelection(
-        TextSelection(baseOffset: a, extentOffset: b),
-      )) {
-        final r = box.toRect();
-        if (r.width <= 0.5) continue;
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTRB(r.left - 3, r.top - 1.5, r.right + 3, r.bottom + 1.5),
-            const Radius.circular(5),
-          ),
-          paint,
-        );
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _FoldPainter old) =>
-      old.snap != snap || old.title != title;
 }
 
 /// 权重底色层(web WeightHighlightExtension 移植):

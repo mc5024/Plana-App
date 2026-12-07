@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,7 +9,7 @@ import '../../generate/generate_state.dart';
 import '../../generate/models.dart' show tokenLimitOf;
 import '../../generate/prompt_presets.dart';
 import '../../generate/prompt_sections.dart' show mainEnabled, sectionTexts;
-import '../editor_models.dart' show expandFolds, outputOf;
+import '../editor_models.dart' show outputOf;
 import '../editor_state.dart';
 import '../../../l10n/l10n.dart';
 
@@ -49,7 +48,6 @@ class _EditorTopBarState extends ConsumerState<EditorTopBar> {
   int? _tokens;
   Object? _lastStructKey;
   String? _lastText;
-  Map<String, String> _lastFolds = const {};
 
   @override
   void dispose() {
@@ -61,23 +59,20 @@ class _EditorTopBarState extends ConsumerState<EditorTopBar> {
     required NaiT5Tokenizer? tok,
     required bool mainOn,
     required String activeText,
-    required Map<String, String> foldBodies,
     required List<String> parts,
     required String presetSide,
   }) {
     final main = widget.sectionId == null && !mainOn
         ? ''
-        : outputOf(expandFolds(activeText, foldBodies));
+        : outputOf(activeText);
     return totalPromptTokens(tok, main: main, parts: parts, preset: presetSide);
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
-    final (activePositive, activeText, foldBodies) = ref.watch(
-      editorProvider.select(
-        (s) => (s.activePositive, s.activeText, s.foldBodies),
-      ),
+    final (activePositive, activeText) = ref.watch(
+      editorProvider.select((s) => (s.activePositive, s.activeText)),
     );
 
     // 主提示词(含分区)会话按 web totalTokenCount 口径计:正文 + 启用分区 +
@@ -135,29 +130,22 @@ class _EditorTopBarState extends ConsumerState<EditorTopBar> {
       widget.character,
       widget.sectionId,
     );
-    final foldsSnapshot = foldBodies.isEmpty
-        ? const <String, String>{}
-        : Map<String, String>.of(foldBodies);
-    final textChanged =
-        activeText != _lastText || !mapEquals(foldsSnapshot, _lastFolds);
+    final textChanged = activeText != _lastText;
     final structChanged = _tokens == null || structKey != _lastStructKey;
 
     if (structChanged) {
       _timer?.cancel();
       _lastStructKey = structKey;
       _lastText = activeText;
-      _lastFolds = foldsSnapshot;
       _tokens = _computeTokens(
         tok: tok,
         mainOn: mainOn,
         activeText: activeText,
-        foldBodies: foldsSnapshot,
         parts: parts,
         presetSide: presetSide,
       );
     } else if (textChanged) {
       _lastText = activeText;
-      _lastFolds = foldsSnapshot;
       _timer?.cancel();
       _timer = Timer(_debounceDelay, () {
         if (!mounted) return;
@@ -165,7 +153,6 @@ class _EditorTopBarState extends ConsumerState<EditorTopBar> {
           tok: tok,
           mainOn: mainOn,
           activeText: activeText,
-          foldBodies: foldsSnapshot,
           parts: parts,
           presetSide: presetSide,
         );

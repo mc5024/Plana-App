@@ -11,22 +11,12 @@ import '../../../l10n/l10n.dart';
   switch (kind) {
     case SuggestionKind.character:
       return (Icons.person, pal.character);
-    case SuggestionKind.oc:
-      return (Icons.face, pal.oc);
     case SuggestionKind.work:
       return (Icons.auto_stories_rounded, pal.work);
     case SuggestionKind.tag:
       return (Icons.label, context.scheme.onSurfaceVariant);
-    case SuggestionKind.artist:
-      return (Icons.brush, pal.artist);
   }
 }
-
-/// Danbooru 上有对应词条的类型(画风与 OC 为本机灵感库条目,无 Wiki 详情)。
-bool canShowWiki(SuggestionKind kind) =>
-    kind == SuggestionKind.tag ||
-    kind == SuggestionKind.character ||
-    kind == SuggestionKind.work;
 
 /// 贴在补全条顶边右侧的连体耳片:显示命中总数,点按或上滑展开形态 B。
 /// 与补全条同底色、仅描上/左/右发丝边,定位时下压 1px 盖掉重合的那段顶边线。
@@ -244,7 +234,7 @@ class DockTagChip extends StatelessWidget {
 }
 
 /// 形态 A · 默认横向态:吸在键盘正上方。
-/// 自适应 1+1 —— 标签行常驻,实体行(画师/OC/角色/作品)命中时滑入。
+/// 自适应 1+1 —— 标签行常驻,实体行(角色 / 作品)命中时滑入。
 /// 上滑 / 点顶边连体耳片 → 展开为形态 B;下滑 → 关闭补全条;长按支持 Wiki 的芯片弹出详情。
 /// 内容三态(结果行 / 翻译中 / 空态)之间走高度 + 淡入过渡。
 class CompletionBar extends StatelessWidget {
@@ -288,13 +278,7 @@ class CompletionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     if (query.isEmpty) return const SizedBox.shrink();
 
-    // 自有库(画师串 / OC)排在上游结果之前,与形态 B 的分组顺序保持一致。
-    final entities = [
-      ...result.artists,
-      ...result.ocs,
-      ...result.characters,
-      ...result.works,
-    ];
+    final entities = [...result.characters, ...result.works];
 
     return GestureDetector(
       onVerticalDragEnd: (d) {
@@ -433,17 +417,10 @@ class CompletionBar extends StatelessWidget {
     );
   }
 
-  /// chip 副标题。OC 写来源(「本地库」/ 公共库作者);画师串写类型名 ——
-  /// 横向态没有分节标题,光靠图标不好认;角色带作品来源;其余用译文。
-  ///
-  /// 译文走 [transOf] 而非 `s.trans`:D 站来的行自带译名只有 wiki 那一路,
-  /// 反查缓存(离线词库 / 共享翻译库 / LLM 回填)里的得现查。
+  /// chip 副标题:角色带作品来源,其余用译文。
+  /// 译文走 [transOf] 以便回退离线词库与异步回填缓存。
   String? _subtitle(Suggestion s) {
     switch (s.kind) {
-      case SuggestionKind.oc:
-        return s.source;
-      case SuggestionKind.artist:
-        return l10nNow.sectionStyle;
       case SuggestionKind.character:
         final t = transOf(s);
         if (t == null || t.isEmpty) return s.source;
@@ -463,7 +440,7 @@ class CompletionBar extends StatelessWidget {
       count: formatCount(s.count),
       subtitle: _subtitle(s),
       onTap: () => onPick(s),
-      onLongPress: onLongPress != null && canShowWiki(s.kind)
+      onLongPress: onLongPress != null && !s.natural
           ? () => onLongPress!(s)
           : null,
     );

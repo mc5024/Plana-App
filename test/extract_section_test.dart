@@ -62,8 +62,7 @@ void main() {
   });
 
   group('提取的草稿:整组选中带走组权重,只取一部分不带', () {
-    String draft(String text, Set<int> sel) =>
-        extractUnitsDraft(text, const {}, sel);
+    String draft(String text, Set<int> sel) => extractUnitsDraft(text, sel);
 
     test('整组选中:组记号原样带走', () {
       const text = '1girl, 0.8::artist:a, artist:b::, smile';
@@ -100,10 +99,10 @@ void main() {
       gen = c.read(generateProvider.notifier);
     });
 
-    test('没分区时连主体一起建,新格子接在最后,权重和折叠原样带着', () {
+    test('没分区时连主体一起建,新格子接在最后,权重和禁用标记原样带着', () {
       gen.setPrompts(positive: '1girl');
       final first = gen.addSectionFrom(
-        '{rim light}, ~lens flare~, <#光影: backlighting, sunset#>',
+        '{rim light}, ~lens flare~, backlighting, sunset',
         positive: true,
       );
       expect(first.name, '分区 1');
@@ -111,7 +110,7 @@ void main() {
       expect([for (final s in secs) s.name], ['主体', '分区 1']);
       expect(secs.last.id, first.id);
       expect(secs.last.positive, '{rim light}, backlighting, sunset');
-      expect(parseFolds(secs.last.positiveRaw).single.name, '光影');
+      expect(secs.last.positiveRaw, '{rim light}, ~lens flare~, backlighting, sunset');
       expect(secs.last.negative, isEmpty);
       expect(gen.addSectionFrom('x', positive: true).name, '分区 2');
       expect(gen.state.sections.last.name, '分区 2');

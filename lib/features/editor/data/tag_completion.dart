@@ -6,9 +6,6 @@ import 'package:http/http.dart' as http;
 
 import '../../../core/net/backend_config.dart';
 import '../../../core/net/backend_http.dart';
-import '../../inspiration/tag_library.dart';
-import '../../inspiration/tag_models.dart';
-import 'artist_oc_library.dart';
 import 'local_tag_db.dart';
 import 'suggestions.dart';
 import '../../../l10n/l10n.dart';
@@ -54,17 +51,13 @@ class WikiPreview {
 
 /// 标签补全引擎。以离线词库 [LocalTagDb](assets/danbooru.tsv)为准,后端只做兜底:
 ///  - 英文查离线词库(含拼写纠错),还是一条没有才问后端 `/autocomplete`;
-///  - 中文过后端 `/tags/search` 语义搜词;
-///  - 画风与 OC 仅来自本机灵感库,不拉取公共库。
+///  - 中文过后端 `/tags/search` 语义搜词。
 /// 后端的几路一律静默:连不上、出错都退回本地能给的,不弹错。
 /// query→result 结果缓存;顺带回填注音/热度缓存([cacheTagMeta]),供词下注音层与词条栏反查。
 class TagCompletion {
   TagCompletion({
     required this.baseUrl,
     required this.localDb,
-    this.artistOcLib = const ArtistOcLibrary(),
-    this.localArtists,
-    this.localOcs,
     http.Client? client,
   }) : _client = client ?? backendHttpClient();
 
@@ -73,15 +66,6 @@ class TagCompletion {
 
   /// 离线 Danbooru 标签库。
   final LocalTagDb localDb;
-
-  /// 本地画风 / OC 匹配器。
-  final ArtistOcLibrary artistOcLib;
-
-  /// 本机灵感库的画风条目。
-  final Future<List<TagEntry>>? localArtists;
-
-  /// 本机灵感库的角色(OC)条目。
-  final Future<List<TagEntry>>? localOcs;
 
   final http.Client _client;
 
@@ -237,66 +221,29 @@ class TagCompletion {
     }
   }
 
-  // ---- 标签 + 画师/OC 库,并行合并 ----
-  //
-  // 角色与作品按类目归组:英文是离线词库 / autocomplete 的 category 3/4,
-  // 中文是语义搜词的 Copyright/Character。
+  // ---- 角色与作品按类目归组 ----
+  // 英文来自离线词库 / autocomplete 的 category 3/4,
+  // 中文来自语义搜词的 Copyright/Character。
   Future<SuggestResult> _complete(String q, bool cjk) async {
-    final tagsF = cjk ? _chineseTags(q) : _englishTags(q);
-    final artistsF = localArtists ?? Future.value(const <TagEntry>[]);
-    final ocsF = localOcs ?? Future.value(const <TagEntry>[]);
-    final (tags, localArt, localOc) = await (tagsF, artistsF, ocsF).wait;
-    final (artists, ocs) = artistOcLib.search(
-      q,
-      localArtists: localArt,
-      localOcs: localOc,
-    );
-    return _group(tags, artists, ocs);
+    final tags = await (cjk ? _chineseTags(q) : _englishTags(q));
+    return _group(tags);
   }
 
-  /// 标签按类目分组,与画师 / OC 合成一份结果。
-  SuggestResult _group(
-    List<Suggestion> tags,
-    List<Suggestion> artists,
-    List<Suggestion> ocs,
-  ) {
-    // 上游标签里也有画师类条目,与库实体同名时两行重复 → tags 剔除同名(实体行
-    // 信息更全,保实体);顺手把同名 tag 的热度转给实体(库条目无热度,补上便于排序)。
-    String norm(String s) => s.trim().toLowerCase().replaceAll('_', ' ');
-    final tagCount = <String, int>{
+  /// 标签按类目分组(标签 / 角色 / 作品)。
+  SuggestResult _group(List<Suggestion> tags) => SuggestResult(
+    tags: [
       for (final t in tags)
-        if (t.count > 0) norm(t.text): t.count,
-    };
-    List<Suggestion> fill(List<Suggestion> xs) => [
-      for (final s in xs)
-        s.count == 0 && (tagCount[norm(s.text)] ?? 0) > 0
-            ? s.copyWith(count: tagCount[norm(s.text)])
-            : s,
-    ];
-    final entityNames = <String>{
-      for (final s in [...artists, ...ocs]) norm(s.text),
-    };
-    final kept = [
+        if (t.kind == SuggestionKind.tag) t,
+    ],
+    characters: [
       for (final t in tags)
-        if (!entityNames.contains(norm(t.text))) t,
-    ];
-    return SuggestResult(
-      tags: [
-        for (final t in kept)
-          if (t.kind == SuggestionKind.tag) t,
-      ],
-      characters: [
-        for (final t in kept)
-          if (t.kind == SuggestionKind.character) t,
-      ],
-      works: [
-        for (final t in kept)
-          if (t.kind == SuggestionKind.work) t,
-      ],
-      artists: fill(artists),
-      ocs: ocs,
-    );
-  }
+        if (t.kind == SuggestionKind.character) t,
+    ],
+    works: [
+      for (final t in tags)
+        if (t.kind == SuggestionKind.work) t,
+    ],
+  );
 
   /// 英文:先查离线词库(匹配口径同后端补全,见 [LocalTagDb.search]),译名用词库的;
   /// 一条都没有就按拼错纠一次(见 [LocalTagDb.correct])。还是没有(多半是词库之后的
@@ -328,7 +275,7 @@ class TagCompletion {
     try {
       found = await _backendSearch(q);
     } catch (_) {
-      return const []; // 连不上后端:中文只剩本地库的角色,翻译行也不出
+      return const []; // 连不上后端时不返回建议与翻译行
     }
     final seen = <String>{};
     final out = <Suggestion>[];
@@ -678,22 +625,12 @@ class TagCompletion {
   void dispose() => _client.close();
 }
 
-/// 按后端基址 + 会话构造补全引擎;任一变化即重建(缓存随之刷新)。
+/// 按后端基址构造补全引擎;变化即重建(缓存随之刷新)。
 final tagCompletionProvider = Provider<TagCompletion>((ref) {
   final base = ref.watch(backendBaseProvider).value ?? '';
-  final libFuture = ref.watch(tagLibraryProvider.future);
   final tc = TagCompletion(
     baseUrl: base,
     localDb: ref.watch(localTagDbProvider),
-    artistOcLib: ref.watch(artistOcLibraryProvider),
-    localArtists: libFuture.then(
-      (lib) => lib.of(TagCategory.artist),
-      onError: (Object _) => const <TagEntry>[],
-    ),
-    localOcs: libFuture.then(
-      (lib) => lib.of(TagCategory.character),
-      onError: (Object _) => const <TagEntry>[],
-    ),
   );
   ref.onDispose(tc.dispose);
   return tc;
