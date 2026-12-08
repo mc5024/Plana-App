@@ -24,7 +24,9 @@ import '../../../core/store/app_stores.dart';
 import '../../../core/util/haptics.dart';
 import '../../../core/util/image_ops.dart';
 import '../../../core/util/image_pick.dart';
+import '../gallery_stacks.dart';
 import '../gallery_state.dart';
+import '../albums/album_models.dart';
 import '../albums/album_state.dart';
 import '../albums/album_ui.dart';
 import '../models.dart';
@@ -112,7 +114,7 @@ class GalleryImageLayer extends StatelessWidget {
   }
 }
 
-/// 结果操作层:右侧竖排操作轨 + 左下新图保存相册入口。
+/// 结果操作层:右侧竖排操作轨 + 左下浏览相册切换入口。
 class ResultChrome extends StatelessWidget {
   const ResultChrome({super.key, required this.result});
 
@@ -123,7 +125,7 @@ class ResultChrome extends StatelessWidget {
     return Stack(
       children: [
         Positioned(right: 12, bottom: 4, child: _ActionRail(result: result)),
-        const Positioned(left: 12, bottom: 4, child: _SaveAlbumChip()),
+        const Positioned(left: 12, bottom: 4, child: _BrowseAlbumChip()),
       ],
     );
   }
@@ -331,6 +333,12 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
   @override
   Widget build(BuildContext context) {
     final collapsed = ref.watch(railCollapsedProvider);
+    final ancestors = result.inpaintFrom == null
+        ? const <ResultImage>[]
+        : lineageAncestorsOf(
+            result.id,
+            ref.watch(galleryProvider.select((s) => s.results)),
+          );
     return GestureDetector(
       // 竖向拖:上滑展开、下滑收起 —— 方向即语义,不用先找那颗小箭头在哪。
       // 只认速度不认位移:这条轨很窄,一路拖到底反而别扭,轻甩一下就该认。
@@ -388,6 +396,14 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
                       icon: Icons.input,
                       onTap: () => _import(context, ref),
                     ),
+                    if (ancestors.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      _RailButton(
+                        label: context.l10n.replaceOld,
+                        icon: Icons.layers_clear_outlined,
+                        onTap: () => _replaceOld(context, ref, ancestors),
+                      ),
+                    ],
                     const SizedBox(height: 10),
                   ],
                 ),
@@ -423,6 +439,25 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
           ),
         ],
       ),
+    );
+  }
+
+  void _replaceOld(
+    BuildContext context,
+    WidgetRef ref,
+    List<ResultImage> ancestors,
+  ) {
+    if (ancestors.isEmpty) return;
+    final ids = [for (final a in ancestors) a.id];
+    final gallery = ref.read(galleryProvider.notifier);
+    Haptics.medium();
+    gallery.deleteResults(ids);
+    hintSnack(
+      context,
+      context.l10n.replacedOldN(ids.length),
+      icon: Icons.layers_clear_outlined,
+      actionLabel: context.l10n.undo,
+      onAction: () => gallery.restoreTrash(ids),
     );
   }
 
@@ -614,6 +649,7 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
             height: ext?.height ?? h,
             galleryTarget: galleryTarget,
             seed: seed,
+            sourceId: ext == null ? result.id : null,
             input: input,
             canSelect: () => gallery.selectionRevision == galleryRevision,
           ),
@@ -819,7 +855,7 @@ class _RailHandle extends StatelessWidget {
   }
 }
 
-/// 「保存到」胶囊的底色与细描边。浮卡样式是实底白、不画描边,发丝边由 [Lifted] 给。
+/// 浏览相册胶囊的底色与细描边。浮卡样式是实底白、不画描边,发丝边由 [Lifted] 给。
 Color _glass(BuildContext context) => context.skin.float
     ? context.scheme.surfaceContainerLow
     : context.scheme.surface.withValues(alpha: .84);
@@ -919,14 +955,19 @@ class _RailButton extends StatelessWidget {
   }
 }
 
-class _SaveAlbumChip extends ConsumerWidget {
-  const _SaveAlbumChip();
+class _BrowseAlbumChip extends ConsumerWidget {
+  const _BrowseAlbumChip();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = context.scheme;
-    final target = ref.watch(gallerySaveTargetProvider).albumId;
-    final name = ref.watch(albumsProvider).name(target);
+    final scope = ref.watch(galleryBrowseAlbumProvider);
+    final name = ref.watch(albumsProvider).name(scope);
+    final icon = switch (scope) {
+      stagingId => Icons.inbox_outlined,
+      favoritesId => Icons.favorite_border,
+      _ => Icons.photo_album_outlined,
+    };
     return Lifted(
       radius: BorderRadius.circular(20),
       child: Material(
@@ -934,23 +975,19 @@ class _SaveAlbumChip extends ConsumerWidget {
         shape: StadiumBorder(side: _glassEdge(context)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => showGallerySaveAlbumPicker(context),
+          onTap: () => showGalleryBrowseAlbumPicker(context),
           // 13 号粗体、17 的图标:压在图上看得清,又不抢右侧操作轨。
           child: Padding(
             padding: const EdgeInsets.fromLTRB(11, 7, 7, 7),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Icons.photo_album_outlined,
-                  size: 17,
-                  color: scheme.onSurface,
-                ),
+                Icon(icon, size: 17, color: scheme.onSurface),
                 const SizedBox(width: 6),
                 ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 160),
+                  constraints: const BoxConstraints(maxWidth: 196),
                   child: Text(
-                    context.l10n.saveToNamed(name),
+                    context.l10n.browsingNamed(name),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: context.texts.labelLarge?.copyWith(

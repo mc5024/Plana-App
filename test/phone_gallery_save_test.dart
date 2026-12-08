@@ -273,13 +273,15 @@ void main() {
       final firstDone = Completer<void>();
       onWrite = (number) => number == 1 ? firstDone.future : Future.value();
       if (toAlbum) {
+        await tester.tap(find.byKey(const ValueKey('selection-more-btn')));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('自定义相册'));
         await tester.pumpAndSettle();
         await tester.enterText(find.byType(TextField).last, '测试排序');
         await tester.pumpAndSettle();
         await tester.tap(find.text('保存').last);
       } else {
-        await tester.tap(find.text('保存 (2)'));
+        await tester.tap(find.byKey(const ValueKey('selection-save-btn')));
       }
       await pumpUntil(tester, () => writes.isNotEmpty);
       expect(writes, hasLength(1));

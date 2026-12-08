@@ -125,6 +125,7 @@ class GalleryStore {
       batchIndex: (e['bi'] as num?)?.toInt() ?? -1,
       inpaintFrom: e['from'] as String?,
       saved: e['sv'] == true,
+      staged: e['stg'] == true,
       hasInput: e['hasInput'] == true,
     );
   }
@@ -140,6 +141,7 @@ class GalleryStore {
     if (r.batchIndex >= 0) 'bi': r.batchIndex,
     if (r.inpaintFrom != null) 'from': r.inpaintFrom,
     if (r.saved) 'sv': true,
+    if (r.staged) 'stg': true,
     'hasInput': r.hasInput,
   };
 

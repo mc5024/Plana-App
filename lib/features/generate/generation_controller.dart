@@ -466,6 +466,7 @@ class GenerationNotifier extends Notifier<GenPool> {
     required int height,
     required GallerySaveTarget galleryTarget,
     int seed = 0,
+    String? sourceId,
     GenerateState? input,
     bool Function()? canSelect,
   }) async {
@@ -517,6 +518,7 @@ class GenerationNotifier extends Notifier<GenPool> {
             height: r.height,
             seed: seed,
             badge: ResultBadge.upscaled,
+            inpaintFrom: sourceId,
             input: input,
           );
       unawaited(ref.read(anlasProvider.notifier).refresh());
@@ -823,7 +825,6 @@ class GenerationNotifier extends Notifier<GenPool> {
           preset.state,
           presetId: preset.presetId,
           qualityToggle: preset.qualityToggle,
-          straightAlpha: _straightAlpha,
           imageFormat: _keepWebp ? 'webp' : 'png',
           thirdParty: run.base.isNotEmpty,
           vibes: [
@@ -963,10 +964,6 @@ class GenerationNotifier extends Notifier<GenPool> {
 
   /// 生成通知总开关(我的 → 生成设置)。关了就整条静默:不开前台服务、不上岛。
   bool get _notify => ref.read(genSettingsProvider).value?.genNotify ?? true;
-
-  /// 透明图的 alpha 编码约定(见 [GenSettings.straightAlpha])。
-  bool get _straightAlpha =>
-      ref.read(genSettingsProvider).value?.straightAlpha ?? true;
 
   /// 直连走不走流式端点(见 [GenSettings.streamGen])。bot 线不看这个。
   bool get _streamGen => ref.read(genSettingsProvider).value?.streamGen ?? true;
@@ -1261,7 +1258,6 @@ class GenerationNotifier extends Notifier<GenPool> {
           seed: seed,
           presetId: preset.presetId,
           qualityToggle: preset.qualityToggle,
-          straightAlpha: _straightAlpha,
           img2img: img2img?.ref,
           img2imgFit: img2img?.fit ?? false,
           charRefs: charRefs,
@@ -1547,8 +1543,8 @@ class GenerationNotifier extends Notifier<GenPool> {
     // 先记住跟随意图；异步保存期间用户切图或跟随其他任务时不再抢回画布。
     final followed = state.selectedId == jobId;
     final focusRevision = _focusRevision;
-    final galleryTarget =
-        _job(jobId)?.galleryTarget ?? const GallerySaveTarget.all();
+    final GallerySaveTarget galleryTarget =
+        _job(jobId)?.galleryTarget ?? ref.read(gallerySaveTargetProvider);
     // 保存/缩略图/图库归属都有异步间隙。此时撤任务会让画布短暂露出旧图，
     // 必须保留终图，等主图选中（或建立跨图库临时预览）后再交给历史。
     _patch(

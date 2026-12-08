@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/store/app_stores.dart';
 import '../../core/store/storage_settings.dart';
+import '../../core/store/ui_prefs.dart';
 import '../generate/models.dart' show GenerateState;
 import '../generate/generation_controller.dart' show genNoticeProvider;
 import '../generate/section_layout.dart' show withSectionLayout;
@@ -79,6 +80,7 @@ class GalleryState {
     required this.results,
     required this.selectedId,
     this.trash = const [],
+    this.stagedCount = 0,
   });
 
   final List<ResultImage> results;
@@ -86,6 +88,9 @@ class GalleryState {
 
   /// 回收站,新删的在前。只有 galleryProvider 带着,浏览集合里是空的。
   final List<TrashedImage> trash;
+
+  /// 视图列表前部属于暂存区的张数(仅 galleryViewProvider 填值,供胶片条画双区分隔)。
+  final int stagedCount;
 
   bool get isEmpty => results.isEmpty;
 
@@ -129,6 +134,7 @@ class GalleryNotifier extends Notifier<GalleryState> {
       if (next.hasValue) enforceCap();
     });
     Future.microtask(purgeExpiredTrash);
+    Future.microtask(purgeExpiredStaged);
     return GalleryState(
       results: store.initialResults,
       selectedId: store.initialSelectedId,
@@ -190,6 +196,9 @@ class GalleryNotifier extends Notifier<GalleryState> {
     /// 将来还能不能复现,见 [ResultImage.batchIndex]。
     int batchIndex = -1,
 
+    /// 是否为暂存态(待筛选)。
+    bool staged = false,
+
     /// 是否顺带选中新图。并行出图时只有「画布正跟着的那条」才该抢选中 ——
     /// 后台某一条出完就把用户正看的图换掉,是并行最容易踩的坑。
     bool select = true,
@@ -204,6 +213,7 @@ class GalleryNotifier extends Notifier<GalleryState> {
       createdAt: DateTime.now().millisecondsSinceEpoch,
       batchIndex: batchIndex,
       inpaintFrom: inpaintFrom,
+      staged: staged,
       bytes: input == null
           ? bytes
           : withSectionLayout(bytes, input.composedSections),
@@ -246,16 +256,18 @@ class GalleryNotifier extends Notifier<GalleryState> {
     required int width,
     required int height,
     required int seed,
-    required GallerySaveTarget target,
+    GallerySaveTarget target = const GallerySaveTarget.staging(),
     ResultBadge badge = ResultBadge.none,
     GenerateState? input,
     String? inpaintFrom,
     int batchIndex = -1,
+    bool? staged,
     bool select = true,
     bool Function()? canSelect,
     bool notify = true,
   }) async {
     final revision = _selectionRevision;
+    final isStaged = staged ?? target.isStaging;
     final r = addResult(
       bytes: bytes,
       width: width,
@@ -265,8 +277,12 @@ class GalleryNotifier extends Notifier<GalleryState> {
       input: input,
       inpaintFrom: inpaintFrom,
       batchIndex: batchIndex,
+      staged: isStaged,
       select: false,
     );
+    if (isStaged) {
+      ref.read(gallerySessionStagedProvider.notifier).add(r.id);
+    }
     final store = ref.read(appStoresProvider).gallery;
     try {
       await _writes[r.id];
@@ -276,8 +292,8 @@ class GalleryNotifier extends Notifier<GalleryState> {
       rethrow;
     }
     if (!ref.mounted || !state.results.any((e) => e.id == r.id)) return r;
-    var actual = target;
-    if (target.albumId != null) {
+    var actual = isStaged ? const GallerySaveTarget.staging() : target;
+    if (!isStaged && target.albumId != null) {
       try {
         await ref
             .read(albumsProvider.notifier)
@@ -288,9 +304,13 @@ class GalleryNotifier extends Notifier<GalleryState> {
       }
     }
     if (!ref.mounted || !state.results.any((e) => e.id == r.id)) return r;
-    final inScope = ref
-        .read(albumsProvider)
-        .contains(ref.read(galleryBrowseAlbumProvider), r.id);
+    final scope = ref.read(galleryBrowseAlbumProvider);
+    final sessionStaged = ref.read(gallerySessionStagedProvider);
+    final inScope =
+        (r.staged && (scope == stagingId || sessionStaged.contains(r.id))) ||
+        (!r.staged &&
+            scope != stagingId &&
+            ref.read(albumsProvider).contains(scope, r.id));
     if (select &&
         revision == _selectionRevision &&
         (canSelect?.call() ?? true)) {
@@ -315,6 +335,44 @@ class GalleryNotifier extends Notifier<GalleryState> {
       ],
     );
     _persistIndex();
+  }
+
+  /// 标记为已留存(取消暂存态)或恢复暂存态(用于撤销)。
+  void setStaged(Iterable<String> ids, bool staged) {
+    final hit = ids.toSet();
+    if (hit.isEmpty ||
+        !state.results.any((r) => hit.contains(r.id) && r.staged != staged)) {
+      return;
+    }
+    state = state.copyWith(
+      results: [
+        for (final r in state.results)
+          hit.contains(r.id) ? r.withStaged(staged) : r,
+      ],
+    );
+    _persistIndex();
+  }
+
+  void markKept(Iterable<String> ids) => setStaged(ids, false);
+
+  /// 清理已超过保留天数的未归档暂存图:移入回收站(保留回收站 30 天反悔期)。
+  int purgeExpiredStaged() {
+    if (!ref.mounted) return 0;
+    final days = ref.read(uiPrefsProvider).galleryStageExpireDays;
+    if (days <= 0) return 0;
+    final albums = ref.read(albumsProvider);
+    final now = DateTime.now();
+    final expired = [
+      for (final r in state.results)
+        if (r.staged &&
+            r.createdAt > 0 &&
+            galleryDaysSince(r.createdAt, now) >= days &&
+            albums.ofImage(r.id).isEmpty)
+          r.id,
+    ];
+    if (expired.isEmpty) return 0;
+    deleteResults(expired);
+    return expired.length;
   }
 
   void _removeMemberships(List<String> ids) {
@@ -352,27 +410,31 @@ class GalleryNotifier extends Notifier<GalleryState> {
     // 不读取依赖本 provider 的 galleryViewProvider，避免循环依赖。
     final scope = ref.read(galleryBrowseAlbumProvider);
     final albums = ref.read(albumsProvider);
-    final visible = state.results
-        .where((r) => albums.contains(scope, r.id))
-        .toList();
-    final current = visible.any((r) => r.id == state.selectedId)
+    final visible = galleryViewImagesOf(
+      albums,
+      scope,
+      state.results,
+      sessionStaged: ref.read(gallerySessionStagedProvider),
+    ).images;
+    final order = visible.isEmpty ? state.results : visible;
+    final current = order.any((r) => r.id == state.selectedId)
         ? state.selectedId
-        : visible.firstOrNull?.id;
+        : order.firstOrNull?.id;
     var sel = state.selectedId;
     if (drop.contains(current) || drop.contains(sel)) {
       // 使用删除前的浏览集合，避免跨到其他图库或因索引平移跳回第一张。
-      final at = visible.indexWhere((r) => r.id == current);
+      final at = order.indexWhere((r) => r.id == current);
       sel = null;
-      for (var i = at; i >= 0 && i < visible.length; i++) {
-        if (!drop.contains(visible[i].id)) {
-          sel = visible[i].id;
+      for (var i = at; i >= 0 && i < order.length; i++) {
+        if (!drop.contains(order[i].id)) {
+          sel = order[i].id;
           break;
         }
       }
       if (sel == null) {
         for (var i = at - 1; i >= 0; i--) {
-          if (!drop.contains(visible[i].id)) {
-            sel = visible[i].id;
+          if (!drop.contains(order[i].id)) {
+            sel = order[i].id;
             break;
           }
         }
@@ -451,13 +513,15 @@ class GalleryNotifier extends Notifier<GalleryState> {
     _persistIndex();
   }
 
-  /// 超过 [kTrashKeepDays] 天的彻底删除。
+  /// 超过保留天数的回收站条目彻底删除(0 = 不自动清理)。
   void purgeExpiredTrash() {
     if (!ref.mounted) return;
+    final days = ref.read(uiPrefsProvider).galleryTrashKeepDays;
+    if (days <= 0) return;
     final now = DateTime.now();
     purgeTrash([
       for (final t in state.trash)
-        if (galleryDaysSince(t.deletedAt, now) >= kTrashKeepDays) t.image.id,
+        if (galleryDaysSince(t.deletedAt, now) >= days) t.image.id,
     ]);
   }
 

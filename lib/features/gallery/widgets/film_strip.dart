@@ -27,6 +27,7 @@ const _thumbPad = 2.0; // AnimatedContainer 内衬
 const _thumbBorder = 2.0; // 选中环(透明时也占位)
 const _thumbGap = 8.0; // ListView.separated 分隔
 const _stripPadH = 12.0; // ListView 水平 padding
+const _dividerW = 8.0; // 暂存区与浏览相册区之间的灰色小竖条占位宽
 
 /// 条目在交叉轴上的完整占位高 —— 和 [_thumbSlotW] 同一套算法。
 ///
@@ -92,6 +93,10 @@ class FilmStrip extends StatefulWidget {
     this.jobs = const [],
     this.selectedJobId,
     this.onSelectJob,
+    this.onStore,
+    this.storeTargetName,
+    this.stagedCount = 0,
+    this.showStagedSplit = false,
   });
 
   final List<ResultImage> results;
@@ -101,7 +106,7 @@ class FilmStrip extends StatefulWidget {
   /// 拖进分享区后分享这一张(按保存设置处理、拉系统面板都在调用方)。
   final ValueChanged<String> onShare;
 
-  /// 拖进收藏区后收藏 / 取消收藏这一张。
+  /// 拖进收藏区后收藏 / 取消收藏这一张(正式图用)。
   final ValueChanged<String> onFavorite;
 
   /// 这一张眼下收藏了没有:拿起时据此决定收藏那条写「收藏」还是「取消收藏」。
@@ -116,6 +121,18 @@ class FilmStrip extends StatefulWidget {
   /// 画布正在跟随的任务;非空时历史图那边不显示选中环。
   final String? selectedJobId;
   final ValueChanged<String>? onSelectJob;
+
+  /// 暂存图上滑拖进中间「存入」区时触发。
+  final ValueChanged<String>? onStore;
+
+  /// 暂存图上滑「存入」落点显示的目标相册名。
+  final String? storeTargetName;
+
+  /// [results] 头部属于暂存区的张数;仅当 [showStagedSplit] 为 true 时启用双区视觉分隔。
+  final int stagedCount;
+
+  /// 是否启用双区分隔(浏览非暂存相册且存在在跑任务或暂存图时生效)。
+  final bool showStagedSplit;
 
   @override
   State<FilmStrip> createState() => _FilmStripState();
@@ -170,9 +187,15 @@ class _FilmStripState extends State<FilmStrip>
     }
   }
 
+  int get _split => widget.stagedCount.clamp(0, widget.results.length);
+  bool get _dualZone =>
+      widget.showStagedSplit && (widget.jobs.isNotEmpty || _split > 0);
+
   bool _sameItems(FilmStrip old) {
     if (!identical(old.results, widget.results) ||
-        old.jobs.length != widget.jobs.length) {
+        old.jobs.length != widget.jobs.length ||
+        old.stagedCount != widget.stagedCount ||
+        old.showStagedSplit != widget.showStagedSplit) {
       return false;
     }
     for (var i = 0; i < old.jobs.length; i++) {
@@ -201,12 +224,21 @@ class _FilmStripState extends State<FilmStrip>
     return _resultEntries;
   }
 
-  /// 要排的条目:任务在前、历史图在后,影子插回它原来的位置。
+  /// 要排的条目:任务在前、暂存与浏览相册在后(双区时中间插分隔标),影子插回原位。
   List<_Entry> _entries() {
-    final items = [
+    final dual = _dualZone;
+    final split = _split;
+    final results = _resultEntriesOf();
+    final items = <_Entry>[
       for (final j in widget.jobs)
         _Entry('j:${j.id}', _thumbSlotW(_aspectOf(j.width, j.height)), job: j),
-      ..._resultEntriesOf(),
+      if (!dual)
+        ...results
+      else ...[
+        for (var i = 0; i < split; i++) results[i],
+        const _Entry('d:split', _dividerW, divider: true),
+        for (var i = split; i < results.length; i++) results[i],
+      ],
     ];
     if (_leaving.isEmpty) return items;
     final waiting = <String?, List<_Entry>>{};
@@ -309,6 +341,7 @@ class _FilmStripState extends State<FilmStrip>
     final keys = {
       for (final j in widget.jobs) 'j:${j.id}',
       for (final r in widget.results) 'r:${r.id}',
+      if (_dualZone) 'd:split',
     };
     final added = keys.difference({for (final e in before) e.key});
     final removed = [
@@ -453,7 +486,7 @@ class _FilmStripState extends State<FilmStrip>
 
   OverlayEntry? _bands;
 
-  void _showBands(String id) {
+  void _showBands(ResultImage result) {
     if (_bands != null) return;
     final box = context.findRenderObject() as RenderBox?;
     final overlay = Overlay.of(context);
@@ -461,7 +494,8 @@ class _FilmStripState extends State<FilmStrip>
     if (box == null || !box.hasSize || ob == null) return;
     final top = box.localToGlobal(Offset.zero, ancestor: ob).dy;
     const h = _bandH * _bandCount + _bandSpacing * (_bandCount - 1);
-    final favorite = widget.isFavorite(id);
+    final favorite = widget.isFavorite(result.id);
+    final staged = result.staged && widget.onStore != null;
     _bands = OverlayEntry(
       builder: (_) => Positioned(
         left: _stripPadH,
@@ -470,8 +504,11 @@ class _FilmStripState extends State<FilmStrip>
         height: h,
         child: _DropBands(
           favorite: favorite,
+          staged: staged,
+          storeTargetName: widget.storeTargetName ?? context.l10n.allAlbumsName,
           onShare: _dropShare,
           onFavorite: _dropFavorite,
+          onStore: _dropStore,
           onDelete: _dropDelete,
         ),
       ),
@@ -492,6 +529,12 @@ class _FilmStripState extends State<FilmStrip>
   void _dropFavorite(String id) {
     Haptics.medium();
     widget.onFavorite(id);
+  }
+
+  void _dropStore(String id) {
+    Haptics.medium();
+    if (!widget.showStagedSplit) _vacated.add('r:$id');
+    widget.onStore?.call(id);
   }
 
   void _dropDelete(String id) {
@@ -529,14 +572,22 @@ class _FilmStripState extends State<FilmStrip>
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
+    final dual = _dualZone;
+    final split = _split;
     final display = _display = _entries();
-    // 没有进出动画时排布就是「任务 + 历史图」,下标直接查缓存
+    final divIdx = dual
+        ? display.indexWhere((e) => e.divider && !e.ghost)
+        : -1;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final trayFill = scheme.primary.withValues(alpha: isDark ? .15 : .09);
+    // 没有影子条目时按 O(1) 公式定位下标
     final Map<String, int>? fullIndex = _leaving.isEmpty
         ? null
         : {for (var i = 0; i < display.length; i++) display[i].key: i};
     final jobs = widget.jobs.length;
     int? indexOf(String key) {
       if (fullIndex != null) return fullIndex[key];
+      if (key == 'd:split') return dual ? jobs + split : null;
       if (key.startsWith('j:')) {
         for (var i = 0; i < jobs; i++) {
           if (display[i].key == key) return i;
@@ -544,7 +595,8 @@ class _FilmStripState extends State<FilmStrip>
         return null;
       }
       final i = _resultIndex[key];
-      return i == null ? null : i + jobs;
+      if (i == null) return null;
+      return i + jobs + (dual && i >= split ? 1 : 0);
     }
 
     final animating = _entering.isNotEmpty || _leaving.isNotEmpty;
@@ -586,7 +638,12 @@ class _FilmStripState extends State<FilmStrip>
                               final e = display[i];
                               final job = e.job;
                               final result = e.result;
-                              final Widget thumb = job != null
+                              final inTray = divIdx > 0 && i < divIdx;
+                              final trayStart = inTray && i == 0;
+                              final trayEnd = inTray && i == divIdx - 1;
+                              final Widget itemWidget = e.divider
+                                  ? const _StripDivider()
+                                  : job != null
                                   ? _GenThumb(
                                       job: job,
                                       active:
@@ -603,9 +660,45 @@ class _FilmStripState extends State<FilmStrip>
                                           result.id == widget.selectedId &&
                                           widget.selectedJobId == null,
                                       onTap: () => widget.onSelect(result.id),
-                                      onDragStart: () => _showBands(result.id),
+                                      onDragStart: () => _showBands(result),
                                       onDragEnd: _hideBands,
                                     );
+                              Widget padded = Padding(
+                                padding: const EdgeInsets.only(
+                                  right: _thumbGap,
+                                ),
+                                child: itemWidget,
+                              );
+                              if (inTray) {
+                                final r = BorderRadius.horizontal(
+                                  left: trayStart
+                                      ? const Radius.circular(15)
+                                      : Radius.zero,
+                                  right: trayEnd
+                                      ? const Radius.circular(15)
+                                      : Radius.zero,
+                                );
+                                padded = trayEnd
+                                    ? Padding(
+                                        padding: const EdgeInsets.only(
+                                          right: _thumbGap,
+                                        ),
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            color: trayFill,
+                                            borderRadius: r,
+                                          ),
+                                          child: itemWidget,
+                                        ),
+                                      )
+                                    : DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: trayFill,
+                                          borderRadius: r,
+                                        ),
+                                        child: padded,
+                                      );
+                              }
                               // 进出时按比例裁宽、淡入淡出。结构不随状态变,影子与原条目
                               // 同一个键,条目内部状态(选中环过渡、拖拽)不会被重建打断
                               return ClipRect(
@@ -615,13 +708,8 @@ class _FilmStripState extends State<FilmStrip>
                                   child: Opacity(
                                     opacity: _factor(e.key).clamp(0.0, 1.0),
                                     child: IgnorePointer(
-                                      ignoring: e.ghost,
-                                      child: Padding(
-                                        padding: const EdgeInsets.only(
-                                          right: _thumbGap,
-                                        ),
-                                        child: thumb,
-                                      ),
+                                      ignoring: e.ghost || e.divider,
+                                      child: padded,
                                     ),
                                   ),
                                 ),
@@ -673,13 +761,14 @@ double _aspectOf(int w, int h) => (w > 0 && h > 0) ? w / h : 1.0;
 
 double _resultAspect(ResultImage r) => _aspectOf(r.width, r.height);
 
-/// 胶片条上的一条:在跑的任务或历史图。[ghost] = 刚移除、正在收起的影子。
+/// 胶片条上的一条:在跑的任务、暂存/浏览分隔标或历史图。[ghost] = 刚移除、正在收起的影子。
 class _Entry {
   const _Entry(
     this.key,
     this.slot, {
     this.job,
     this.result,
+    this.divider = false,
     this.ghost = false,
     this.vacant = false,
   });
@@ -690,13 +779,21 @@ class _Entry {
   final double slot;
   final GenJob? job;
   final ResultImage? result;
+  final bool divider;
   final bool ghost;
 
   /// 影子画成空位(拖走删掉的那张)。
   final bool vacant;
 
-  _Entry asGhost({required bool vacant}) =>
-      _Entry(key, slot, job: job, result: result, ghost: true, vacant: vacant);
+  _Entry asGhost({required bool vacant}) => _Entry(
+    key,
+    slot,
+    job: job,
+    result: result,
+    divider: divider,
+    ghost: true,
+    vacant: vacant,
+  );
 }
 
 /// 收起中的影子:比例从 [from] 收到 0。[before] = 排在哪条前面,null 为末尾。
@@ -810,6 +907,31 @@ class _GenThumb extends StatelessWidget {
                   gaplessPlayback: true,
                 )
               : StripeThumb(width: w, height: h, radius: 0),
+        ),
+      ),
+    );
+  }
+}
+
+/// 双区胶片条之间的灰色小竖条。
+class _StripDivider extends StatelessWidget {
+  const _StripDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.scheme;
+    return SizedBox(
+      key: const ValueKey('film-strip-divider'),
+      width: _dividerW,
+      height: _thumbSlotH,
+      child: Center(
+        child: Container(
+          width: 2,
+          height: 40,
+          decoration: BoxDecoration(
+            color: scheme.outlineVariant.withValues(alpha: .85),
+            borderRadius: BorderRadius.circular(1),
+          ),
         ),
       ),
     );
@@ -946,21 +1068,29 @@ class _FilmThumb extends StatelessWidget {
   );
 }
 
-/// 上滑后浮出的落点:上删除、中收藏、下分享(为什么这么排见 [_bandGap]),只在
-/// 拖拽期间存在。悬停到哪条,哪条就亮起并把文案换成「松手 ×」—— 得先让人看见
+/// 上滑后浮出的落点:上删除、中收藏(暂存图为存入)、下分享(为什么这么排见 [_bandGap]),
+/// 只在拖拽期间存在。悬停到哪条,哪条就亮起并把文案换成「松手 ×」—— 得先让人看见
 /// 自己正停在哪儿。
 class _DropBands extends StatefulWidget {
   const _DropBands({
     required this.favorite,
+    required this.staged,
+    required this.storeTargetName,
     required this.onShare,
     required this.onFavorite,
+    required this.onStore,
     required this.onDelete,
   });
 
   /// 拿起的这张已经收藏了:收藏那条改成「取消收藏」。
   final bool favorite;
+
+  /// 拿起的是暂存图:中间落点替换为「存入」。
+  final bool staged;
+  final String storeTargetName;
   final ValueChanged<String> onShare;
   final ValueChanged<String> onFavorite;
+  final ValueChanged<String> onStore;
   final ValueChanged<String> onDelete;
 
   @override
@@ -1003,20 +1133,32 @@ class _DropBandsState extends State<_DropBands>
               onAccept: widget.onDelete,
             ),
             const SizedBox(height: _bandSpacing),
-            _DropBand(
-              icon: widget.favorite ? Icons.favorite : Icons.favorite_border,
-              activeIcon: widget.favorite
-                  ? Icons.favorite_border
-                  : Icons.favorite,
-              label: widget.favorite
-                  ? context.l10n.dropToUnfav
-                  : context.l10n.dropToFav,
-              activeLabel: widget.favorite
-                  ? context.l10n.releaseToUnfav
-                  : context.l10n.releaseToFav,
-              destructive: false,
-              onAccept: widget.onFavorite,
-            ),
+            if (widget.staged)
+              _DropBand(
+                icon: Icons.move_to_inbox_outlined,
+                activeIcon: Icons.move_to_inbox,
+                label: context.l10n.dropToStore(widget.storeTargetName),
+                activeLabel: context.l10n.releaseToStore(
+                  widget.storeTargetName,
+                ),
+                destructive: false,
+                onAccept: widget.onStore,
+              )
+            else
+              _DropBand(
+                icon: widget.favorite ? Icons.favorite : Icons.favorite_border,
+                activeIcon: widget.favorite
+                    ? Icons.favorite_border
+                    : Icons.favorite,
+                label: widget.favorite
+                    ? context.l10n.dropToUnfav
+                    : context.l10n.dropToFav,
+                activeLabel: widget.favorite
+                    ? context.l10n.releaseToUnfav
+                    : context.l10n.releaseToFav,
+                destructive: false,
+                onAccept: widget.onFavorite,
+              ),
             const SizedBox(height: _bandSpacing),
             _DropBand(
               icon: Icons.ios_share,
@@ -1082,19 +1224,26 @@ class _DropBand extends StatelessWidget {
               borderRadius: BorderRadius.circular(16),
               side: BorderSide(color: edge, width: 2),
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(on ? (activeIcon ?? icon) : icon, size: 22, color: fg),
-                const SizedBox(width: 8),
-                Text(
-                  on ? activeLabel : label,
-                  style: context.texts.bodyMedium!.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: fg,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(on ? (activeIcon ?? icon) : icon, size: 22, color: fg),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      on ? activeLabel : label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.texts.bodyMedium!.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: fg,
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           );
         },

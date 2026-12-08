@@ -2649,9 +2649,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get streamingGen => 'Streaming Preview';
 
   @override
-  String get straightAlpha => 'Straight Alpha for Transparency';
-
-  @override
   String get keepImageFormat => 'Keep Image Format';
 
   @override
@@ -3481,16 +3478,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String cantBrowseFav(String name) {
-    return '“$name” can\'t be the browsing album';
-  }
-
-  @override
-  String cantSaveFav(String name) {
-    return '“$name” can\'t be the save album';
-  }
-
-  @override
   String get albumDeleted => 'The album has been deleted';
 
   @override
@@ -3521,9 +3508,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get unfavoritedSnack => 'Removed from Favorites';
 
   @override
-  String get saveTo => 'Save To';
-
-  @override
   String get chooseAlbum => 'Choose Album';
 
   @override
@@ -3539,7 +3523,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get albumName => 'Album name';
 
   @override
-  String get setAsSaveAlbum => 'Use as Save Album';
+  String get setAsBrowseAlbum => 'Browse in Gallery';
 
   @override
   String get dateLabel => 'Date';
@@ -3616,7 +3600,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get hintStripSwipe =>
-      'Swipe up on images in the bottom film strip to share, favorite, or delete';
+      'Swipe up on images in the bottom film strip to share, store, or delete';
 
   @override
   String get nothingToShare => 'No images to share';
@@ -3715,6 +3699,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get releaseToShare => 'Release to share';
 
   @override
+  String dropToStore(String name) {
+    return 'Drag here to store in “$name”';
+  }
+
+  @override
+  String releaseToStore(String name) {
+    return 'Release to store in “$name”';
+  }
+
+  @override
+  String get changeAlbum => 'Change Album';
+
+  @override
+  String browsingNamed(String name) {
+    return 'Browsing: $name';
+  }
+
+  @override
   String get selectDate => 'Select Date';
 
   @override
@@ -3797,8 +3799,8 @@ class AppLocalizationsEn extends AppLocalizations {
       'Only the album is deleted; its images stay in All Photos.';
 
   @override
-  String newImagesSaveTo(String name) {
-    return 'New images will be saved to “$name”';
+  String browsingAlbum(String name) {
+    return 'Gallery switched to “$name”';
   }
 
   @override
@@ -4185,11 +4187,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get regenNoSnapshot => 'No settings snapshot; can\'t regenerate';
 
   @override
-  String saveToNamed(String name) {
-    return 'Save to $name';
-  }
-
-  @override
   String get cantReadImage => 'Couldn\'t read this image';
 
   @override
@@ -4281,9 +4278,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get setAsDefault => 'Set as Default';
-
-  @override
-  String get newImagesSaveHere => 'New images save here';
 
   @override
   String get zipName => 'Archive name';
@@ -6410,4 +6404,203 @@ class AppLocalizationsEn extends AppLocalizations {
   String modelCharCapTruncated(int cap, int dropped) {
     return 'Current model supports up to $cap characters; trimmed $dropped';
   }
+
+  @override
+  String get albumShelf => 'Shelf';
+
+  @override
+  String get albumExpand => 'Grid';
+
+  @override
+  String worksN(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n works',
+      one: '1 work',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get stagingAlbumName => 'Staging';
+
+  @override
+  String get stagingEmpty => 'No staged photos yet';
+
+  @override
+  String get stagingInbox => 'Review inbox';
+
+  @override
+  String stagedCountN(int n) {
+    return '$n to review';
+  }
+
+  @override
+  String get keepToAlbum => 'Store';
+
+  @override
+  String keptToNamed(String name) {
+    return 'Stored in “$name”';
+  }
+
+  @override
+  String get keptDone => 'Marked as kept';
+
+  @override
+  String get replaceOld => 'Replace';
+
+  @override
+  String replacedOldN(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'Trashed $n older versions',
+      one: 'Trashed 1 older version',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get foldStacks => 'Fold repeats';
+
+  @override
+  String get expandStacks => 'Show all';
+
+  @override
+  String versionsN(int n) {
+    return '${n}v';
+  }
+
+  @override
+  String get lineageTitle => 'Versions';
+
+  @override
+  String get burstTitle => 'Burst';
+
+  @override
+  String keepOnlyPicked(int n) {
+    return 'Keep selected, trash $n';
+  }
+
+  @override
+  String keepOnlyThis(int n) {
+    return 'Keep this, trash $n';
+  }
+
+  @override
+  String cleanedDraftsN(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'Moved $n drafts to trash',
+      one: 'Moved 1 draft to trash',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get quickCull => 'Cull';
+
+  @override
+  String get cullDiscard => 'Trash';
+
+  @override
+  String get cullKeep => 'Store';
+
+  @override
+  String get cullDoneTitle => 'All reviewed';
+
+  @override
+  String cullSummary(int kept, int trashed) {
+    return 'Kept $kept · Trashed $trashed';
+  }
+
+  @override
+  String get cullEmpty => 'Nothing to review';
+
+  @override
+  String get viewInCanvas => 'Open';
+
+  @override
+  String stageTargetLabel(String name) {
+    return 'Store in $name';
+  }
+
+  @override
+  String get stagedNotice => 'Staged';
+
+  @override
+  String get galleryRetention => 'Gallery Retention';
+
+  @override
+  String get stagingRetention => 'Staging retention';
+
+  @override
+  String get trashRetention => 'Trash retention';
+
+  @override
+  String daysN(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n days',
+      one: '1 day',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get unitDays => 'days';
+
+  @override
+  String get neverAutoClean => 'Never';
+
+  @override
+  String get galleryGuideBadge => 'Gallery Guide';
+
+  @override
+  String get galleryGuideSkip => 'Skip';
+
+  @override
+  String get galleryGuidePrev => 'Back';
+
+  @override
+  String get galleryGuideNext => 'Next';
+
+  @override
+  String get galleryGuideDone => 'Get Started';
+
+  @override
+  String get galleryGuideNewTag => 'New';
+
+  @override
+  String galleryGuideDualLabel(String album) {
+    return 'New staged  |  “$album”';
+  }
+
+  @override
+  String galleryGuideStoredBadge(String album) {
+    return 'Stored in “$album”';
+  }
+
+  @override
+  String get galleryGuideSample1 => 'Daily';
+
+  @override
+  String get galleryGuideFollowTag => 'Store target';
+
+  @override
+  String get galleryGuideStep1Title => 'Staging first, browse any album';
+
+  @override
+  String get galleryGuideStep1Body =>
+      'New images land in Staging first. Browse any album—new shots stay on the left of the strip.';
+
+  @override
+  String get galleryGuideStep2Title => 'Swipe up to store in current album';
+
+  @override
+  String get galleryGuideStep2Body =>
+      'Swipe up on a new thumbnail to save it—the store target follows your current Browse Album.';
 }

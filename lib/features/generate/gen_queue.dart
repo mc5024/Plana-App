@@ -17,7 +17,7 @@ class QueuedTask {
   const QueuedTask({
     required this.id,
     required this.snapshot,
-    this.galleryTarget = const GallerySaveTarget.all(),
+    this.galleryTarget = const GallerySaveTarget.staging(),
     this.origin,
   });
 

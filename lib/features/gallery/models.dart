@@ -57,6 +57,7 @@ class ResultImage {
     this.input,
     this.inpaintFrom,
     this.saved = false,
+    this.staged = false,
     bool? hasInput,
   }) : hasInput = hasInput ?? input != null;
 
@@ -66,14 +67,14 @@ class ResultImage {
   final int seed;
   final ResultBadge badge;
 
-  /// 重绘产物的**源图**在图库里的 id;非重绘产物为 null。
-  ///
-  /// 只存 id 不存字节:源图本来就在库里,复制一份等于把每张重绘图的占用翻倍。
-  /// 源图被删了就取不到 —— 那时「按住对比」自己消失,不报错。
+  /// 衍生来源图 id(重绘 / 超分 / 打码的源图);非衍生图或外部图来源为 null。
   final String? inpaintFrom;
 
   /// 存进过手机相册(任一保存入口成功过一次)。只是提示,不拦再存。
   final bool saved;
+
+  /// 暂存态(待筛选):未收入相册/收藏时可按周期自动移入回收站。
+  final bool staged;
 
   /// 生成时刻(ms epoch)。0 = 未知(升级前的老索引由文件 mtime 回填,
   /// 回填也失败才会留 0,展开页归入「更早」段)。
@@ -113,6 +114,7 @@ class ResultImage {
           batchIndex: batchIndex,
           inpaintFrom: inpaintFrom,
           saved: saved,
+          staged: staged,
           hasInput: hasInput,
         );
 
@@ -127,6 +129,7 @@ class ResultImage {
     batchIndex: batchIndex,
     inpaintFrom: inpaintFrom,
     saved: saved,
+    staged: staged,
     bytes: bytes,
     input: input,
     hasInput: hasInput,
@@ -145,8 +148,31 @@ class ResultImage {
           batchIndex: batchIndex,
           inpaintFrom: inpaintFrom,
           saved: true,
+          staged: staged,
           bytes: bytes,
           input: input,
           hasInput: hasInput,
         );
+
+  /// 切换暂存标记。
+  ResultImage withStaged(bool value) => staged == value
+      ? this
+      : ResultImage(
+          id: id,
+          width: width,
+          height: height,
+          seed: seed,
+          badge: badge,
+          createdAt: createdAt,
+          batchIndex: batchIndex,
+          inpaintFrom: inpaintFrom,
+          saved: saved,
+          staged: value,
+          bytes: bytes,
+          input: input,
+          hasInput: hasInput,
+        );
+
+  /// 取消暂存标记(定稿留存)。
+  ResultImage asKept() => withStaged(false);
 }

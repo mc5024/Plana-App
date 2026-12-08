@@ -67,14 +67,14 @@ void main() {
     expect(gen.replies.length, count);
   }
 
-  test('队列失败重试与暂停后继续都使用入队目标，显式所有照片不读当前设置', () async {
+  test('队列失败重试与暂停后继续始终保存到暂存相册，不受浏览相册切换影响', () async {
     final albums = c.read(albumsProvider.notifier);
     final queue = c.read(genQueueProvider.notifier);
-    albums.setSave(a);
+    albums.browse(a);
     queue.enqueue();
-    albums.setSave(null);
+    albums.browse(null);
     queue.enqueue();
-    albums.setSave(b);
+    albums.browse(b);
     final first = queue.maybeStart();
     await dispatched(1);
     gen.replies[0].complete(GenOutcome.notCharged);
@@ -88,19 +88,22 @@ void main() {
     await dispatched(4);
     gen.replies[3].complete(GenOutcome.ok);
     await resume;
-    expect(gen.targets.map((v) => v?.albumId), [a, a, a, null]);
-    expect(gen.targets.every((v) => v != null), isTrue);
-    expect(c.read(gallerySaveTargetProvider).albumId, b);
+    expect(
+      gen.targets.map((v) => v?.albumId),
+      [stagingId, stagingId, stagingId, stagingId],
+    );
+    expect(c.read(galleryBrowseAlbumProvider), b);
+    expect(c.read(gallerySaveTargetProvider).albumId, stagingId);
   });
 
-  test('并发循环整轮冻结目标，续张不会读中途更改的设置', () async {
+  test('并发循环整轮固定保存到暂存相册，中途切换浏览相册互不干扰', () async {
     gen.workers = 2;
     final albums = c.read(albumsProvider.notifier);
-    albums.setSave(a);
+    albums.browse(a);
     c.read(generateProvider.notifier).setLoop(LoopCount.x4);
     final loop = c.read(loopStatusProvider.notifier).start();
     await dispatched(2);
-    albums.browse(b, alsoSave: true);
+    albums.browse(b, keepGeneration: false);
     gen.replies[1].complete(GenOutcome.ok);
     await dispatched(3);
     gen.replies[0].complete(GenOutcome.ok);
@@ -108,8 +111,11 @@ void main() {
     gen.replies[2].complete(GenOutcome.ok);
     gen.replies[3].complete(GenOutcome.ok);
     await loop;
-    expect(gen.targets.map((v) => v?.albumId), [a, a, a, a]);
+    expect(
+      gen.targets.map((v) => v?.albumId),
+      [stagingId, stagingId, stagingId, stagingId],
+    );
     expect(c.read(galleryBrowseAlbumProvider), b);
-    expect(c.read(gallerySaveTargetProvider).albumId, b);
+    expect(c.read(gallerySaveTargetProvider).albumId, stagingId);
   });
 }

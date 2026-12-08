@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:plana_app/core/store/app_stores.dart';
+import 'package:plana_app/core/store/ui_prefs.dart';
 import 'package:plana_app/features/gallery/albums/album_models.dart';
 import 'package:plana_app/features/gallery/albums/album_state.dart';
 import 'package:plana_app/features/gallery/gallery_dates.dart';
@@ -170,6 +171,62 @@ void main() {
     expect(
       File('${root.path}/gallery/images/${old.id}.png').existsSync(),
       false,
+    );
+  });
+
+  test('回收站清理遵循自定义保留天数,设为 0 时不自动清理', () async {
+    final root = _tempRoot('plana_trash_custom_days');
+    final stores = await AppStores.open(rootOverride: root);
+    final c = _container(stores);
+    final gal = c.read(galleryProvider.notifier);
+    final sevenDaysOld = gal.addResult(bytes: _png, width: 8, height: 8, seed: 1);
+    final twoDaysOld = gal.addResult(bytes: _png, width: 8, height: 8, seed: 2);
+    gal.deleteResults([sevenDaysOld.id, twoDaysOld.id]);
+    await _settle(stores);
+
+    final index = File('${root.path}/gallery/index.json');
+    final j = jsonDecode(index.readAsStringSync()) as Map<String, dynamic>;
+    final now = DateTime.now();
+    for (final e in j['trash'] as List) {
+      final m = e as Map;
+      if (m['id'] == sevenDaysOld.id) {
+        m['dt'] = now.subtract(const Duration(days: 7)).millisecondsSinceEpoch;
+      } else if (m['id'] == twoDaysOld.id) {
+        m['dt'] = now.subtract(const Duration(days: 2)).millisecondsSinceEpoch;
+      }
+    }
+    index.writeAsStringSync(jsonEncode(j));
+
+    // 设为 0(不自动清理)时,满 7 天的也不删
+    final storesOff = await AppStores.open(rootOverride: root);
+    final cOff = _container(storesOff);
+    cOff
+        .read(uiPrefsProvider.notifier)
+        .patch((p) => p.copyWith(galleryTrashKeepDays: 0));
+    cOff.read(galleryProvider);
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      [for (final t in cOff.read(galleryProvider).trash) t.image.id],
+      [twoDaysOld.id, sevenDaysOld.id],
+    );
+
+    // 改为 7 天后,满 7 天的被清理、2 天的保留
+    cOff
+        .read(uiPrefsProvider.notifier)
+        .patch((p) => p.copyWith(galleryTrashKeepDays: 7));
+    cOff.read(galleryProvider.notifier).purgeExpiredTrash();
+    expect(
+      [for (final t in cOff.read(galleryProvider).trash) t.image.id],
+      [twoDaysOld.id],
+    );
+    await _settle(storesOff);
+    expect(
+      File('${root.path}/gallery/images/${sevenDaysOld.id}.png').existsSync(),
+      false,
+    );
+    expect(
+      File('${root.path}/gallery/images/${twoDaysOld.id}.png').existsSync(),
+      true,
     );
   });
 

@@ -3,8 +3,16 @@ import '../../../l10n/l10n.dart';
 
 String get allPhotosName => l10nNow.allAlbumsName;
 
+/// 固定的「暂存相册」:新图固定保存于此;图来自 `ResultImage.staged == true`。
+const stagingId = 'staging';
+String get stagingName => l10nNow.stagingAlbumName;
+
+/// `UiPrefs.galleryBrowseAlbum` 中显式选「全部相册」的持久化标记;
+/// 空串或未设置默认落回「暂存相册」。
+const allPhotosBrowseKey = '__all__';
+
 /// 固定的「收藏」相册:和用户相册一样记在 memberships 里,但不在 [AlbumsData.albums]
-/// 列表中,不能改名、删除,也不能设为保存相册;封面是固定的图标。
+/// 列表中,不能改名或删除;封面是固定的图标。
 const favoritesId = 'favorites';
 String get favoritesName => l10nNow.favorites;
 
@@ -14,11 +22,13 @@ const trashId = 'trash';
 String get trashName => l10nNow.trashName;
 bool validGalleryId(String id) => RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(id);
 
-/// null 是明确的“仅全部作品”；参数本身为 null 才表示读取当前设置。
+/// null 是明确的“仅全部作品”；stagingId 是“暂存相册”；其余为用户相册 id。
 class GallerySaveTarget {
   const GallerySaveTarget.all() : albumId = null;
+  const GallerySaveTarget.staging() : albumId = stagingId;
   const GallerySaveTarget.album(String id) : albumId = id;
   final String? albumId;
+  bool get isStaging => albumId == stagingId;
 }
 
 class AlbumCover {
@@ -186,8 +196,13 @@ class AlbumsData {
   ];
   bool exists(String? id) =>
       id == null || id == favoritesId || _albumsById.containsKey(id);
-  String name(String? id) =>
-      id == favoritesId ? favoritesName : album(id)?.name ?? allPhotosName;
+  String name(String? id) => switch (id) {
+    stagingId => stagingName,
+    favoritesId => favoritesName,
+    trashId => trashName,
+    null => allPhotosName,
+    _ => album(id)?.name ?? allPhotosName,
+  };
   bool contains(String? albumId, String imageId) =>
       albumId == null ||
       (exists(albumId) && (memberships[imageId]?.contains(albumId) ?? false));
@@ -383,6 +398,7 @@ class AlbumsData {
             g['id'] is! String ||
             g['name'] is! String ||
             !validGalleryId(g['id'] as String) ||
+            g['id'] == stagingId ||
             g['id'] == favoritesId ||
             g['id'] == trashId ||
             (g['name'] as String).trim().isEmpty ||
@@ -407,6 +423,8 @@ class AlbumsData {
           a['id'] is! String ||
           a['name'] is! String ||
           !validGalleryId(a['id'] as String) ||
+          a['id'] == stagingId ||
+          a['id'] == trashId ||
           (a['name'] as String).trim().isEmpty ||
           !ids.add(a['id'] as String)) {
         continue;

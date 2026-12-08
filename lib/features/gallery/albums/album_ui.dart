@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/store/app_stores.dart';
 import '../../../core/store/ui_prefs.dart';
+import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../generate/widgets/common.dart' show hintSnack;
 import '../gallery_state.dart';
@@ -52,31 +53,127 @@ Future<void> toggleFavorite(BuildContext context, String imageId) async {
   );
 }
 
-Future<void> showGallerySaveAlbumPicker(BuildContext context) async {
-  final container = ProviderScope.containerOf(context, listen: false);
-  final pick = await _pickAlbum(
-    context,
-    title: context.l10n.saveTo,
-    keyPrefix: 'save-album-choice',
-    includeFavorites: false,
-    checked: (id: container.read(gallerySaveTargetProvider).albumId),
-  );
-  if (pick == null) return;
+/// 将暂存图存入目标相册(未指定时随当前浏览相册,浏览暂存/全部时默认存入全部相册)。
+/// [offerChangeAlbum] 为 true 时提示条右侧提供「换相册」(含退回暂存与其余相册),
+/// 否则提供「撤销」。
+Future<void> keepStagedImage(
+  BuildContext context,
+  WidgetRef ref,
+  ResultImage image, {
+  String? targetAlbumId,
+  bool offerChangeAlbum = false,
+}) async {
+  final albums = ref.read(albumsProvider.notifier);
+  final gallery = ref.read(galleryProvider.notifier);
+  final data = ref.read(albumsProvider);
+  final browseId = ref.read(galleryBrowseAlbumProvider);
+  final target =
+      targetAlbumId != null &&
+          targetAlbumId != stagingId &&
+          data.exists(targetAlbumId)
+      ? targetAlbumId
+      : defaultStoreTargetOf(data, browseId);
+  final wasStaged = image.staged;
   try {
-    container.read(albumsProvider.notifier).setSave(pick.id);
+    AlbumChange? change;
+    if (target != null) {
+      change = await albums.organize({image.id}, {target});
+    } else {
+      gallery.markKept([image.id]);
+    }
+    if (!context.mounted) return;
+    final name = ref.read(albumsProvider).name(target);
+    hintSnack(
+      context,
+      context.l10n.keptToNamed(name),
+      icon: Icons.check_circle_outline,
+      actionLabel: offerChangeAlbum
+          ? context.l10n.changeAlbum
+          : context.l10n.undo,
+      onAction: offerChangeAlbum
+          ? () => unawaited(
+              _changeStoredAlbum(
+                context,
+                image.id,
+                fromAlbum: target,
+                priorChange: change,
+                wasStaged: wasStaged,
+              ),
+            )
+          : () {
+              if (change != null) {
+                unawaited(albums.undo(change).catchError((Object _) {}));
+              }
+              if (wasStaged) gallery.setStaged([image.id], true);
+            },
+    );
   } catch (e) {
     if (context.mounted) albumError(context, e);
   }
 }
 
-/// 选一个相册来浏览(空相册页的「选择相册」):点一张就切过去。
-Future<void> showAlbumBrowsePicker(BuildContext context) async {
+Future<void> _changeStoredAlbum(
+  BuildContext context,
+  String imageId, {
+  required String? fromAlbum,
+  required AlbumChange? priorChange,
+  required bool wasStaged,
+}) async {
+  if (!context.mounted) return;
+  final container = ProviderScope.containerOf(context, listen: false);
+  final pick = await showAlbumMovePicker(
+    context,
+    sourceAlbum: fromAlbum,
+    includeAll: fromAlbum != null,
+    includeStaging: wasStaged,
+  );
+  if (pick == null || !context.mounted) return;
+  final albums = container.read(albumsProvider.notifier);
+  final gallery = container.read(galleryProvider.notifier);
+  try {
+    if (pick.id == stagingId) {
+      if (priorChange != null) await albums.undo(priorChange);
+      if (wasStaged) gallery.setStaged([imageId], true);
+      return;
+    }
+    final AlbumChange change;
+    if (pick.id == null) {
+      if (fromAlbum == null) return;
+      change = await albums.organize(
+        {imageId},
+        const {},
+        sources: {fromAlbum},
+      );
+    } else {
+      change = await albums.organize(
+        {imageId},
+        {pick.id!},
+        sources: fromAlbum == null ? null : {fromAlbum},
+      );
+    }
+    if (!context.mounted) return;
+    final name = container.read(albumsProvider).name(pick.id);
+    hintSnack(
+      context,
+      context.l10n.keptToNamed(name),
+      icon: Icons.check_circle_outline,
+      actionLabel: context.l10n.undo,
+      onAction: () => unawaited(albums.undo(change).catchError((Object _) {})),
+    );
+  } catch (e) {
+    if (context.mounted) albumError(context, e);
+  }
+}
+
+/// 选择图库页当前浏览的相册(画布与底部胶片条跟随此选择)。
+Future<void> showGalleryBrowseAlbumPicker(BuildContext context) async {
   final container = ProviderScope.containerOf(context, listen: false);
   final pick = await _pickAlbum(
     context,
-    title: context.l10n.chooseAlbum,
+    title: context.l10n.browseAlbums,
     keyPrefix: 'browse-album-choice',
-    includeFavorites: false,
+    includeStaging: true,
+    includeFavorites: true,
     checked: (id: container.read(galleryBrowseAlbumProvider)),
   );
   if (pick == null) return;
@@ -92,12 +189,15 @@ Future<void> showAlbumBrowsePicker(BuildContext context) async {
 Future<({String? id})?> showAlbumMovePicker(
   BuildContext context, {
   String? sourceAlbum,
+  bool? includeAll,
+  bool includeStaging = false,
 }) => _pickAlbum(
   context,
   title: context.l10n.moveTo,
   keyPrefix: 'move-album-choice',
   exclude: sourceAlbum,
-  includeAll: sourceAlbum != null,
+  includeAll: includeAll ?? sourceAlbum != null,
+  includeStaging: includeStaging,
 );
 
 Future<({String? id})?> _pickAlbum(
@@ -106,6 +206,7 @@ Future<({String? id})?> _pickAlbum(
   required String keyPrefix,
   String? exclude,
   bool includeAll = true,
+  bool includeStaging = false,
   bool includeFavorites = true,
   ({String? id})? checked,
 }) => showModalBottomSheet<({String? id})>(
@@ -116,13 +217,14 @@ Future<({String? id})?> _pickAlbum(
     keyPrefix: keyPrefix,
     exclude: exclude,
     includeAll: includeAll,
+    includeStaging: includeStaging,
     includeFavorites: includeFavorites,
     checked: checked,
   ),
 );
 
-/// 选一个相册的面板,「保存到」「选择相册」「移动到」共用。点一本即选中并关闭,
-/// 返回 `(id: …)`(null 是全部相册);「新建」建完直接选它。
+/// 选一个相册的面板,「浏览相册」「移动到」共用。点一本即选中并关闭,
+/// 返回 `(id: …)`(null 是全部相册,stagingId 是暂存相册);「新建」建完直接选它。
 /// 面板只管选,选完由调用方去做:连点两下也只会关一次。
 class _AlbumChoiceSheet extends ConsumerWidget {
   const _AlbumChoiceSheet({
@@ -130,6 +232,7 @@ class _AlbumChoiceSheet extends ConsumerWidget {
     required this.keyPrefix,
     this.exclude,
     this.includeAll = true,
+    this.includeStaging = false,
     this.includeFavorites = true,
     this.checked,
   });
@@ -140,6 +243,7 @@ class _AlbumChoiceSheet extends ConsumerWidget {
   /// 不列出的相册(移动时的来源相册)。
   final String? exclude;
   final bool includeAll;
+  final bool includeStaging;
   final bool includeFavorites;
 
   /// 打勾的那一项;null = 不打勾。
@@ -153,18 +257,32 @@ class _AlbumChoiceSheet extends ConsumerWidget {
     final scheme = context.scheme;
     final checked = this.checked;
     final hasGroups = albums.groups.isNotEmpty;
-    final byAlbum = albums.bucketByAlbum(photos, (r) => r.id);
+    final staged = [
+      for (final r in photos)
+        if (r.staged) r,
+    ];
+    final kept = [
+      for (final r in photos)
+        if (!r.staged) r,
+    ];
+    final byAlbum = albums.bucketByAlbum(kept, (r) => r.id);
 
     Widget cardFor(String? id) {
-      final items = id == null
-          ? photos
-          : (byAlbum[id] ?? const <ResultImage>[]);
+      final items = switch (id) {
+        null => kept,
+        stagingId => staged,
+        _ => byAlbum[id] ?? const <ResultImage>[],
+      };
       final on = checked != null && checked.id == id;
       return GalleryStackCard(
         key: ValueKey('$keyPrefix-${id ?? 'all'}'),
         group: (key: id ?? '', label: albums.name(id), items: items),
-        cover: albumCoverOf(albums, id, items),
-        coverIcon: albumCoverIcon(id),
+        cover: id == stagingId
+            ? items.firstOrNull
+            : albumCoverOf(albums, id, items),
+        coverIcon: id == stagingId
+            ? (items.isEmpty ? Icons.inbox_outlined : null)
+            : albumCoverIcon(id),
         // 当前那本:描边 + 左上角的勾,借多选的勾选圈来画;
         // 其余几本不画空圈,免得看着像能多选
         selecting: on,
@@ -242,8 +360,9 @@ class _AlbumChoiceSheet extends ConsumerWidget {
                   ),
                 );
                 if (!hasGroups) {
-                  // 照相册墙的顺序,回收站不在其列
+                  // 照相册墙的顺序,回收站不在其列;「浏览相册」置顶「暂存相册」
                   final ids = <String?>[
+                    if (includeStaging) stagingId,
                     if (includeAll) null,
                     for (final id in albums.order)
                       if (id != trashId &&
@@ -269,6 +388,7 @@ class _AlbumChoiceSheet extends ConsumerWidget {
                   );
                 }
                 final fixedIds = <String?>[
+                  if (includeStaging) stagingId,
                   if (includeAll) null,
                   if (includeFavorites && exclude != favoritesId) favoritesId,
                 ];
@@ -382,7 +502,6 @@ class _AlbumNameDialogState extends ConsumerState<_AlbumNameDialog> {
   late String? _groupId = widget.initialGroupId;
   String? _error;
   bool _busy = false;
-  bool _saveNewImages = false;
   @override
   void dispose() {
     _name.dispose();
@@ -403,7 +522,6 @@ class _AlbumNameDialogState extends ConsumerState<_AlbumNameDialog> {
           : null;
       final result = id ?? await n.create(_name.text, groupId: groupId);
       if (id != null) await n.rename(id, _name.text);
-      if (id == null && _saveNewImages) n.setSave(result);
       if (mounted) Navigator.pop(context, result);
     } catch (e) {
       if (mounted) {
@@ -417,10 +535,56 @@ class _AlbumNameDialogState extends ConsumerState<_AlbumNameDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = context.scheme;
     final groups = widget.album == null
         ? ref.watch(albumsProvider.select((d) => d.groups))
         : const <AlbumGroup>[];
     final currentGroup = groups.any((g) => g.id == _groupId) ? _groupId : null;
+
+    Widget groupChip(String? id, String label) {
+      final selected = currentGroup == id;
+      return ExcludeFocus(
+        child: Material(
+          key: ValueKey('album-dialog-group-${id ?? 'ungrouped'}'),
+          color: selected ? scheme.primary : context.pageControlFill,
+          borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            canRequestFocus: false,
+            onTap: _busy ? null : () => setState(() => _groupId = id),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (selected) ...[
+                    Icon(Icons.check, size: 14, color: scheme.onPrimary),
+                    const SizedBox(width: 4),
+                  ],
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 160),
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.texts.labelMedium!.copyWith(
+                        color: selected
+                            ? scheme.onPrimary
+                            : scheme.onSurfaceVariant,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return AlertDialog(
       title: Text(
         widget.album == null ? context.l10n.newAlbum : context.l10n.renameAlbum,
@@ -428,6 +592,7 @@ class _AlbumNameDialogState extends ConsumerState<_AlbumNameDialog> {
       scrollable: true,
       content: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           TextField(
             controller: _name,
@@ -441,56 +606,29 @@ class _AlbumNameDialogState extends ConsumerState<_AlbumNameDialog> {
             onSubmitted: (_) => _save(),
           ),
           if (widget.album == null && groups.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            InputDecorator(
-              decoration: InputDecoration(
-                labelText: context.l10n.albumGroup,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 4,
-                ),
-                border: const OutlineInputBorder(),
+            const SizedBox(height: 6),
+            Text(
+              context.l10n.albumGroup,
+              style: context.texts.labelMedium!.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
               ),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String?>(
-                  value: currentGroup,
-                  isExpanded: true,
-                  isDense: true,
-                  items: [
-                    DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text(
-                        context.l10n.ungroupedAlbums,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    for (final g in groups)
-                      DropdownMenuItem<String?>(
-                        value: g.id,
-                        child: Text(
-                          g.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
+            ),
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 120),
+              child: SingleChildScrollView(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    groupChip(null, context.l10n.ungroupedAlbums),
+                    for (final g in groups) groupChip(g.id, g.name),
                   ],
-                  onChanged: _busy
-                      ? null
-                      : (v) => setState(() => _groupId = v),
                 ),
               ),
             ),
           ],
-          if (widget.album == null)
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(context.l10n.setAsSaveAlbum),
-              value: _saveNewImages,
-              onChanged: _busy
-                  ? null
-                  : (value) => setState(() => _saveNewImages = value ?? false),
-            ),
         ],
       ),
       actions: [

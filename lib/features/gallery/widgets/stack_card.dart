@@ -26,7 +26,6 @@ class GalleryStackCard extends StatelessWidget {
     required this.selecting,
     required this.picked,
     required this.onTap,
-    this.isSaveAlbum = false,
     this.onLongPress,
     this.stacked = true,
     this.cover,
@@ -40,10 +39,6 @@ class GalleryStackCard extends StatelessWidget {
   /// 多选态:这一堆是否**整堆**都已勾选。
   final bool picked;
   final VoidCallback onTap;
-
-  /// 相册首页:这一本是新图保存的相册,封面右上角标一个收件箱图标。
-  /// 只是标记、不接点击(点上去照常进相册);切换走长按菜单。
-  final bool isSaveAlbum;
 
   /// 长按(改名 / 删除),参数是封面在屏幕上的矩形,抬起层从这里长出来。
   final void Function(Rect from)? onLongPress;
@@ -159,27 +154,6 @@ class GalleryStackCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (isSaveAlbum && !selecting)
-                        Positioned(
-                          top: 8,
-                          left: w - 34,
-                          child: Semantics(
-                            label: context.l10n.newImagesSaveHere,
-                            child: Container(
-                              width: 26,
-                              height: 26,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: scheme.primary,
-                              ),
-                              child: Icon(
-                                Icons.move_to_inbox,
-                                size: 15,
-                                color: scheme.onPrimary,
-                              ),
-                            ),
-                          ),
-                        ),
                       if (selecting)
                         Positioned(
                           left: 5,

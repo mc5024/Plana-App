@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plana_app/core/store/app_stores.dart';
 import 'package:plana_app/core/theme/app_theme.dart';
+import 'package:plana_app/features/gallery/albums/album_state.dart';
 import 'package:plana_app/features/gallery/gallery_page.dart';
 import 'package:plana_app/features/gallery/gallery_state.dart';
 import 'package:plana_app/features/gallery/widgets/film_strip.dart';
@@ -29,11 +30,12 @@ void main() {
       for (var i = 0; i < 4; i++)
         gallery.addResult(bytes: bytes, width: 64, height: 64, seed: i).id,
     ];
-    gallery.select(ids[2]);
     await tester.runAsync(() async {
       await stores.prefs.write(key: 'hint_save_longpress', value: '1');
       await stores.prefs.write(key: 'hint_strip_swipe', value: '1');
     });
+    container.read(albumsProvider.notifier).browse(null);
+    gallery.select(ids[2]);
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
@@ -98,11 +100,12 @@ void main() {
       for (var i = 0; i < 16; i++)
         gallery.addResult(bytes: bytes, width: 64, height: 64, seed: i).id,
     ];
-    gallery.select(ids.last);
     await tester.runAsync(() async {
       await stores.prefs.write(key: 'hint_save_longpress', value: '1');
       await stores.prefs.write(key: 'hint_strip_swipe', value: '1');
     });
+    container.read(albumsProvider.notifier).browse(null);
+    gallery.select(ids.last);
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
@@ -161,11 +164,12 @@ void main() {
       for (var i = 0; i < 16; i++)
         gallery.addResult(bytes: bytes, width: 64, height: 64, seed: i).id,
     ];
-    gallery.select(ids[8]);
     await tester.runAsync(() async {
       await stores.prefs.write(key: 'hint_save_longpress', value: '1');
       await stores.prefs.write(key: 'hint_strip_swipe', value: '1');
     });
+    container.read(albumsProvider.notifier).browse(null);
+    gallery.select(ids[8]);
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,

@@ -330,7 +330,9 @@ class _AppShellState extends ConsumerState<AppShell> {
             hintSnack(context, context.l10n.imageDeleted);
             return;
           }
-          final target = ref.read(albumsProvider).exists(next.target.albumId)
+          final target =
+              next.target.isStaging ||
+                  ref.read(albumsProvider).exists(next.target.albumId)
               ? next.target
               : const GallerySaveTarget.all();
           ref.read(generationProvider.notifier).select(null);

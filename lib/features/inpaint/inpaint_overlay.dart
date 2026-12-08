@@ -1303,6 +1303,7 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
         height: img.height,
         seed: seed,
         badge: ResultBadge.censored,
+        inpaintFrom: widget.session.sourceId,
         input: input,
       );
       if (!mounted) return;

@@ -2444,9 +2444,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get streamingGen => '流式生成';
 
   @override
-  String get straightAlpha => '透明图直通 Alpha';
-
-  @override
   String get keepImageFormat => '保持图片格式';
 
   @override
@@ -3234,16 +3231,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String cantBrowseFav(String name) {
-    return '「$name」不能作为浏览相册';
-  }
-
-  @override
-  String cantSaveFav(String name) {
-    return '「$name」不能设为保存相册';
-  }
-
-  @override
   String get albumDeleted => '相册已被删除';
 
   @override
@@ -3271,9 +3258,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get unfavoritedSnack => '已取消收藏';
 
   @override
-  String get saveTo => '保存到';
-
-  @override
   String get chooseAlbum => '选择相册';
 
   @override
@@ -3289,7 +3273,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get albumName => '相册名称';
 
   @override
-  String get setAsSaveAlbum => '设为保存相册';
+  String get setAsBrowseAlbum => '设为浏览相册';
 
   @override
   String get dateLabel => '日期';
@@ -3335,7 +3319,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get hintSaveLongPress => '长按「保存」可进入下载设置';
 
   @override
-  String get hintStripSwipe => '底部胶片条里的图,向上滑可以分享、收藏或删除';
+  String get hintStripSwipe => '底部胶片条里的图，向上滑可以分享、存入或删除';
 
   @override
   String get nothingToShare => '没有可分享的图片';
@@ -3426,6 +3410,24 @@ class AppLocalizationsZh extends AppLocalizations {
   String get releaseToShare => '松手分享';
 
   @override
+  String dropToStore(String name) {
+    return '拖到这里存入「$name」';
+  }
+
+  @override
+  String releaseToStore(String name) {
+    return '松手存入「$name」';
+  }
+
+  @override
+  String get changeAlbum => '换相册';
+
+  @override
+  String browsingNamed(String name) {
+    return '浏览：$name';
+  }
+
+  @override
   String get selectDate => '选择日期';
 
   @override
@@ -3494,8 +3496,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deleteAlbumBody => '只删除相册，图片仍保留在全部相册。';
 
   @override
-  String newImagesSaveTo(String name) {
-    return '新图将保存到「$name」';
+  String browsingAlbum(String name) {
+    return '图库已切换到「$name」';
   }
 
   @override
@@ -3839,11 +3841,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get regenNoSnapshot => '缺少参数快照,无法重新生成';
 
   @override
-  String saveToNamed(String name) {
-    return '保存到 $name';
-  }
-
-  @override
   String get cantReadImage => '无法读取这张图片';
 
   @override
@@ -3933,9 +3930,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get setAsDefault => '设为默认';
-
-  @override
-  String get newImagesSaveHere => '新图保存到这里';
 
   @override
   String get zipName => '压缩包名称';
@@ -5894,4 +5888,178 @@ class AppLocalizationsZh extends AppLocalizations {
   String modelCharCapTruncated(int cap, int dropped) {
     return '当前模型最多支持 $cap 个角色，已截断 $dropped 个';
   }
+
+  @override
+  String get albumShelf => '卷轴';
+
+  @override
+  String get albumExpand => '展开';
+
+  @override
+  String worksN(int n) {
+    return '$n 张作品';
+  }
+
+  @override
+  String get stagingAlbumName => '暂存相册';
+
+  @override
+  String get stagingEmpty => '暂存相册还没有照片';
+
+  @override
+  String get stagingInbox => '待筛选暂存';
+
+  @override
+  String stagedCountN(int n) {
+    return '$n 张待筛选';
+  }
+
+  @override
+  String get keepToAlbum => '存入';
+
+  @override
+  String keptToNamed(String name) {
+    return '已存入「$name」';
+  }
+
+  @override
+  String get keptDone => '已标记留存';
+
+  @override
+  String get replaceOld => '替旧';
+
+  @override
+  String replacedOldN(int n) {
+    return '已移走 $n 张旧版';
+  }
+
+  @override
+  String get foldStacks => '折叠重复';
+
+  @override
+  String get expandStacks => '全部展开';
+
+  @override
+  String versionsN(int n) {
+    return '$n 版';
+  }
+
+  @override
+  String get lineageTitle => '演变过程';
+
+  @override
+  String get burstTitle => '连抽选优';
+
+  @override
+  String keepOnlyPicked(int n) {
+    return '只留所选，清理其余 $n 张';
+  }
+
+  @override
+  String keepOnlyThis(int n) {
+    return '只留此版，清理其余 $n 张';
+  }
+
+  @override
+  String cleanedDraftsN(int n) {
+    return '已将 $n 张过程稿移到回收站';
+  }
+
+  @override
+  String get quickCull => '快筛';
+
+  @override
+  String get cullDiscard => '丢弃';
+
+  @override
+  String get cullKeep => '存入';
+
+  @override
+  String get cullDoneTitle => '筛选完成';
+
+  @override
+  String cullSummary(int kept, int trashed) {
+    return '保留 $kept 张 · 丢弃 $trashed 张';
+  }
+
+  @override
+  String get cullEmpty => '没有待筛选的图片';
+
+  @override
+  String get viewInCanvas => '画布查看';
+
+  @override
+  String stageTargetLabel(String name) {
+    return '存入到 $name';
+  }
+
+  @override
+  String get stagedNotice => '已暂存';
+
+  @override
+  String get galleryRetention => '图库清理';
+
+  @override
+  String get stagingRetention => '暂存时间';
+
+  @override
+  String get trashRetention => '回收站时间';
+
+  @override
+  String daysN(int n) {
+    return '$n 天';
+  }
+
+  @override
+  String get unitDays => '天';
+
+  @override
+  String get neverAutoClean => '不自动清理';
+
+  @override
+  String get galleryGuideBadge => '图库使用指南';
+
+  @override
+  String get galleryGuideSkip => '跳过';
+
+  @override
+  String get galleryGuidePrev => '上一步';
+
+  @override
+  String get galleryGuideNext => '下一步';
+
+  @override
+  String get galleryGuideDone => '开始使用';
+
+  @override
+  String get galleryGuideNewTag => '新图';
+
+  @override
+  String galleryGuideDualLabel(String album) {
+    return '新图暂存  |  「$album」';
+  }
+
+  @override
+  String galleryGuideStoredBadge(String album) {
+    return '已存入「$album」';
+  }
+
+  @override
+  String get galleryGuideSample1 => '日常';
+
+  @override
+  String get galleryGuideFollowTag => '存入跟随此相册';
+
+  @override
+  String get galleryGuideStep1Title => '新图统一暂存，浏览相册随心切';
+
+  @override
+  String get galleryGuideStep1Body =>
+      '生成的图片统一存入「暂存相册」；左上角可任意切换浏览相册，新图会停在胶片条最左侧。';
+
+  @override
+  String get galleryGuideStep2Title => '上滑新图，存入当前浏览相册';
+
+  @override
+  String get galleryGuideStep2Body => '上滑胶片条里的新图即可快速保存，默认存入位置会自动跟随左上角正在浏览的相册。';
 }

@@ -81,7 +81,7 @@ void main() {
     expect(find.text('全部相册'), findsOneWidget);
     expect(find.text('今天'), findsOneWidget);
     expect(find.text('按时间'), findsOneWidget);
-    expect(tester.getTopLeft(find.text('按时间')).dx, closeTo(28, 1));
+    expect(tester.getTopLeft(find.text('按时间')).dx, closeTo(29, 1));
 
     await tester.tap(find.byTooltip('回到相册'));
     await tester.pumpAndSettle();
@@ -216,7 +216,8 @@ void main() {
     await tester.tap(find.text('历史'));
     await tester.pumpAndSettle();
     expect(find.text('全部相册'), findsOneWidget);
-    // 全部相册、收藏和回收站都是 0 张
+    // 顶部全部相册 Hero 为「0 张作品」，收藏、回收站和暂存相册各显示「0 张」
+    expect(find.text('0 张作品'), findsOneWidget);
     expect(find.text('0 张'), findsNWidgets(3));
 
     await tester.tap(find.text('全部相册'));

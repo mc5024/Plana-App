@@ -50,4 +50,56 @@ void main() {
     expect(UiPrefs.fromJson({'inspirationColumns': 7}).inspirationColumns, {});
     expect(UiPrefs.fromJson(const {}).inspirationColumns, {});
   });
+
+  test('折叠重复默认开启,暂存与回收站保留天数支持自定义与越界夹取', () {
+    const def = UiPrefs();
+    expect(def.galleryFoldStacks, isTrue);
+    expect(def.galleryStageExpireDays, kDefaultStageExpireDays);
+    expect(def.galleryTrashKeepDays, 30);
+
+    final empty = UiPrefs.fromJson(const {});
+    expect(empty.galleryFoldStacks, isTrue);
+    expect(empty.galleryStageExpireDays, 14);
+    expect(empty.galleryTrashKeepDays, 30);
+
+    final custom = const UiPrefs(
+      galleryFoldStacks: false,
+      galleryStageExpireDays: 5,
+      galleryTrashKeepDays: 7,
+    );
+    final back = UiPrefs.fromJson(custom.toJson());
+    expect(back.galleryFoldStacks, isFalse);
+    expect(back.galleryStageExpireDays, 5);
+    expect(back.galleryTrashKeepDays, 7);
+
+    expect(
+      UiPrefs.fromJson({
+        'galleryStageExpireDays': 0,
+        'galleryTrashKeepDays': 0,
+      }).galleryStageExpireDays,
+      0,
+    );
+    expect(
+      UiPrefs.fromJson({
+        'galleryStageExpireDays': 999,
+        'galleryTrashKeepDays': -2,
+      }).galleryStageExpireDays,
+      kMaxRetentionDays,
+    );
+    expect(
+      UiPrefs.fromJson({
+        'galleryStageExpireDays': 999,
+        'galleryTrashKeepDays': -2,
+      }).galleryTrashKeepDays,
+      0,
+    );
+    final dirty = UiPrefs.fromJson({
+      'galleryFoldStacks': 'no',
+      'galleryStageExpireDays': 'bad',
+      'galleryTrashKeepDays': 'bad',
+    });
+    expect(dirty.galleryFoldStacks, isTrue);
+    expect(dirty.galleryStageExpireDays, 14);
+    expect(dirty.galleryTrashKeepDays, 30);
+  });
 }

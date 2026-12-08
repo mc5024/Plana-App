@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/store/ui_prefs.dart';
 
 import '../../core/store/gen_settings.dart';
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/param_input.dart';
 import '../gallery/save_settings.dart';
 import '../generate/gen_modules.dart';
 import 'widgets/settings_ui.dart';
@@ -43,17 +43,6 @@ class GenSettingsPage extends ConsumerWidget {
                 onChanged: (v) => patch((x) => x.copyWith(streamGen: v)),
                 title: Text(
                   context.l10n.streamingGen,
-                  style: context.texts.bodyMedium!.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                contentPadding: const EdgeInsets.fromLTRB(16, 2, 10, 2),
-              ),
-              SwitchListTile(
-                value: s.straightAlpha,
-                onChanged: (v) => patch((x) => x.copyWith(straightAlpha: v)),
-                title: Text(
-                  context.l10n.straightAlpha,
                   style: context.texts.bodyMedium!.copyWith(
                     fontWeight: FontWeight.w600,
                   ),
@@ -125,6 +114,9 @@ class GenSettingsPage extends ConsumerWidget {
           const SizedBox(height: 16),
           SettingsLabel(context.l10n.galleryDefaultSave),
           const _SaveDefaultsCard(),
+          const SizedBox(height: 16),
+          SettingsLabel(context.l10n.galleryRetention),
+          const _RetentionCard(),
         ],
       ),
     );
@@ -468,9 +460,57 @@ class _PromptRow extends StatelessWidget {
   }
 }
 
+/// 暂存与回收站自动清理保留天数。
+class _RetentionCard extends ConsumerWidget {
+  const _RetentionCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = context.l10n;
+    final stageDays = ref.watch(
+      uiPrefsProvider.select((p) => p.galleryStageExpireDays),
+    );
+    final trashDays = ref.watch(
+      uiPrefsProvider.select((p) => p.galleryTrashKeepDays),
+    );
+    void patch(UiPrefs Function(UiPrefs) change) =>
+        ref.read(uiPrefsProvider.notifier).patch(change);
+
+    return SettingsCard(
+      children: [
+        _ValueRow(
+          key: const ValueKey('staging-retention-row'),
+          label: l.stagingRetention,
+          value: stageDays > 0 ? l.daysN(stageDays) : l.neverAutoClean,
+          dialogTitle: l.stagingRetention,
+          unit: l.unitDays,
+          current: stageDays,
+          zeroLabel: l.neverAutoClean,
+          min: 0,
+          max: kMaxRetentionDays,
+          onChanged: (v) => patch((x) => x.copyWith(galleryStageExpireDays: v)),
+        ),
+        _ValueRow(
+          key: const ValueKey('trash-retention-row'),
+          label: l.trashRetention,
+          value: trashDays > 0 ? l.daysN(trashDays) : l.neverAutoClean,
+          dialogTitle: l.trashRetention,
+          unit: l.unitDays,
+          current: trashDays,
+          zeroLabel: l.neverAutoClean,
+          min: 0,
+          max: kMaxRetentionDays,
+          onChanged: (v) => patch((x) => x.copyWith(galleryTrashKeepDays: v)),
+        ),
+      ],
+    );
+  }
+}
+
 /// 数值设置行:点按弹输入框;[zeroLabel] 非空时提供「0 = 该档」快捷键。
 class _ValueRow extends StatelessWidget {
   const _ValueRow({
+    super.key,
     required this.label,
     required this.value,
     required this.dialogTitle,
@@ -493,39 +533,18 @@ class _ValueRow extends StatelessWidget {
   final ValueChanged<int> onChanged;
 
   Future<void> _edit(BuildContext context) async {
-    final ctl = TextEditingController(text: current > 0 ? '$current' : '');
-    final result = await showDialog<int>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(dialogTitle),
-        content: TextField(
-          controller: ctl,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          decoration: InputDecoration(suffixText: unit),
-          onSubmitted: (v) =>
-              Navigator.of(ctx).pop(int.tryParse(v.trim()) ?? min),
-        ),
-        actions: [
-          if (zeroLabel != null)
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(0),
-              child: Text(zeroLabel!),
-            ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(context.l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(ctx).pop(int.tryParse(ctl.text.trim()) ?? min),
-            child: Text(context.l10n.ok),
-          ),
-        ],
-      ),
+    final result = await showParamInput(
+      context,
+      title: dialogTitle,
+      value: current.toDouble(),
+      min: min.toDouble(),
+      max: max.toDouble(),
+      divisions: max - min,
+      unit: unit,
+      zeroLabel: zeroLabel,
+      showHints: false,
     );
-    if (result != null) onChanged(result.clamp(min, max));
+    if (result != null) onChanged(result.round().clamp(min, max));
   }
 
   @override

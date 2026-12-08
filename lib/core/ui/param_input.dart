@@ -104,6 +104,8 @@ class ParamValueBox extends StatelessWidget {
 /// 手输参数值。确定 → 返回钳进 [min],[max] 并对齐步长的值;取消 → null。
 ///
 /// 超范围**不静默钳住**:直接在输入框下报出范围,免得用户以为自己填的数生效了。
+/// [showHints] 为 false 时隐藏默认的范围/步长提示(仅校验出错时显示);
+/// [zeroLabel] 非空时在底栏左侧提供「0 = 该档」快捷键。
 Future<double?> showParamInput(
   BuildContext context, {
   required String title,
@@ -111,6 +113,9 @@ Future<double?> showParamInput(
   double min = 0,
   double max = 1,
   int? divisions,
+  String? unit,
+  String? zeroLabel,
+  bool showHints = true,
 }) {
   return showDialog<double>(
     context: context,
@@ -120,6 +125,9 @@ Future<double?> showParamInput(
       min: min,
       max: max,
       divisions: divisions,
+      unit: unit,
+      zeroLabel: zeroLabel,
+      showHints: showHints,
     ),
   );
 }
@@ -131,6 +139,9 @@ class _ParamInputDialog extends StatefulWidget {
     required this.min,
     required this.max,
     this.divisions,
+    this.unit,
+    this.zeroLabel,
+    this.showHints = true,
   });
 
   final String title;
@@ -138,6 +149,9 @@ class _ParamInputDialog extends StatefulWidget {
   final double min;
   final double max;
   final int? divisions;
+  final String? unit;
+  final String? zeroLabel;
+  final bool showHints;
 
   @override
   State<_ParamInputDialog> createState() => _ParamInputDialogState();
@@ -249,7 +263,10 @@ class _ParamInputDialogState extends State<_ParamInputDialog> {
                     signed: widget.min < 0,
                   ),
                   inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'[0-9.\-]')),
+                    if (_decimals == 0 && widget.min >= 0)
+                      FilteringTextInputFormatter.digitsOnly
+                    else
+                      FilteringTextInputFormatter.allow(RegExp(r'[0-9.\-]')),
                   ],
                   textInputAction: TextInputAction.done,
                   onSubmitted: (_) => _submit(),
@@ -257,6 +274,12 @@ class _ParamInputDialogState extends State<_ParamInputDialog> {
                   onChanged: (_) => setState(() => _error = null),
                   decoration: InputDecoration(
                     isDense: true,
+                    suffixText: (widget.unit?.isNotEmpty ?? false)
+                        ? widget.unit
+                        : null,
+                    suffixStyle: context.texts.bodyMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 8,
                       vertical: 12,
@@ -274,26 +297,73 @@ class _ParamInputDialogState extends State<_ParamInputDialog> {
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          Text(
-            _error ??
-                (_step == null
-                    ? context.l10n.rangeHint(_range)
-                    : context.l10n.rangeStepHint(_range, _plain(_step))),
-            textAlign: TextAlign.center,
-            style: context.texts.labelSmall!.copyWith(
-              color: _error == null ? scheme.outline : scheme.error,
+          if (widget.showHints || _error != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _error ??
+                  (_step == null
+                      ? context.l10n.rangeHint(_range)
+                      : context.l10n.rangeStepHint(_range, _plain(_step))),
+              textAlign: TextAlign.center,
+              style: context.texts.labelSmall!.copyWith(
+                color: _error == null ? scheme.outline : scheme.error,
+              ),
             ),
-          ),
+          ],
         ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(context.l10n.cancel),
-        ),
-        FilledButton(onPressed: _submit, child: Text(context.l10n.ok)),
-      ],
+      actionsPadding: widget.zeroLabel != null
+          ? const EdgeInsets.fromLTRB(14, 0, 24, 20)
+          : null,
+      actions: widget.zeroLabel != null
+          ? [
+              Row(
+                children: [
+                  Expanded(
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(0, 40),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        onPressed: () => Navigator.pop(context, 0.0),
+                        child: Text(
+                          widget.zeroLabel!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(0, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                    onPressed: () => Navigator.pop(context),
+                    child: Text(context.l10n.cancel),
+                  ),
+                  const SizedBox(width: 6),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                    ),
+                    onPressed: _submit,
+                    child: Text(context.l10n.ok),
+                  ),
+                ],
+              ),
+            ]
+          : [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(context.l10n.cancel),
+              ),
+              FilledButton(onPressed: _submit, child: Text(context.l10n.ok)),
+            ],
     );
   }
 }

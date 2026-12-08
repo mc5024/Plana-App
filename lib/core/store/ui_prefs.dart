@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app_stores.dart';
 import '../../features/gallery/gallery_date_filter.dart';
+import '../../features/gallery/models.dart' show kTrashKeepDays;
 
 /// 零散界面偏好的统一出处:那些「选了一次就该一直是那样」、但又不值得各开一份
 /// 存储的小状态(页签、时间范围、排序、筛选)。
@@ -24,12 +25,15 @@ class UiPrefs {
     this.completionByHeat = true,
     this.galleryDaysFilter = 0,
     this.galleryDateFilter,
-    this.galleryBrowseAlbum = '',
-    this.gallerySaveAlbum = '',
+    this.galleryBrowseAlbum = 'staging',
     this.galleryColumns = 3,
     this.inspirationColumns = const {},
     this.lastPages = const {},
     this.collapsedAlbumGroups = const {},
+    this.expandedAlbumGroups = const {},
+    this.galleryStageExpireDays = kDefaultStageExpireDays,
+    this.galleryTrashKeepDays = kTrashKeepDays,
+    this.galleryFoldStacks = true,
   });
 
   /// 统计页的时间范围(`today` / `week` / `month`)。**统计页与平台页共用一个**
@@ -51,9 +55,8 @@ class UiPrefs {
   GalleryDateFilter get dateFilter =>
       galleryDateFilter ?? GalleryDateFilter.legacy(galleryDaysFilter);
 
-  /// 空字符串代表全部相册；浏览与新图保存位置分别记录。
+  /// 图库页浏览相册('staging' 或空串=暂存相册,'__all__'=全部相册,其余为收藏或用户相册 id)。
   final String galleryBrowseAlbum;
-  final String gallerySaveAlbum;
 
   /// 图库网格的列数(双指捏合调,2~5)。与分组维度共用一个值 ——
   /// 系统相册也只有一个缩放档,分开记两份只会让人捏完切个分组又变回去。
@@ -73,6 +76,18 @@ class UiPrefs {
   /// 相册首页处于折叠状态的分组 id(空串代表未分组段)。
   final Set<String> collapsedAlbumGroups;
 
+  /// 相册首页按双列网格展开的分组 id(未包含则默认横滑卷轴)。
+  final Set<String> expandedAlbumGroups;
+
+  /// 暂存区未收入图片的自动移入回收站天数(0 = 不自动清理)。
+  final int galleryStageExpireDays;
+
+  /// 回收站图片的保留天数(0 = 不自动清理)。
+  final int galleryTrashKeepDays;
+
+  /// 相册按时间网格中自动折叠演变链与连抽堆。
+  final bool galleryFoldStacks;
+
   UiPrefs copyWith({
     String? statsRange,
     int? toolsTab,
@@ -81,11 +96,14 @@ class UiPrefs {
     int? galleryDaysFilter,
     GalleryDateFilter? galleryDateFilter,
     String? galleryBrowseAlbum,
-    String? gallerySaveAlbum,
     int? galleryColumns,
     Map<String, int>? inspirationColumns,
     Map<String, String>? lastPages,
     Set<String>? collapsedAlbumGroups,
+    Set<String>? expandedAlbumGroups,
+    int? galleryStageExpireDays,
+    int? galleryTrashKeepDays,
+    bool? galleryFoldStacks,
   }) => UiPrefs(
     statsRange: statsRange ?? this.statsRange,
     toolsTab: toolsTab ?? this.toolsTab,
@@ -98,11 +116,15 @@ class UiPrefs {
             ? GalleryDateFilter.legacy(galleryDaysFilter)
             : this.galleryDateFilter),
     galleryBrowseAlbum: galleryBrowseAlbum ?? this.galleryBrowseAlbum,
-    gallerySaveAlbum: gallerySaveAlbum ?? this.gallerySaveAlbum,
     galleryColumns: galleryColumns ?? this.galleryColumns,
     inspirationColumns: inspirationColumns ?? this.inspirationColumns,
     lastPages: lastPages ?? this.lastPages,
     collapsedAlbumGroups: collapsedAlbumGroups ?? this.collapsedAlbumGroups,
+    expandedAlbumGroups: expandedAlbumGroups ?? this.expandedAlbumGroups,
+    galleryStageExpireDays:
+        galleryStageExpireDays ?? this.galleryStageExpireDays,
+    galleryTrashKeepDays: galleryTrashKeepDays ?? this.galleryTrashKeepDays,
+    galleryFoldStacks: galleryFoldStacks ?? this.galleryFoldStacks,
   );
 
   Map<String, dynamic> toJson() => {
@@ -113,11 +135,14 @@ class UiPrefs {
     'galleryDaysFilter': galleryDaysFilter,
     'galleryDateFilter': dateFilter.toJson(),
     'galleryBrowseAlbum': galleryBrowseAlbum,
-    'gallerySaveAlbum': gallerySaveAlbum,
     'galleryColumns': galleryColumns,
     'inspirationColumns': inspirationColumns,
     'lastPages': lastPages,
     'collapsedAlbumGroups': collapsedAlbumGroups.toList(),
+    'expandedAlbumGroups': expandedAlbumGroups.toList(),
+    'galleryStageExpireDays': galleryStageExpireDays,
+    'galleryTrashKeepDays': galleryTrashKeepDays,
+    'galleryFoldStacks': galleryFoldStacks,
   };
 
   /// 每一项各自兜底:某一项是垃圾值不该连累其余项(整份丢掉的话,用户会看到
@@ -147,12 +172,11 @@ class UiPrefs {
           ? j['galleryDaysFilter'] as int
           : 0,
     ).restored,
-    galleryBrowseAlbum: j['galleryBrowseAlbum'] is String
+    galleryBrowseAlbum:
+        j['galleryBrowseAlbum'] is String &&
+            (j['galleryBrowseAlbum'] as String).isNotEmpty
         ? j['galleryBrowseAlbum'] as String
-        : '',
-    gallerySaveAlbum: j['gallerySaveAlbum'] is String
-        ? j['gallerySaveAlbum'] as String
-        : '',
+        : 'staging',
     galleryColumns: j['galleryColumns'] is num
         ? (j['galleryColumns'] as num).toInt().clamp(
             kGalleryMinColumns,
@@ -177,8 +201,29 @@ class UiPrefs {
         for (final v in l)
           if (v is String) v,
     },
+    expandedAlbumGroups: {
+      if (j['expandedAlbumGroups'] case final List l)
+        for (final v in l)
+          if (v is String) v,
+    },
+    galleryStageExpireDays: j['galleryStageExpireDays'] is num
+        ? (j['galleryStageExpireDays'] as num).toInt().clamp(
+            0,
+            kMaxRetentionDays,
+          )
+        : kDefaultStageExpireDays,
+    galleryTrashKeepDays: j['galleryTrashKeepDays'] is num
+        ? (j['galleryTrashKeepDays'] as num).toInt().clamp(0, kMaxRetentionDays)
+        : kTrashKeepDays,
+    galleryFoldStacks: j['galleryFoldStacks'] is bool
+        ? j['galleryFoldStacks'] as bool
+        : true,
   );
 }
+
+/// 暂存默认保留天数与保留天数设置上限。
+const kDefaultStageExpireDays = 14;
+const kMaxRetentionDays = 365;
 
 /// 图库网格的列数上下界。1 列在 82% 高的弹层里没意义,6 列名字全是省略号。
 const kGalleryMinColumns = 2;
