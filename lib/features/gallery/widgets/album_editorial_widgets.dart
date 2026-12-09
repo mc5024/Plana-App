@@ -24,7 +24,7 @@ class AllPhotosHeroCard extends StatelessWidget {
 
   /// 最多取前 3 张拼成左主右二画幅;不足时自动退化为双图/单图/空占位。
   final List<ResultImage> covers;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final void Function(Rect from)? onLongPress;
 
   @override
@@ -63,7 +63,9 @@ class AllPhotosHeroCard extends StatelessWidget {
                       stops: const [0.3, 1.0],
                       colors: [
                         Colors.transparent,
-                        Colors.black.withValues(alpha: covers.isEmpty ? .18 : .76),
+                        Colors.black.withValues(
+                          alpha: covers.isEmpty ? .18 : .76,
+                        ),
                       ],
                     ),
                   ),
@@ -222,7 +224,7 @@ class QuickFixedRow extends StatelessWidget {
 
   final String favoritesLabel;
   final int favoritesCount;
-  final VoidCallback onTapFavorites;
+  final VoidCallback? onTapFavorites;
   final void Function(Rect from)? onLongPressFavorites;
 
   final String? trashLabel;
@@ -246,7 +248,7 @@ class QuickFixedRow extends StatelessWidget {
             onLongPress: onLongPressFavorites,
           ),
         ),
-        if (trashLabel != null && onTapTrash != null) ...[
+        if (trashLabel != null) ...[
           const SizedBox(width: 10),
           Expanded(
             child: _QuickPill(
@@ -255,7 +257,7 @@ class QuickFixedRow extends StatelessWidget {
               iconColor: scheme.onSurfaceVariant,
               label: trashLabel!,
               count: trashCount,
-              onTap: onTapTrash!,
+              onTap: onTapTrash,
               onLongPress: onLongPressTrash,
             ),
           ),
@@ -281,7 +283,7 @@ class _QuickPill extends StatelessWidget {
   final Color iconColor;
   final String label;
   final int count;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final void Function(Rect from)? onLongPress;
 
   @override
@@ -332,6 +334,7 @@ class _QuickPill extends StatelessWidget {
                       ),
                     ),
                   ),
+                  const SizedBox(width: 6),
                   Text(
                     context.l10n.imagesN(count),
                     style: context.texts.bodySmall!.copyWith(
@@ -357,12 +360,14 @@ class StagingInboxBanner extends StatelessWidget {
     required this.onOpenList,
     this.onStartCull,
     this.onLongPress,
+    this.enabled = true,
   });
 
   final int count;
-  final VoidCallback onOpenList;
+  final VoidCallback? onOpenList;
   final VoidCallback? onStartCull;
   final void Function(Rect from)? onLongPress;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -385,8 +390,8 @@ class StagingInboxBanner extends StatelessWidget {
         borderRadius: radius,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: onOpenList,
-          onLongPress: onLongPress == null ? null : fireLongPress,
+          onTap: enabled ? onOpenList : null,
+          onLongPress: !enabled || onLongPress == null ? null : fireLongPress,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(13, 9, 10, 9),
             child: Row(
@@ -439,7 +444,7 @@ class StagingInboxBanner extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 11),
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                    onPressed: onStartCull,
+                    onPressed: enabled ? onStartCull : null,
                     icon: const Icon(Icons.swipe_outlined, size: 16),
                     label: Text(l.quickCull),
                   ),
@@ -634,47 +639,42 @@ class AlbumAtmosphereHeader extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = context.scheme;
     final bytes = cover.bytes;
-    final ImageProvider base = bytes != null
-        ? MemoryImage(bytes)
+    final ImageProvider image = bytes != null
+        ? ResizeImage(MemoryImage(bytes), width: 512)
         : GalleryThumbImage(cover.id, ref.watch(appStoresProvider).gallery);
-    final coverOpacity = (1 - collapseT).clamp(0.0, 1.0);
+    final fade = collapseT.clamp(0.0, 1.0);
     final bigTitleOpacity = (1 - collapseT * 2).clamp(0.0, 1.0);
     return ClipRect(
       child: Stack(
         fit: StackFit.expand,
         children: [
           ColoredBox(color: scheme.surface),
-          if (coverOpacity > 0.01)
-            Opacity(
-              opacity: coverOpacity,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Image(
-                    image: ResizeImage(base, width: 512),
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
-                    errorBuilder: (_, _, _) =>
-                        ColoredBox(color: scheme.surfaceContainerHighest),
-                  ),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        stops: const [0.0, 0.45, 0.82, 1.0],
-                        colors: [
-                          Colors.black.withValues(alpha: .46),
-                          Colors.black.withValues(alpha: .16),
-                          scheme.surface.withValues(alpha: .88),
-                          scheme.surface,
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
+          if (fade < 0.99) ...[
+            Image(
+              image: image,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) =>
+                  ColoredBox(color: scheme.surfaceContainerHighest),
+            ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const [0.0, 0.45, 0.82, 1.0],
+                  colors: [
+                    Colors.black.withValues(alpha: .46),
+                    Colors.black.withValues(alpha: .16),
+                    scheme.surface.withValues(alpha: .88),
+                    scheme.surface,
+                  ],
+                ),
               ),
             ),
+            if (fade > 0.01)
+              ColoredBox(color: scheme.surface.withValues(alpha: fade)),
+          ],
           if (bigTitleOpacity > 0.01)
             Positioned(
               left: 16,

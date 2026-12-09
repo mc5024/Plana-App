@@ -7,6 +7,7 @@ import '../../../core/store/app_stores.dart';
 import '../../../core/store/ui_prefs.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/util/friendly_error.dart';
 import '../../generate/widgets/common.dart' show hintSnack;
 import '../gallery_state.dart';
 import '../models.dart';
@@ -15,11 +16,11 @@ import 'album_models.dart';
 import 'album_state.dart';
 import '../../../l10n/l10n.dart';
 
-void albumError(BuildContext context, Object error) => hintSnack(
-  context,
-  error.toString().replaceFirst('Bad state: ', ''),
-  icon: Icons.error_outline,
-);
+String _albumErrorMessage(Object error) =>
+    error is StateError ? error.message : friendlyError(error);
+
+void albumError(BuildContext context, Object error) =>
+    hintSnack(context, _albumErrorMessage(error), icon: Icons.error_outline);
 
 /// 收藏、回收站的固定封面图标;其余相册取图做封面,返回 null。
 IconData? albumCoverIcon(String? id) => switch (id) {
@@ -63,6 +64,12 @@ Future<void> keepStagedImage(
   String? targetAlbumId,
   bool offerChangeAlbum = false,
 }) async {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final live = ref.read(galleryProvider).results.any((r) => r.id == image.id);
+  if (!live) {
+    hintSnack(context, context.l10n.imageWasDeleted, icon: Icons.error_outline);
+    return;
+  }
   final albums = ref.read(albumsProvider.notifier);
   final gallery = ref.read(galleryProvider.notifier);
   final data = ref.read(albumsProvider);
@@ -78,6 +85,19 @@ Future<void> keepStagedImage(
     AlbumChange? change;
     if (target != null) {
       change = await albums.organize({image.id}, {target});
+      if (!container
+          .read(galleryProvider)
+          .results
+          .any((r) => r.id == image.id)) {
+        if (context.mounted) {
+          hintSnack(
+            context,
+            context.l10n.imageWasDeleted,
+            icon: Icons.error_outline,
+          );
+        }
+        return;
+      }
     } else {
       gallery.markKept([image.id]);
     }
@@ -100,12 +120,15 @@ Future<void> keepStagedImage(
                 wasStaged: wasStaged,
               ),
             )
-          : () {
-              if (change != null) {
-                unawaited(albums.undo(change).catchError((Object _) {}));
-              }
-              if (wasStaged) gallery.setStaged([image.id], true);
-            },
+          : () => unawaited(() async {
+              try {
+                if (change != null) await albums.undo(change);
+                if (wasStaged &&
+                    container.read(albumsProvider).ofImage(image.id).isEmpty) {
+                  gallery.setStaged([image.id], true);
+                }
+              } catch (_) {}
+            }()),
     );
   } catch (e) {
     if (context.mounted) albumError(context, e);
@@ -128,22 +151,25 @@ Future<void> _changeStoredAlbum(
     includeStaging: wasStaged,
   );
   if (pick == null || !context.mounted) return;
+  if (!container.read(galleryProvider).results.any((r) => r.id == imageId)) {
+    hintSnack(context, context.l10n.imageWasDeleted, icon: Icons.error_outline);
+    return;
+  }
   final albums = container.read(albumsProvider.notifier);
   final gallery = container.read(galleryProvider.notifier);
   try {
     if (pick.id == stagingId) {
       if (priorChange != null) await albums.undo(priorChange);
-      if (wasStaged) gallery.setStaged([imageId], true);
+      if (wasStaged &&
+          container.read(albumsProvider).ofImage(imageId).isEmpty) {
+        gallery.setStaged([imageId], true);
+      }
       return;
     }
     final AlbumChange change;
     if (pick.id == null) {
       if (fromAlbum == null) return;
-      change = await albums.organize(
-        {imageId},
-        const {},
-        sources: {fromAlbum},
-      );
+      change = await albums.organize({imageId}, const {}, sources: {fromAlbum});
     } else {
       change = await albums.organize(
         {imageId},
@@ -152,6 +178,14 @@ Future<void> _changeStoredAlbum(
       );
     }
     if (!context.mounted) return;
+    if (!container.read(galleryProvider).results.any((r) => r.id == imageId)) {
+      hintSnack(
+        context,
+        context.l10n.imageWasDeleted,
+        icon: Icons.error_outline,
+      );
+      return;
+    }
     final name = container.read(albumsProvider).name(pick.id);
     hintSnack(
       context,
@@ -407,13 +441,27 @@ class _AlbumChoiceSheet extends ConsumerWidget {
                       case final list when list.isNotEmpty)
                     (label: context.l10n.ungroupedAlbums, ids: list),
                 ];
-                final total =
-                    fixedIds.length +
-                    sections.fold<int>(0, (n, s) => n + s.ids.length);
+                final fixedRows = fixedIds.isEmpty
+                    ? 0
+                    : (fixedIds.length + cols - 1) ~/ cols;
+                var estH =
+                    (fixedRows > 0
+                        ? fixedRows * (cellW + textH) + (fixedRows - 1) * 12 + 6
+                        : 0) +
+                    bottomPad;
+                for (final s in sections) {
+                  final rows = (s.ids.length + cols - 1) ~/ cols;
+                  estH +=
+                      36 +
+                      rows * (cellW + textH) +
+                      (rows > 1 ? (rows - 1) * 12 : 0) +
+                      6;
+                }
+                final shrink = estH < box.maxHeight;
                 return ConstrainedBox(
                   constraints: minBox,
                   child: CustomScrollView(
-                    shrinkWrap: total <= 60,
+                    shrinkWrap: shrink,
                     slivers: [
                       if (fixedIds.isNotEmpty)
                         SliverPadding(
@@ -517,7 +565,8 @@ class _AlbumNameDialogState extends ConsumerState<_AlbumNameDialog> {
     try {
       final n = ref.read(albumsProvider.notifier);
       final id = widget.album?.id;
-      final groupId = id == null && ref.read(albumsProvider).groupExists(_groupId)
+      final groupId =
+          id == null && ref.read(albumsProvider).groupExists(_groupId)
           ? _groupId
           : null;
       final result = id ?? await n.create(_name.text, groupId: groupId);
@@ -527,7 +576,7 @@ class _AlbumNameDialogState extends ConsumerState<_AlbumNameDialog> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = e.toString().replaceFirst('Bad state: ', '');
+          _error = _albumErrorMessage(e);
         });
       }
     }
@@ -685,7 +734,7 @@ class _AlbumGroupNameDialogState extends ConsumerState<_AlbumGroupNameDialog> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = e.toString().replaceFirst('Bad state: ', '');
+          _error = _albumErrorMessage(e);
         });
       }
     }

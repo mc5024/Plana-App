@@ -39,12 +39,14 @@ enum _CullAction { discard, keep, favorite }
 
 class _CullStep {
   const _CullStep({
+    required this.index,
     required this.id,
     required this.action,
     required this.wasStaged,
     this.change,
   });
 
+  final int index;
   final String id;
   final _CullAction action;
   final bool wasStaged;
@@ -72,8 +74,7 @@ class _GalleryCullPageState extends ConsumerState<GalleryCullPage>
   late final List<String> _queue = List.of(widget.imageIds);
   final List<_CullStep> _history = [];
   late String? _targetAlbumId = () {
-    final init =
-        widget.targetAlbumId ?? ref.read(galleryBrowseAlbumProvider);
+    final init = widget.targetAlbumId ?? ref.read(galleryBrowseAlbumProvider);
     return init == stagingId || init == favoritesId ? null : init;
   }();
   int _index = 0;
@@ -106,11 +107,23 @@ class _GalleryCullPageState extends ConsumerState<GalleryCullPage>
     super.dispose();
   }
 
-  ResultImage? _resultById(List<ResultImage> results, String id) {
-    for (final r in results) {
-      if (r.id == id) return r;
+  List<ResultImage>? _resultsCache;
+  Map<String, ResultImage> _byIdCache = const {};
+
+  Map<String, ResultImage> _byIdOf(List<ResultImage> results) {
+    if (!identical(_resultsCache, results)) {
+      _resultsCache = results;
+      _byIdCache = {for (final r in results) r.id: r};
     }
-    return null;
+    return _byIdCache;
+  }
+
+  int _nextLiveIndex(Map<String, ResultImage> byId, int from) {
+    var i = from;
+    while (i < _queue.length && !byId.containsKey(_queue[i])) {
+      i++;
+    }
+    return i;
   }
 
   Future<void> _pickTarget() async {
@@ -122,16 +135,18 @@ class _GalleryCullPageState extends ConsumerState<GalleryCullPage>
 
   Future<void> _commit(_CullAction action) async {
     if (_busy || _index >= _queue.length) return;
-    final id = _queue[_index];
-    final results = ref.read(galleryProvider).results;
-    final cur = _resultById(results, id);
-    if (cur == null) {
+    if (_snapCtrl.isAnimating) _snapCtrl.stop();
+    final byId = _byIdOf(ref.read(galleryProvider).results);
+    final at = _nextLiveIndex(byId, _index);
+    if (at >= _queue.length) {
       setState(() {
         _drag = Offset.zero;
-        _index++;
+        _index = _queue.length;
       });
       return;
     }
+    final id = _queue[at];
+    final cur = byId[id]!;
     setState(() {
       _busy = true;
       _drag = Offset.zero;
@@ -141,7 +156,8 @@ class _GalleryCullPageState extends ConsumerState<GalleryCullPage>
     try {
       final gallery = ref.read(galleryProvider.notifier);
       final albums = ref.read(albumsProvider.notifier);
-      final target = _targetAlbumId != null &&
+      final target =
+          _targetAlbumId != null &&
               ref.read(albumsProvider).exists(_targetAlbumId)
           ? _targetAlbumId
           : null;
@@ -167,6 +183,7 @@ class _GalleryCullPageState extends ConsumerState<GalleryCullPage>
       if (!mounted) return;
       _history.add(
         _CullStep(
+          index: at,
           id: id,
           action: action,
           wasStaged: wasStaged,
@@ -174,7 +191,7 @@ class _GalleryCullPageState extends ConsumerState<GalleryCullPage>
         ),
       );
       setState(() {
-        _index++;
+        _index = at + 1;
         _busy = false;
       });
     } catch (e) {
@@ -187,24 +204,37 @@ class _GalleryCullPageState extends ConsumerState<GalleryCullPage>
 
   Future<void> _undo() async {
     if (_busy || _history.isEmpty) return;
-    final last = _history.removeLast();
-    setState(() => _busy = true);
+    if (_snapCtrl.isAnimating) _snapCtrl.stop();
+    final last = _history.last;
+    setState(() {
+      _busy = true;
+      _drag = Offset.zero;
+    });
     try {
       final gallery = ref.read(galleryProvider.notifier);
       final albums = ref.read(albumsProvider.notifier);
       if (last.action == _CullAction.discard) {
-        gallery.restoreTrash([last.id]);
-        if (last.wasStaged) gallery.setStaged([last.id], true);
-        _trashed = math.max(0, _trashed - 1);
+        final restored = gallery.restoreTrash([last.id]);
+        if (restored > 0) {
+          if (last.wasStaged &&
+              ref.read(albumsProvider).ofImage(last.id).isEmpty) {
+            gallery.setStaged([last.id], true);
+          }
+          _trashed = math.max(0, _trashed - 1);
+        }
       } else {
         if (last.change != null) await albums.undo(last.change!);
-        if (last.wasStaged) gallery.setStaged([last.id], true);
+        if (last.wasStaged &&
+            ref.read(albumsProvider).ofImage(last.id).isEmpty) {
+          gallery.setStaged([last.id], true);
+        }
         _kept = math.max(0, _kept - 1);
       }
+      _history.removeLast();
       if (!mounted) return;
       Haptics.selection();
       setState(() {
-        _index = math.max(0, _index - 1);
+        _index = last.index;
         _drag = Offset.zero;
         _busy = false;
       });
@@ -223,6 +253,12 @@ class _GalleryCullPageState extends ConsumerState<GalleryCullPage>
   void _onPanUpdate(DragUpdateDetails d) {
     if (_busy) return;
     setState(() => _drag += d.delta);
+  }
+
+  void _onPanCancel() {
+    if (_busy || _drag == Offset.zero) return;
+    _snapFrom = _drag;
+    _snapCtrl.forward(from: 0);
   }
 
   void _onPanEnd(DragEndDetails d) {
@@ -247,18 +283,16 @@ class _GalleryCullPageState extends ConsumerState<GalleryCullPage>
     final scheme = context.scheme;
     final l = context.l10n;
     final results = ref.watch(galleryProvider.select((s) => s.results));
+    final byId = _byIdOf(results);
     final albumData = ref.watch(albumsProvider);
     final total = _queue.length;
 
-    // 跳过外部已删的条目
-    while (_index < total && _resultById(results, _queue[_index]) == null) {
-      _index++;
-    }
-    final done = _index >= total;
-    final current = done ? null : _resultById(results, _queue[_index]);
-    final next = !done && _index + 1 < total
-        ? _resultById(results, _queue[_index + 1])
-        : null;
+    // 纯计算首个存活下标，不在 build 中直接变异 _index，防止撤销下标错位
+    final effectiveIndex = _nextLiveIndex(byId, _index);
+    final done = effectiveIndex >= total;
+    final current = done ? null : byId[_queue[effectiveIndex]];
+    final nextIdx = done ? total : _nextLiveIndex(byId, effectiveIndex + 1);
+    final next = nextIdx < total ? byId[_queue[nextIdx]] : null;
     if (next != null) {
       // 预热下一张
       ref.watch(galleryImageProvider(next.id));
@@ -299,7 +333,7 @@ class _GalleryCullPageState extends ConsumerState<GalleryCullPage>
                           if (total > 0) ...[
                             const SizedBox(width: 8),
                             Text(
-                              '${math.min(_index + (done ? 0 : 1), total)}/$total',
+                              '${math.min(effectiveIndex + (done ? 0 : 1), total)}/$total',
                               style: mono(
                                 context,
                                 size: 12,
@@ -395,7 +429,10 @@ class _GalleryCullPageState extends ConsumerState<GalleryCullPage>
                               scale: 0.95,
                               child: Opacity(
                                 opacity: 0.55,
-                                child: _CullCard(result: next),
+                                child: _CullCard(
+                                  key: ValueKey(next.id),
+                                  result: next,
+                                ),
                               ),
                             ),
                           if (current != null)
@@ -403,11 +440,13 @@ class _GalleryCullPageState extends ConsumerState<GalleryCullPage>
                               onPanStart: _onPanStart,
                               onPanUpdate: _onPanUpdate,
                               onPanEnd: _onPanEnd,
+                              onPanCancel: _onPanCancel,
                               child: Transform.translate(
                                 offset: _drag,
                                 child: Transform.rotate(
                                   angle: (_drag.dx / 950).clamp(-0.22, 0.22),
                                   child: _CullCard(
+                                    key: ValueKey(current.id),
                                     result: current,
                                     drag: _drag,
                                   ),
@@ -468,7 +507,7 @@ class _GalleryCullPageState extends ConsumerState<GalleryCullPage>
 }
 
 class _CullCard extends ConsumerWidget {
-  const _CullCard({required this.result, this.drag = Offset.zero});
+  const _CullCard({super.key, required this.result, this.drag = Offset.zero});
 
   final ResultImage result;
   final Offset drag;
@@ -479,10 +518,14 @@ class _CullCard extends ConsumerWidget {
     final l = context.l10n;
     final full =
         result.bytes ?? ref.watch(galleryImageProvider(result.id)).value;
+    final cacheW =
+        (MediaQuery.sizeOf(context).width *
+                MediaQuery.devicePixelRatioOf(context))
+            .round()
+            .clamp(512, 1600);
     final leftRatio = (-drag.dx / 96).clamp(0.0, 1.0);
     final rightRatio = (drag.dx / 96).clamp(0.0, 1.0);
-    final upRatio =
-        drag.dy < 0 && drag.dy.abs() > drag.dx.abs()
+    final upRatio = drag.dy < 0 && drag.dy.abs() > drag.dx.abs()
         ? (-drag.dy / 92).clamp(0.0, 1.0)
         : 0.0;
 
@@ -496,7 +539,12 @@ class _CullCard extends ConsumerWidget {
           fit: StackFit.expand,
           children: [
             if (full != null)
-              Image.memory(full, fit: BoxFit.contain, gaplessPlayback: true)
+              Image.memory(
+                full,
+                fit: BoxFit.contain,
+                cacheWidth: cacheW,
+                gaplessPlayback: false,
+              )
             else
               Center(
                 child: ResultThumb(
@@ -812,8 +860,21 @@ class _GalleryStackSheetState extends ConsumerState<_GalleryStackSheet> {
   late final List<String> _itemIds = [for (final r in widget.stack.items) r.id];
   late String _focusedId = widget.stack.lead.id;
   late final Set<String> _keep = {widget.stack.lead.id};
+  bool _closing = false;
 
   bool get _isLineage => widget.stack.kind == StackKind.lineage;
+
+  bool _tryPop() {
+    if (_closing || !(ModalRoute.of(context)?.isCurrent ?? false)) return false;
+    _closing = true;
+    Navigator.of(context).pop();
+    return true;
+  }
+
+  void _openInCanvas(String id) {
+    if (!_tryPop()) return;
+    widget.onOpenCanvas(id);
+  }
 
   void _cleanOthers(List<ResultImage> liveItems) {
     final liveIds = {for (final r in liveItems) r.id};
@@ -824,6 +885,8 @@ class _GalleryStackSheetState extends ConsumerState<_GalleryStackSheet> {
         if (!keep.contains(r.id)) r.id,
     ];
     if (drop.isEmpty) return;
+    if (!_tryPop()) return;
+    final container = ProviderScope.containerOf(context, listen: false);
     final gallery = ref.read(galleryProvider.notifier);
     final stagedBefore = [
       for (final r in liveItems)
@@ -831,7 +894,6 @@ class _GalleryStackSheetState extends ConsumerState<_GalleryStackSheet> {
     ];
     gallery.markKept(keep);
     gallery.deleteResults(drop);
-    Navigator.of(context).pop();
     hintSnack(
       context,
       context.l10n.cleanedDraftsN(drop.length),
@@ -839,7 +901,12 @@ class _GalleryStackSheetState extends ConsumerState<_GalleryStackSheet> {
       actionLabel: context.l10n.undo,
       onAction: () {
         gallery.restoreTrash(drop);
-        if (stagedBefore.isNotEmpty) gallery.setStaged(stagedBefore, true);
+        final albums = container.read(albumsProvider);
+        final revertStaged = [
+          for (final id in stagedBefore)
+            if (albums.ofImage(id).isEmpty) id,
+        ];
+        if (revertStaged.isNotEmpty) gallery.setStaged(revertStaged, true);
       },
     );
   }
@@ -849,7 +916,7 @@ class _GalleryStackSheetState extends ConsumerState<_GalleryStackSheet> {
     final title = _isLineage
         ? context.l10n.lineageTitle
         : context.l10n.burstTitle;
-    nav.pop();
+    if (!_tryPop()) return;
     await showGalleryCullPage(
       nav.context,
       imageIds: [for (final r in liveItems) r.id],
@@ -866,7 +933,12 @@ class _GalleryStackSheetState extends ConsumerState<_GalleryStackSheet> {
     final byId = {for (final r in all) r.id: r};
     final live = [for (final id in _itemIds) ?byId[id]];
     if (live.isEmpty) {
-      return const SizedBox(height: 120);
+      if (!_closing) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _tryPop();
+        });
+      }
+      return const SizedBox.shrink();
     }
     if (!byId.containsKey(_focusedId)) _focusedId = live.first.id;
     _keep.removeWhere((id) => !byId.containsKey(id));
@@ -1042,10 +1114,7 @@ class _GalleryStackSheetState extends ConsumerState<_GalleryStackSheet> {
                       _focusedId = r.id;
                       if (!_keep.remove(r.id)) _keep.add(r.id);
                     }),
-                    onLongPress: () {
-                      Navigator.of(context).pop();
-                      widget.onOpenCanvas(r.id);
-                    },
+                    onLongPress: () => _openInCanvas(r.id),
                     child: AnimatedContainer(
                       duration: Motion.fast,
                       decoration: BoxDecoration(
@@ -1080,10 +1149,7 @@ class _GalleryStackSheetState extends ConsumerState<_GalleryStackSheet> {
                               shape: const CircleBorder(),
                               clipBehavior: Clip.antiAlias,
                               child: InkWell(
-                                onTap: () {
-                                  Navigator.of(context).pop();
-                                  widget.onOpenCanvas(r.id);
-                                },
+                                onTap: () => _openInCanvas(r.id),
                                 child: const SizedBox(
                                   width: 28,
                                   height: 28,
@@ -1114,10 +1180,7 @@ class _GalleryStackSheetState extends ConsumerState<_GalleryStackSheet> {
                     style: OutlinedButton.styleFrom(
                       minimumSize: const Size(0, 44),
                     ),
-                    onPressed: () {
-                      Navigator.of(context).pop();
-                      widget.onOpenCanvas(focused.id);
-                    },
+                    onPressed: () => _openInCanvas(focused.id),
                     child: Text(l.viewInCanvas),
                   ),
                   const SizedBox(width: 10),
@@ -1158,12 +1221,22 @@ class _PreviewBox extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final full =
         result.bytes ?? ref.watch(galleryImageProvider(result.id)).value;
+    final cacheW =
+        (MediaQuery.sizeOf(context).width *
+                MediaQuery.devicePixelRatioOf(context))
+            .round()
+            .clamp(512, 1600);
     return ClipRRect(
       borderRadius: BorderRadius.circular(16),
       child: ColoredBox(
         color: context.scheme.surfaceContainerHighest,
         child: full != null
-            ? Image.memory(full, fit: BoxFit.contain, gaplessPlayback: true)
+            ? Image.memory(
+                full,
+                fit: BoxFit.contain,
+                cacheWidth: cacheW,
+                gaplessPlayback: true,
+              )
             : Center(
                 child: ResultThumb(
                   result: result,
@@ -1193,10 +1266,7 @@ class _CheckDot extends StatelessWidget {
         color: picked ? scheme.primary : Colors.black.withValues(alpha: .35),
         border: picked
             ? null
-            : Border.all(
-                color: Colors.white.withValues(alpha: .9),
-                width: 1.5,
-              ),
+            : Border.all(color: Colors.white.withValues(alpha: .9), width: 1.5),
       ),
       child: picked
           ? Icon(Icons.check, size: 14, color: scheme.onPrimary)

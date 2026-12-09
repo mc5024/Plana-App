@@ -22,6 +22,7 @@ import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/fast_scroll_handle.dart';
 import '../../../core/util/document_save.dart';
+import '../../../core/util/friendly_error.dart';
 import '../../generate/generation_controller.dart' show generationProvider;
 import '../../generate/models.dart' show modelName;
 import '../../generate/widgets/common.dart'
@@ -63,9 +64,9 @@ import '../../../l10n/l10n.dart';
 /// 打包 ZIP / 批量删除 —— 批量操作只作用于当前可见集合。
 /// [trash]:直接打开回收站(图库空了、只剩回收站时的入口)。
 Future<void> showGalleryGrid(BuildContext context, {bool trash = false}) =>
-    Navigator.of(context).push<void>(
-      sharedAxisRoute(_GalleryGridSheet(trash: trash)),
-    );
+    Navigator.of(
+      context,
+    ).push<void>(sharedAxisRoute(_GalleryGridSheet(trash: trash)));
 
 /// 别处要用图库里的图(AI 助手带图、灵感库封面):同一个全屏页,进来是相册封面墙,
 /// 点一本进去挑。[max] 为 1 是点一张即回;大于 1 直接是多选,最多勾 [max] 张,
@@ -140,6 +141,8 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   bool _sharing = false;
   bool _zipping = false;
   bool _organizing = false;
+  bool _openingMenu = false;
+  bool get _busy => _saving || _sharing || _zipping || _organizing;
   // 保存 / 分享 / 打包共用这对计数(三件事不会同时跑,canAct 互斥)
   /// 存相册 / 分享的进度。走单独的通知,逐张更新时不重建整页网格。
   final _saveDone = ValueNotifier<int>(0);
@@ -571,10 +574,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   }) async {
     Haptics.medium();
     final own =
-        id != null &&
-        id != stagingId &&
-        id != favoritesId &&
-        id != trashId;
+        id != null && id != stagingId && id != favoritesId && id != trashId;
     final trashed = ref.read(galleryProvider).trash.isNotEmpty;
     final nav = Navigator.of(context);
     final box = nav.overlay?.context.findRenderObject() as RenderBox?;
@@ -587,11 +587,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
             (icon: Icons.restore, label: '全部恢复', value: 'restore'),
           if ((own || id == null || id == stagingId || id == favoritesId) &&
               !isBrowse)
-            (
-              icon: Icons.visibility_outlined,
-              label: '设为浏览相册',
-              value: 'browse',
-            ),
+            (icon: Icons.visibility_outlined, label: '设为浏览相册', value: 'browse'),
           if (own)
             (
               icon: Icons.drive_file_move_outline,
@@ -777,12 +773,12 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
     }
     final key = _pendingOpen;
     // 从封面墙进堆:记下墙滚到哪了,回来时还原
-    if (_openKey == null && _ctrl.hasClients) _wallOffset = _ctrl.offset;
+    if (_openKey == null && _ctrlReady(_ctrl)) _wallOffset = _ctrl.offset;
     final want = key == null ? _wallOffset : 0.0;
     setState(() => _openKey = key);
     // 新内容的高度要等布局跑完才知道,位置只能帧后再落。这一刻画面正淡着,看不见。
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_ctrl.hasClients) return;
+      if (!mounted || !_ctrlReady(_ctrl)) return;
       _ctrl.jumpTo(want.clamp(0.0, _ctrl.position.maxScrollExtent));
     });
   }
@@ -799,6 +795,12 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   }
 
   // ---- 「全部相册」滚动位置与回顶 ----
+
+  bool _ctrlReady(ScrollController c) =>
+      c.hasClients &&
+      c.positions.length == 1 &&
+      c.position.hasContentDimensions &&
+      c.position.hasViewportDimension;
 
   /// 记下眼下停的位置。
   ///
@@ -829,7 +831,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   /// 缩略图都建出来、读一遍盘,滑的那一两秒全是卡的。
   void _scrollToTop() {
     final c = _listCtrl;
-    if (!c.hasClients || c.positions.length != 1) return;
+    if (!_ctrlReady(c)) return;
     final p = c.position;
     final near = p.viewportDimension * 1.5;
     if (p.pixels > near) c.jumpTo(near);
@@ -989,20 +991,24 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
       for (final r in results)
         if (!r.staged) r,
     ];
-    final albumResults = inTrash
+    final albumResults = _albumHome
+        ? const <ResultImage>[]
+        : inTrash
         ? trashed
         : inStaged
         ? stagedItems
-        : _albumHome || _activeAlbumId == null
+        : _activeAlbumId == null
         ? keptItems
         : keptItems
               .where((r) => albumData.contains(_activeAlbumId, r.id))
               .toList();
-    // 筛选管线(先廉价的时间,再查表)
-    final terms = searchTerms(_query);
+    // 筛选管线(先廉价的时间,再查表;相册首页不展示照片网格,直接跳过)
+    final terms = _albumHome ? const <String>[] : searchTerms(_query);
     final inDate = _dateFilter.matcher(now);
     // 回收站不筛选(筛选条在那一页不显示)
-    final filtered = inTrash
+    final filtered = _albumHome
+        ? const <ResultImage>[]
+        : inTrash
         ? albumResults
         : <ResultImage>[
             for (final r in albumResults)
@@ -1011,24 +1017,37 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                   _passQuery(r, byId, terms))
                 r,
           ];
-    // 查表而不是逐个在列表里找:拖选贴边滚动时每帧都在重建
-    final visible = {for (final r in _picking ? results : filtered) r.id};
     // 回收站按删除那天分段,段头报还剩几天
-    final deletedAt = {for (final t in state.trash) t.image.id: t.deletedAt};
-    final groups = !_albumHome && _groupBy.stacked
+    final deletedAt = inTrash
+        ? {for (final t in state.trash) t.image.id: t.deletedAt}
+        : const <String, int>{};
+    final useStacks =
+        !_albumHome && !inTrash && !_groupBy.stacked && !_picking && foldStacks;
+    final groups = _albumHome
+        ? const <GalleryGroup>[]
+        : _groupBy.stacked
         ? groupByTags(filtered, tags)
+        : useStacks
+        ? const <GalleryGroup>[]
         : inTrash
         ? groupByDay(filtered, now, at: (r) => deletedAt[r.id] ?? 0)
         : groupByDay(filtered, now);
-    final useStacks =
-        !_albumHome && !inTrash && !_groupBy.stacked && !_picking && foldStacks;
+    final open = _albumHome || _openKey == null
+        ? null
+        : groups.where((g) => g.key == _openKey).firstOrNull;
+    // 查表而不是逐个在列表里找:单堆展开时严格限定在当前堆内，杜绝误选堆外隐藏图
+    final activeItems = open != null ? open.items : filtered;
+    final visible = {for (final r in _picking ? results : activeItems) r.id};
     final stackDayGroups = !useStacks
         ? const <GalleryStackDayGroup>[]
         : groupStacksByDay(
             collapseGalleryStacks(
               filtered,
               byId,
-              allById: {for (final r in results) r.id: r},
+              allById: {
+                for (final r in results) r.id: r,
+                for (final t in state.trash) t.image.id: t.image,
+              },
             ),
             now,
           );
@@ -1094,9 +1113,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                 _sortAlbumGroups != null && _sortAlbumGroups!.containsKey(a.id)
                 ? _sortAlbumGroups![a.id]
                 : a.groupId;
-            final orderedUser = [
-              for (final id in effOrder) ?byId[id],
-            ];
+            final orderedUser = [for (final id in effOrder) ?byId[id]];
             final out = <_AlbumSection>[];
             for (final grp in effGroups) {
               final cards = [
@@ -1127,9 +1144,6 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
             return out;
           }();
 
-    final open = _albumHome || _openKey == null
-        ? null
-        : groups.where((g) => g.key == _openKey).firstOrNull;
     final order = _albumHome
         ? const <String>[]
         : [
@@ -1419,6 +1433,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                 showTime: !_inTrash,
                 onTap: (from) {
                   if (_selecting) {
+                    if (_busy) return;
                     _toggle(r.id);
                   } else if (_picking) {
                     Navigator.of(context).pop([r.id]);
@@ -1440,8 +1455,10 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
       );
 
   /// 叠栈模式的按天网格 sliver:单图直接回填画布,多图演变链 / 连抽堆点开选优清理弹层。
-  Widget _stackGridSliver(List<GalleryItemStack> stacks, String? selectedId) {
-    final leads = [for (final s in stacks) s.lead];
+  /// 直接复用 [GalleryStackDayGroup.leads] 不可变列表引用，保证命中 JustifiedGridDelegate 缓存。
+  Widget _stackGridSliver(GalleryStackDayGroup g, String? selectedId) {
+    final stacks = g.stacks;
+    final leads = g.leads;
     return SliverPadding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
       sliver: SliverGrid(
@@ -1471,6 +1488,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                   : const [],
               onTap: (from) {
                 if (_selecting) {
+                  if (_busy) return;
                   final ids = [for (final e in s.items) e.id];
                   setState(() {
                     if (allPicked) {
@@ -1542,7 +1560,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                 visualDensity: VisualDensity.compact,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              onPressed: _saving || _zipping
+              onPressed: _busy
                   ? null
                   : () => setState(() {
                       if (allOn) {
@@ -1574,16 +1592,14 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
       selecting: _selecting && !_picking,
       picked: _pickedAlbums.contains(albumId),
       onLongPress: !_picking && !_selecting && !sorting && !_pinching
-          ? (from) => _albumLongPress(
-              albumId,
-              from,
-              isBrowse: browseAlbum == albumId,
-            )
+          ? (from) =>
+                _albumLongPress(albumId, from, isBrowse: browseAlbum == albumId)
           : null,
       onTap: sorting
           ? () {}
           : () => setState(() {
               if (_selecting && !_picking) {
+                if (_busy) return;
                 if (!_pickedAlbums.remove(albumId)) _pickedAlbums.add(albumId);
               } else {
                 _openAlbum(albumId);
@@ -1642,6 +1658,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   /// 方案 A 分组横滑画廊卷轴 sliver。
   Widget _posterShelfSliver(
     List<GalleryGroup> items, {
+    required String? groupId,
     required AlbumsData albumData,
     required String? browseAlbum,
   }) => SliverToBoxAdapter(
@@ -1650,7 +1667,11 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
       child: SizedBox(
         height: 196,
         child: ListView.separated(
+          key: PageStorageKey<String>('album-shelf-${groupId ?? ''}'),
           scrollDirection: Axis.horizontal,
+          physics: _pinching || _morph.isAnimating
+              ? const _FrozenScrollPhysics()
+              : null,
           padding: const EdgeInsets.symmetric(horizontal: 14),
           itemCount: items.length,
           separatorBuilder: (_, _) => const SizedBox(width: 10),
@@ -1699,6 +1720,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
               stacked: true,
               onTap: () => setState(() {
                 if (_selecting && !_picking) {
+                  if (_busy) return;
                   allOn ? _picked.removeAll(ids) : _picked.addAll(ids);
                 } else {
                   _setOpen(g.key);
@@ -1839,13 +1861,13 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                   ),
                 ),
               ),
-            if (_selecting && !_picking && ids.isNotEmpty)
+            if (_selecting && !_picking && !collapsed && ids.isNotEmpty)
               TextButton(
                 style: TextButton.styleFrom(
                   visualDensity: VisualDensity.compact,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                onPressed: _saving || _zipping || _organizing
+                onPressed: _busy
                     ? null
                     : () => setState(
                         () => allOn
@@ -1880,11 +1902,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                 onPressed: readOnly
                     ? null
                     : () => _createAlbum(groupId: group.id),
-                icon: Icon(
-                  Icons.add,
-                  size: 18,
-                  color: scheme.onSurfaceVariant,
-                ),
+                icon: Icon(Icons.add, size: 18, color: scheme.onSurfaceVariant),
               ),
               IconButton(
                 style: compactBtn,
@@ -1960,7 +1978,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                 visualDensity: VisualDensity.compact,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              onPressed: _saving || _zipping
+              onPressed: _busy
                   ? null
                   : () => setState(() {
                       final ids = [for (final r in g.items) r.id];
@@ -2092,6 +2110,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   }
 
   void _dragSelectStart(DragStartDetails d) {
+    if (_busy) return;
     // 起手坐标是按下的那一点(见 _dragSelectLayer 的 dragStartBehavior),
     // 不是越过横滑门槛之后的 —— 区间的起点得是手指落下的那张
     final id = _idAt(d.globalPosition);
@@ -2103,7 +2122,8 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
     _dragOrder = _order;
     _dragIndex = index;
     _dragAnchor = _dragCurrent = id;
-    _dragAdding = !_picked.contains(id);
+    final expanded = _expandDragId(id);
+    _dragAdding = !expanded.every(_picked.contains);
     _dragBase = Set.of(_picked);
     _dragPos = d.globalPosition;
     _dragStartY = d.globalPosition.dy;
@@ -2259,7 +2279,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
         ? 0
         : box.globalToLocal(_mid).dy;
     final c = _listCtrl;
-    if (!c.hasClients || c.positions.length != 1) {
+    if (!_ctrlReady(c)) {
       _anchorOff = _anchorContent = 0;
       return;
     }
@@ -2282,7 +2302,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   /// 当前进度对得上,跳完只改像素不改总高,下一次算出来就等于当前值,一帧收敛。
   void _reanchor() {
     final c = _listCtrl;
-    if (_anchorContent <= 0 || !c.hasClients || c.positions.length != 1) {
+    if (_anchorContent <= 0 || !_ctrlReady(c)) {
       return;
     }
     final pos = c.position;
@@ -2641,7 +2661,9 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
         _selectionSlot(
           icon: Icons.drive_file_move_outline,
           label: l.albumGroup,
-          onTap: canAct ? () => _moveAlbumsToGroup(Set.of(_pickedAlbums)) : null,
+          onTap: canAct
+              ? () => _moveAlbumsToGroup(Set.of(_pickedAlbums))
+              : null,
         ),
         _selectionSlot(
           icon: Icons.folder_zip_outlined,
@@ -2678,15 +2700,14 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
     );
   }
 
-  void _toggleAllAlbums() {
-    final ids = [for (final a in ref.read(albumsProvider).albums) a.id];
+  void _toggleAllAlbums(List<String> visibleIds) {
     setState(() {
-      if (_pickedAlbums.length == ids.length) {
+      if (_pickedAlbums.length == visibleIds.length && visibleIds.isNotEmpty) {
         _pickedAlbums.clear();
       } else {
         _pickedAlbums
           ..clear()
-          ..addAll(ids);
+          ..addAll(visibleIds);
       }
     });
   }
@@ -2722,80 +2743,85 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
     List<({String? album, List<ResultImage> items})> jobs,
   ) async {
     final total = jobs.fold(0, (n, j) => n + j.items.length);
-    if (total == 0) return null;
-    // 写自建相册**以外**的相册要额外权限位,按目标申请
-    final toAlbum = jobs.any((j) => j.album != null);
-    final ok =
-        await Gal.hasAccess(toAlbum: toAlbum) ||
-        await Gal.requestAccess(toAlbum: toAlbum);
-    if (!mounted) return null;
-    if (!ok) {
-      hintSnack(
-        context,
-        context.l10n.noPhotoPermission,
-        icon: Icons.error_outline,
-      );
-      return null;
-    }
-    final settings = await ref.read(saveSettingsProvider.future);
-    if (!mounted) return null;
-    final store = ref.read(appStoresProvider).gallery;
-    final gallery = ref.read(galleryProvider.notifier);
+    if (total == 0 || _busy) return null;
     setState(() {
       _saving = true;
       _saveTotal = total;
     });
     _saveDone.value = 0;
-    var saved = 0, failed = 0;
-    // 已保存角标攒一批再打:逐张打要逐张整表复制、整页重建
-    final marks = <String>[];
-    void flushMarks() {
-      if (marks.isEmpty) return;
-      gallery.markSaved([...marks]);
-      marks.clear();
-    }
+    try {
+      // 写自建相册**以外**的相册要额外权限位,按目标申请
+      final toAlbum = jobs.any((j) => j.album != null);
+      final ok =
+          await Gal.hasAccess(toAlbum: toAlbum) ||
+          await Gal.requestAccess(toAlbum: toAlbum);
+      if (!mounted) return null;
+      if (!ok) {
+        hintSnack(
+          context,
+          context.l10n.noPhotoPermission,
+          icon: Icons.error_outline,
+        );
+        return null;
+      }
+      final settings = await ref.read(saveSettingsProvider.future);
+      if (!mounted) return null;
+      final store = ref.read(appStoresProvider).gallery;
+      final gallery = ref.read(galleryProvider.notifier);
+      var saved = 0, failed = 0;
+      // 已保存角标攒一批再打:逐张打要逐张整表复制、整页重建
+      final marks = <String>[];
+      void flushMarks() {
+        if (marks.isEmpty) return;
+        gallery.markSaved([...marks]);
+        marks.clear();
+      }
 
-    for (final job in jobs) {
-      var savedHere = 0;
-      for (final r in job.items) {
-        if (!mounted) {
-          flushMarks();
-          return null; // 弹层已关:中止剩余
-        }
-        try {
-          final bytes = r.bytes ?? await store.readImage(r.id);
-          if (bytes == null) {
-            failed++;
-          } else {
-            final out = await processForSave(bytes, settings);
-            await saveProcessedImageToPhone(
-              out,
-              image: r,
-              format: settings.format,
-              album: job.album,
-            );
-            marks.add(r.id);
-            if (marks.length >= 20) flushMarks();
-            saved++;
-            savedHere++;
+      for (final job in jobs) {
+        var savedHere = 0;
+        for (final r in job.items) {
+          if (!mounted) {
+            flushMarks();
+            return null; // 弹层已关:中止剩余
           }
-        } catch (_) {
-          failed++;
+          try {
+            final bytes = r.bytes ?? await store.readImage(r.id);
+            if (bytes == null) {
+              failed++;
+            } else {
+              final out = await processForSave(bytes, settings);
+              await saveProcessedImageToPhone(
+                out,
+                image: r,
+                format: settings.format,
+                album: job.album,
+              );
+              marks.add(r.id);
+              if (marks.length >= 20) flushMarks();
+              saved++;
+              savedHere++;
+            }
+          } catch (_) {
+            failed++;
+          }
+          if (mounted) _saveDone.value = saved + failed;
         }
-        if (mounted) _saveDone.value = saved + failed;
+        flushMarks();
+        // 存成过才记进"最近用过"(全失败的名字记下来只会碍事)
+        final album = job.album;
+        if (album != null && savedHere > 0) {
+          try {
+            await ref
+                .read(saveSettingsProvider.notifier)
+                .patch((s) => s.withAlbumUsed(album));
+          } catch (_) {}
+        }
       }
-      flushMarks();
-      // 存成过才记进"最近用过"(全失败的名字记下来只会碍事)
-      final album = job.album;
-      if (album != null && savedHere > 0) {
-        await ref
-            .read(saveSettingsProvider.notifier)
-            .patch((s) => s.withAlbumUsed(album));
-      }
+      if (!mounted) return null;
+      return (saved: saved, failed: failed);
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
-    if (!mounted) return null;
-    setState(() => _saving = false);
-    return (saved: saved, failed: failed);
   }
 
   /// 相册多选「保存」:每本存成手机里同名的相册(与「自定义相册」同一条
@@ -2911,18 +2937,19 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   /// **不进相册** —— zip 不是图片,Gal 收不了;而且「一次拿走几十张」这件事
   /// 本来就更像存进文件管理器 / 网盘,而不是散进相机胶卷里。
   Future<void> _zipPicked({Set<String>? only, String? defaultName}) async {
+    if (_busy) return;
     final want = only ?? _picked;
     final items = [
       for (final r in ref.read(galleryProvider).results)
         if (want.contains(r.id)) r,
     ];
     if (items.isEmpty) return;
-    final settings = await ref.read(saveSettingsProvider.future);
-    if (!mounted) return;
-    final now = DateTime.now();
-    String two(int n) => n.toString().padLeft(2, '0');
     setState(() => _zipping = true);
     try {
+      final settings = await ref.read(saveSettingsProvider.future);
+      if (!mounted) return;
+      final now = DateTime.now();
+      String two(int n) => n.toString().padLeft(2, '0');
       final packed = await showZipPackSheet(
         context,
         items: items,
@@ -2976,7 +3003,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
       if (mounted) {
         hintSnack(
           context,
-          context.l10n.saveFailedWith('$e'),
+          context.l10n.saveFailedWith(friendlyError(e)),
           icon: Icons.error_outline,
         );
       }
@@ -2990,116 +3017,124 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   /// 之前是 showMenu 锚在手指坐标上 —— 图本身一点变化都没有,菜单跟哪张图
   /// 有关全靠猜。指向感只能由**图自己动**来给,锚点给不了。
   Future<void> _thumbMenu(String id, Rect from) async {
-    final inTrash = _inTrash;
-    final r = inTrash
-        ? ref
-              .read(galleryProvider)
-              .trash
-              .where((t) => t.image.id == id)
-              .firstOrNull
-              ?.image
-        : _resultOf(id);
-    if (r == null) return;
-    Haptics.medium();
-    // 先把原图读出来**并解码**,再开抬起层。只读不解码不够:Image.memory
-    // 拿到字节还要一两帧才落笔,那一两帧照样露出底下垫着的缩略图 ——
-    // 看着就是「先糊一下再变清」。
-    final warm = await _warmFull(r).timeout(
-      const Duration(milliseconds: 300),
-      onTimeout: () => null, // 读得慢就先抬起来,手势不能被读盘卡住
-    );
-    if (!mounted) return;
-    final nav = Navigator.of(context);
-    // 缩略图报的是屏幕坐标,路由画在 overlay 里 —— 有嵌套导航时两者不重合
-    final box = nav.overlay?.context.findRenderObject() as RenderBox?;
-    final at = box == null ? from : box.globalToLocal(from.topLeft) & from.size;
-    final albums = ref.read(albumsProvider);
-    final isCover = albums.cover(_activeAlbumId)?.sourceImageId == id;
-    final picked = await nav.push(
-      inTrash
-          ? _ThumbMenuRoute(
-              from: at,
-              result: r,
-              warm: warm,
-              actions: const [
-                (icon: Icons.restore, label: '恢复', value: 'restore'),
-              ],
-              danger: (
-                icon: Icons.delete_forever_outlined,
-                label: '彻底删除',
-                value: 'purge',
-              ),
-            )
-          : _ThumbMenuRoute(
-              from: at,
-              result: r,
-              warm: warm,
-              actions: [
-                ..._ThumbMenuRoute.imageActions,
-                if (r.staged)
-                  (
-                    icon: Icons.check_circle_outline,
-                    label: '存入',
-                    value: 'keep',
-                  ),
-                albums.isFavorite(id)
-                    ? (icon: Icons.favorite, label: '取消收藏', value: 'favorite')
-                    : (
-                        icon: Icons.favorite_border,
-                        label: '收藏',
-                        value: 'favorite',
-                      ),
-                // 收藏的封面是固定图标;暂存收件箱不设封面
-                if (!_inStaged && albumCoverIcon(_activeAlbumId) == null)
-                  isCover
-                      ? (
-                          icon: Icons.hide_image_outlined,
-                          label: '取消封面',
-                          value: 'uncover',
-                        )
+    if (_openingMenu) return;
+    _openingMenu = true;
+    try {
+      final inTrash = _inTrash;
+      final r = inTrash
+          ? ref
+                .read(galleryProvider)
+                .trash
+                .where((t) => t.image.id == id)
+                .firstOrNull
+                ?.image
+          : _resultOf(id);
+      if (r == null) return;
+      Haptics.medium();
+      // 先把原图读出来**并解码**,再开抬起层。只读不解码不够:Image.memory
+      // 拿到字节还要一两帧才落笔,那一两帧照样露出底下垫着的缩略图 ——
+      // 看着就是「先糊一下再变清」。
+      final warm = await _warmFull(r).timeout(
+        const Duration(milliseconds: 300),
+        onTimeout: () => null, // 读得慢就先抬起来,手势不能被读盘卡住
+      );
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+      final nav = Navigator.of(context);
+      // 缩略图报的是屏幕坐标,路由画在 overlay 里 —— 有嵌套导航时两者不重合
+      final box = nav.overlay?.context.findRenderObject() as RenderBox?;
+      final at = box == null
+          ? from
+          : box.globalToLocal(from.topLeft) & from.size;
+      final albums = ref.read(albumsProvider);
+      final isCover = albums.cover(_activeAlbumId)?.sourceImageId == id;
+      final picked = await nav.push(
+        inTrash
+            ? _ThumbMenuRoute(
+                from: at,
+                result: r,
+                warm: warm,
+                actions: const [
+                  (icon: Icons.restore, label: '恢复', value: 'restore'),
+                ],
+                danger: (
+                  icon: Icons.delete_forever_outlined,
+                  label: '彻底删除',
+                  value: 'purge',
+                ),
+              )
+            : _ThumbMenuRoute(
+                from: at,
+                result: r,
+                warm: warm,
+                actions: [
+                  ..._ThumbMenuRoute.imageActions,
+                  if (r.staged)
+                    (
+                      icon: Icons.check_circle_outline,
+                      label: '存入',
+                      value: 'keep',
+                    ),
+                  albums.isFavorite(id)
+                      ? (icon: Icons.favorite, label: '取消收藏', value: 'favorite')
                       : (
-                          icon: Icons.wallpaper_outlined,
-                          label: '设为封面',
-                          value: 'cover',
+                          icon: Icons.favorite_border,
+                          label: '收藏',
+                          value: 'favorite',
                         ),
-              ],
-            ),
-    );
-    if (picked == null || !mounted) return;
-    switch (picked) {
-      case 'import':
-        await _importOne(id);
-      case 'save':
-        await _downloadPicked(only: {id});
-      case 'share':
-        await _sharePicked(only: {id});
-      case 'keep':
-        await keepStagedImage(context, ref, r);
-      case 'favorite':
-        await toggleFavorite(context, id);
-      case 'cover':
-        await _setCover(id);
-      case 'uncover':
-        await _setCover(null);
-      case 'delete':
-        _deleteOne(id);
-      case 'restore':
-        ref.read(galleryProvider.notifier).restoreTrash([id]);
-        hintSnack(context, context.l10n.restored, icon: Icons.restore);
-      case 'purge':
-        if (!await _confirmPurge(
-              context.l10n.deleteForeverQ,
-              context.l10n.deleteForever,
-            ) ||
-            !mounted) {
-          return;
-        }
-        ref.read(galleryProvider.notifier).purgeTrash([id]);
-        hintSnack(
-          context,
-          context.l10n.deletedForever,
-          icon: Icons.delete_forever_outlined,
-        );
+                  // 收藏的封面是固定图标;暂存收件箱不设封面
+                  if (!_inStaged && albumCoverIcon(_activeAlbumId) == null)
+                    isCover
+                        ? (
+                            icon: Icons.hide_image_outlined,
+                            label: '取消封面',
+                            value: 'uncover',
+                          )
+                        : (
+                            icon: Icons.wallpaper_outlined,
+                            label: '设为封面',
+                            value: 'cover',
+                          ),
+                ],
+              ),
+      );
+      if (picked == null || !mounted) return;
+      switch (picked) {
+        case 'import':
+          await _importOne(id);
+        case 'save':
+          await _downloadPicked(only: {id});
+        case 'share':
+          await _sharePicked(only: {id});
+        case 'keep':
+          await keepStagedImage(context, ref, r);
+        case 'favorite':
+          await toggleFavorite(context, id);
+        case 'cover':
+          await _setCover(id);
+        case 'uncover':
+          await _setCover(null);
+        case 'delete':
+          _deleteOne(id);
+        case 'restore':
+          ref.read(galleryProvider.notifier).restoreTrash([id]);
+          hintSnack(context, context.l10n.restored, icon: Icons.restore);
+        case 'purge':
+          if (!await _confirmPurge(
+                context.l10n.deleteForeverQ,
+                context.l10n.deleteForever,
+              ) ||
+              !mounted) {
+            return;
+          }
+          ref.read(galleryProvider.notifier).purgeTrash([id]);
+          hintSnack(
+            context,
+            context.l10n.deletedForever,
+            icon: Icons.delete_forever_outlined,
+          );
+      }
+    } finally {
+      _openingMenu = false;
     }
   }
 
@@ -3167,6 +3202,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
       );
       return;
     }
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
     final nav = Navigator.of(context);
     nav.pop();
     unawaited(
@@ -3186,46 +3222,58 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   /// [prepareShareFiles],胶片条的上滑分享也走那条)。
   /// [only] 指定就只分享这几张(长按菜单那条单张的路),否则分享多选选中的。
   Future<void> _sharePicked({Set<String>? only}) async {
+    if (_busy) return;
     final want = only ?? _picked;
     final items = [
       for (final r in ref.read(galleryProvider).results)
         if (want.contains(r.id)) r,
     ];
     if (items.isEmpty) return;
-    final settings = await ref.read(saveSettingsProvider.future);
-    if (!mounted) return;
     setState(() {
       _sharing = true;
       _saveTotal = items.length;
     });
     _saveDone.value = 0;
-    final prep = await prepareShareFiles(
-      items,
-      store: ref.read(appStoresProvider).gallery,
-      settings: settings,
-      onEach: (done) {
-        if (!mounted) return false; // 弹层已关:中止剩余
-        _saveDone.value = done;
-        return true;
-      },
-    );
-    if (!mounted) return;
-    setState(() => _sharing = false);
-    if (prep.files.isEmpty) {
-      hintSnack(
-        context,
-        context.l10n.nothingToShare,
-        icon: Icons.error_outline,
+    try {
+      final settings = await ref.read(saveSettingsProvider.future);
+      if (!mounted) return;
+      final prep = await prepareShareFiles(
+        items,
+        store: ref.read(appStoresProvider).gallery,
+        settings: settings,
+        onEach: (done) {
+          if (!mounted) return false; // 弹层已关:中止剩余
+          _saveDone.value = done;
+          return true;
+        },
       );
-      return;
-    }
-    await SharePlus.instance.share(ShareParams(files: prep.files));
-    if (prep.failed > 0 && mounted) {
-      hintSnack(
-        context,
-        context.l10n.unreadableSkipped(prep.failed),
-        icon: Icons.error_outline,
-      );
+      if (!mounted) return;
+      if (prep.files.isEmpty) {
+        hintSnack(
+          context,
+          context.l10n.nothingToShare,
+          icon: Icons.error_outline,
+        );
+        return;
+      }
+      await SharePlus.instance.share(ShareParams(files: prep.files));
+      if (prep.failed > 0 && mounted) {
+        hintSnack(
+          context,
+          context.l10n.unreadableSkipped(prep.failed),
+          icon: Icons.error_outline,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        hintSnack(
+          context,
+          context.l10n.saveFailedWith(friendlyError(e)),
+          icon: Icons.error_outline,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sharing = false);
     }
   }
 
@@ -3348,11 +3396,16 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   /// 多选「移动」:选一个相册就移过去,事后给撤销。在相册里是移出本相册、
   /// 放进目标(目标选全部相册即只移出);在全部相册里是放进目标,别的归属不动。
   Future<void> _movePicked() async {
-    if (_organizing || _picked.isEmpty) return;
+    if (_busy || _picked.isEmpty) return;
+    final container = ProviderScope.containerOf(context, listen: false);
     setState(() => _organizing = true);
     try {
       final source = _albumHome || _inStaged ? null : _activeAlbumId;
-      final pick = await showAlbumMovePicker(context, sourceAlbum: source);
+      final pick = await showAlbumMovePicker(
+        context,
+        sourceAlbum: source,
+        includeAll: _inStaged ? true : null,
+      );
       if (!mounted || pick == null) return;
       if (_inStaged && pick.id == null) {
         final ids = Set.of(_picked);
@@ -3364,10 +3417,18 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
           context.l10n.keptToNamed(allPhotosName),
           icon: Icons.check_circle_outline,
           actionLabel: context.l10n.undo,
-          onAction: () => gallery.setStaged(ids, true),
+          onAction: () {
+            final albums = container.read(albumsProvider);
+            final revert = [
+              for (final id in ids)
+                if (albums.ofImage(id).isEmpty) id,
+            ];
+            if (revert.isNotEmpty) gallery.setStaged(revert, true);
+          },
         );
         return;
       }
+      final stagedIds = _inStaged ? Set.of(_picked) : const <String>{};
       final change = await ref.read(albumsProvider.notifier).organize(
         Set.of(_picked),
         {?pick.id},
@@ -3378,6 +3439,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
       final name = ref.read(albumsProvider).name(pick.id);
       // 提示条挂在根 overlay 上,弹层关了它还在:撤销不能再经弹层的 ref
       final albums = ref.read(albumsProvider.notifier);
+      final gallery = ref.read(galleryProvider.notifier);
       hintSnack(
         context,
         change.count == 0
@@ -3387,7 +3449,19 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
         actionLabel: change.count == 0 ? null : context.l10n.undo,
         onAction: change.count == 0
             ? null
-            : () => unawaited(albums.undo(change).catchError((Object _) {})),
+            : () => unawaited(() async {
+                try {
+                  await albums.undo(change);
+                  if (stagedIds.isNotEmpty) {
+                    final cur = container.read(albumsProvider);
+                    final revert = [
+                      for (final id in stagedIds)
+                        if (cur.ofImage(id).isEmpty) id,
+                    ];
+                    if (revert.isNotEmpty) gallery.setStaged(revert, true);
+                  }
+                } catch (_) {}
+              }()),
       );
     } catch (e) {
       if (mounted) albumError(context, e);
@@ -3447,9 +3521,16 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                     ? context.l10n.foldStacks
                     : context.l10n.expandStacks,
                 active: foldStacks,
-                onTap: () => ref
-                    .read(uiPrefsProvider.notifier)
-                    .patch((p) => p.copyWith(galleryFoldStacks: !foldStacks)),
+                onTap: () {
+                  final nextFold = !foldStacks;
+                  if (_selecting && nextFold) {
+                    // 切到叠栈态时清空散选，防止部分选中的栈出现视觉未勾却在 _picked 中的隐形勾选
+                    setState(() => _picked.clear());
+                  }
+                  ref
+                      .read(uiPrefsProvider.notifier)
+                      .patch((p) => p.copyWith(galleryFoldStacks: nextFold));
+                },
               ),
             ],
             if (search.building || grouping) ...[
@@ -3505,24 +3586,30 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
             height: 40,
             child: Row(
               children: [
-                Container(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: (1 - t) * 12,
-                    vertical: (1 - t) * 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: badgeBg,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    context.l10n.selectedNImages(_picked.length),
-                    style: context.texts.titleMedium!.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: backFg,
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: (1 - t) * 12,
+                        vertical: (1 - t) * 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: badgeBg,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        context.l10n.selectedNImages(_picked.length),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.texts.titleMedium!.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: backFg,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-                const Spacer(),
                 _topButton(scheme, hasList: filtered.isNotEmpty),
                 TextButton(
                   style: _headerBtn.merge(
@@ -3532,11 +3619,11 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                       shape: const StadiumBorder(),
                     ),
                   ),
-                  onPressed: _saving || _zipping || _organizing
-                      ? null
-                      : () => _toggleAll(filtered),
+                  onPressed: _busy ? null : () => _toggleAll(filtered),
                   child: Text(
-                    allPicked ? context.l10n.selectNone : context.l10n.selectAll,
+                    allPicked
+                        ? context.l10n.selectNone
+                        : context.l10n.selectAll,
                   ),
                 ),
                 const SizedBox(width: 4),
@@ -3548,9 +3635,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                       shape: const StadiumBorder(),
                     ),
                   ),
-                  onPressed: _saving || _zipping || _organizing
-                      ? null
-                      : _exitSelect,
+                  onPressed: _busy ? null : _exitSelect,
                   child: Text(context.l10n.done),
                 ),
               ],
@@ -3734,37 +3819,45 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
     // 挑图时换相册接着挑:只去掉已经不在图库里的
     final visible = d.visible;
     _picked.removeWhere((id) => !visible.contains(id));
+    final visibleAlbumIds = !_albumHome
+        ? const <String>[]
+        : !hasAlbumGroups
+        ? [for (final a in userAlbums) a.key]
+        : [
+            for (final s in albumSections)
+              if (!collapsedGroups.contains(s.groupId ?? ''))
+                for (final a in s.albums) a.key,
+          ];
+    if (_albumHome) {
+      final visibleAlbumSet = visibleAlbumIds.toSet();
+      _pickedAlbums.removeWhere((id) => !visibleAlbumSet.contains(id));
+    }
 
     String? trashNote(GalleryGroup g) {
       if (trashKeepDays <= 0) return null;
       final at = deletedAt[g.items.first.id];
       if (at == null) return null;
-      final left = trashKeepDays - galleryDaysSince(at, now);
+      final left = galleryDaysRemaining(at, trashKeepDays, now);
+      if (left == null) return null;
       return context.l10n.deletesInDays(math.max(left, 1));
     }
 
     // 点开的那一堆:筛选变了/图删了可能已经不在,不在就自动退回封面墙
     final open = d.open;
+    final selectScope = open != null ? open.items : filtered;
     _order = d.order;
     _stackIdsByLead = d.stackIdsByLead;
 
     final scheme = context.scheme;
-    final canAlbumAct =
-        _pickedAlbums.isNotEmpty &&
-        !_saving &&
-        !_sharing &&
-        !_zipping &&
-        !_organizing;
-    final canAct =
-        _picked.isNotEmpty &&
-        !_saving &&
-        !_sharing &&
-        !_zipping &&
-        !_organizing;
+    final canAlbumAct = _pickedAlbums.isNotEmpty && !_busy;
+    final canAct = _picked.isNotEmpty && !_busy;
     final showPickBar = _picking && _multiPick;
     final showFloatingBar = !_picking && _selecting;
     final groupCount = albumSections.where((s) => s.group != null).length;
     final sorting = _albumHome && _sortOrder != null;
+    final dimFixed = sorting || (_selecting && !_picking);
+    final fixedAlbumCount =
+        2 + (_picking ? 0 : 1) + (!_picking || stagedItems.isNotEmpty ? 1 : 0);
     final activeTitle = albumData.name(_activeAlbumId);
     final activeSubtitle = filtering
         ? context.l10n.filteredOfTotal(filtered.length, albumResults.length)
@@ -3838,49 +3931,51 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                             : _selecting && !_picking
                             ? Row(
                                 children: [
-                                  Text(
-                                    _albumHome
-                                        ? context.l10n.selectedNAlbums(
-                                            _pickedAlbums.length,
-                                          )
-                                        : context.l10n.selectedNImages(
-                                            _picked.length,
+                                  Expanded(
+                                    child: Text(
+                                      _albumHome
+                                          ? context.l10n.selectedNAlbums(
+                                              _pickedAlbums.length,
+                                            )
+                                          : context.l10n.selectedNImages(
+                                              _picked.length,
+                                            ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: context.texts.titleMedium!
+                                          .copyWith(
+                                            fontWeight: FontWeight.w700,
                                           ),
-                                    style: context.texts.titleMedium!.copyWith(
-                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
-                                  const Spacer(),
                                   _topButton(
                                     scheme,
-                                    hasList: _albumHome || filtered.isNotEmpty,
+                                    hasList:
+                                        _albumHome || selectScope.isNotEmpty,
                                   ),
                                   TextButton(
                                     style: _headerBtn,
-                                    onPressed:
-                                        _saving || _zipping || _organizing
+                                    onPressed: _busy
                                         ? null
                                         : _albumHome
-                                        ? _toggleAllAlbums
-                                        : () => _toggleAll(filtered),
+                                        ? () =>
+                                              _toggleAllAlbums(visibleAlbumIds)
+                                        : () => _toggleAll(selectScope),
                                     child: Text(
                                       (_albumHome
                                               ? _pickedAlbums.isNotEmpty &&
                                                     _pickedAlbums.length ==
-                                                        albumData.albums.length
+                                                        visibleAlbumIds.length
                                               : _picked.length ==
-                                                        filtered.length &&
-                                                    filtered.isNotEmpty)
+                                                        selectScope.length &&
+                                                    selectScope.isNotEmpty)
                                           ? context.l10n.selectNone
                                           : context.l10n.selectAll,
                                     ),
                                   ),
                                   TextButton(
                                     style: _headerBtn,
-                                    onPressed:
-                                        _saving || _zipping || _organizing
-                                        ? null
-                                        : _exitSelect,
+                                    onPressed: _busy ? null : _exitSelect,
                                     child: Text(context.l10n.done),
                                   ),
                                 ],
@@ -3938,7 +4033,8 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                         Text(
                                           _albumHome
                                               ? context.l10n.nAlbums(
-                                                  albumData.albums.length + 3,
+                                                  albumData.albums.length +
+                                                      fixedAlbumCount,
                                                 )
                                               : open != null
                                               ? context.l10n.imagesN(
@@ -4170,20 +4266,17 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                         sliver: SliverToBoxAdapter(
                                           child: AnimatedOpacity(
                                             duration: Motion.fast,
-                                            opacity: sorting ? .38 : 1,
+                                            opacity: dimFixed ? .38 : 1,
                                             child: AllPhotosHeroCard(
                                               label: allPhotosName,
                                               count: d.keptCount,
                                               covers: d.allPhotosCovers,
-                                              onTap:
-                                                  sorting ||
-                                                      (_selecting && !_picking)
-                                                  ? () {}
+                                              onTap: dimFixed
+                                                  ? null
                                                   : () => _openAlbum(null),
                                               onLongPress:
                                                   !_picking &&
-                                                      !_selecting &&
-                                                      !sorting &&
+                                                      !dimFixed &&
                                                       !_pinching &&
                                                       browseAlbum != null
                                                   ? (from) => _albumLongPress(
@@ -4206,20 +4299,17 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                         sliver: SliverToBoxAdapter(
                                           child: AnimatedOpacity(
                                             duration: Motion.fast,
-                                            opacity: sorting ? .38 : 1,
+                                            opacity: dimFixed ? .38 : 1,
                                             child: QuickFixedRow(
                                               favoritesLabel: favoritesName,
                                               favoritesCount: d.favoritesCount,
-                                              onTapFavorites:
-                                                  sorting ||
-                                                      (_selecting && !_picking)
-                                                  ? () {}
+                                              onTapFavorites: dimFixed
+                                                  ? null
                                                   : () =>
                                                         _openAlbum(favoritesId),
                                               onLongPressFavorites:
                                                   !_picking &&
-                                                      !_selecting &&
-                                                      !sorting &&
+                                                      !dimFixed &&
                                                       !_pinching &&
                                                       browseAlbum != favoritesId
                                                   ? (from) => _albumLongPress(
@@ -4232,17 +4322,12 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                                   ? null
                                                   : trashName,
                                               trashCount: d.trashCount,
-                                              onTapTrash: _picking
+                                              onTapTrash: _picking || dimFixed
                                                   ? null
-                                                  : (sorting || _selecting
-                                                        ? () {}
-                                                        : () => _openAlbum(
-                                                            trashId,
-                                                          )),
+                                                  : () => _openAlbum(trashId),
                                               onLongPressTrash:
                                                   !_picking &&
-                                                      !_selecting &&
-                                                      !sorting &&
+                                                      !dimFixed &&
                                                       !_pinching &&
                                                       d.trashCount > 0
                                                   ? (from) => _albumLongPress(
@@ -4266,34 +4351,26 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                           sliver: SliverToBoxAdapter(
                                             child: AnimatedOpacity(
                                               duration: Motion.fast,
-                                              opacity: sorting ? .38 : 1,
+                                              opacity: dimFixed ? .38 : 1,
                                               child: StagingInboxBanner(
                                                 count: stagedItems.length,
-                                                onOpenList:
-                                                    sorting ||
-                                                        (_selecting && !_picking)
-                                                    ? () {}
-                                                    : () =>
-                                                          _openAlbum(stagingId),
+                                                enabled: !dimFixed,
+                                                onOpenList: () =>
+                                                    _openAlbum(stagingId),
                                                 onStartCull: _picking
                                                     ? null
-                                                    : (sorting || _selecting
-                                                          ? () {}
-                                                          : () =>
-                                                                showGalleryCullPage(
-                                                                  context,
-                                                                  imageIds: [
-                                                                    for (final r
-                                                                        in stagedItems)
-                                                                      r.id,
-                                                                  ],
-                                                                  title:
-                                                                      stagingName,
-                                                                )),
+                                                    : () => showGalleryCullPage(
+                                                        context,
+                                                        imageIds: [
+                                                          for (final r
+                                                              in stagedItems)
+                                                            r.id,
+                                                        ],
+                                                        title: stagingName,
+                                                      ),
                                                 onLongPress:
                                                     !_picking &&
-                                                        !_selecting &&
-                                                        !sorting &&
+                                                        !dimFixed &&
                                                         !_pinching &&
                                                         browseAlbum != stagingId
                                                     ? (from) => _albumLongPress(
@@ -4382,6 +4459,8 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                                     1)
                                               _posterShelfSliver(
                                                 albumSections[idx].albums,
+                                                groupId:
+                                                    albumSections[idx].groupId,
                                                 albumData: albumData,
                                                 browseAlbum: browseAlbum,
                                               )
@@ -4411,6 +4490,23 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                             cover: albumCover,
                                             title: activeTitle,
                                             subtitle: activeSubtitle,
+                                            headerKey: (
+                                              _selecting,
+                                              _picking,
+                                              _picked.length,
+                                              _busy,
+                                              _activeAlbumId,
+                                              filtered,
+                                              _groupBy,
+                                              _modelFilter,
+                                              _dateFilter,
+                                              foldStacks,
+                                              search.building,
+                                              search.done,
+                                              search.total,
+                                              grouping,
+                                              scheme.primary,
+                                            ),
                                             topBarBuilder: (t) =>
                                                 _atmosphereTopBarRow(
                                                   scheme,
@@ -4441,10 +4537,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                           SliverToBoxAdapter(
                                             child: _stackDayHeader(scheme, g),
                                           ),
-                                          _stackGridSliver(
-                                            g.stacks,
-                                            state.selectedId,
-                                          ),
+                                          _stackGridSliver(g, state.selectedId),
                                         ]
                                       else
                                         for (final g in groups) ...[
@@ -5078,11 +5171,7 @@ class _RollOutClip extends CustomClipper<Rect> {
 
 /// 相册卡长按菜单路由:不放大封面预览,只在卡片附近弹出操作菜单。
 class _AlbumMenuRoute extends PopupRoute<String> {
-  _AlbumMenuRoute({
-    required this.from,
-    required this.actions,
-    this.danger,
-  });
+  _AlbumMenuRoute({required this.from, required this.actions, this.danger});
 
   final Rect from;
   final List<_LiftAction> actions;
@@ -5190,13 +5279,18 @@ Widget _buildLiftMenuCard(
             color: isDanger ? scheme.error : scheme.onSurfaceVariant,
           ),
           const SizedBox(width: 12),
-          Text(
-            _liftLabel(context.l10n, action.label),
-            style: context.texts.bodyLarge!.copyWith(
-              color: isDanger ? scheme.error : scheme.onSurface,
-              fontWeight: FontWeight.w600,
+          Expanded(
+            child: Text(
+              _liftLabel(context.l10n, action.label),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.texts.bodyLarge!.copyWith(
+                color: isDanger ? scheme.error : scheme.onSurface,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
+          const SizedBox(width: 14),
         ],
       ),
     ),
@@ -5500,6 +5594,7 @@ class _AtmosphereSliverDelegate extends SliverPersistentHeaderDelegate {
     required this.cover,
     required this.title,
     required this.subtitle,
+    required this.headerKey,
     required this.topBarBuilder,
     required this.filterRow,
   });
@@ -5510,6 +5605,7 @@ class _AtmosphereSliverDelegate extends SliverPersistentHeaderDelegate {
   final ResultImage cover;
   final String title;
   final String subtitle;
+  final Object headerKey;
   final Widget Function(double t) topBarBuilder;
   final Widget filterRow;
 
@@ -5558,7 +5654,14 @@ class _AtmosphereSliverDelegate extends SliverPersistentHeaderDelegate {
   }
 
   @override
-  bool shouldRebuild(covariant _AtmosphereSliverDelegate oldDelegate) => true;
+  bool shouldRebuild(covariant _AtmosphereSliverDelegate oldDelegate) =>
+      oldDelegate.topInset != topInset ||
+      oldDelegate.filterHeight != filterHeight ||
+      oldDelegate.surface != surface ||
+      oldDelegate.cover.id != cover.id ||
+      oldDelegate.title != title ||
+      oldDelegate.subtitle != subtitle ||
+      oldDelegate.headerKey != headerKey;
 }
 
 /// 网格页 build 用到的派生数据(见 `_deriveView`)。
