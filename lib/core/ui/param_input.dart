@@ -189,14 +189,26 @@ class _ParamInputDialogState extends State<_ParamInputDialog> {
   double get _current => (double.tryParse(_ctrl.text.trim()) ?? widget.value)
       .clamp(widget.min, widget.max);
 
-  /// 加减一格。没有 divisions 的连续参数按百分之一档走。
+  /// 按显示小数位规整浮点尾数（如 0.5800000000000001 → 0.58）。
+  double _cleanValue(double v) {
+    final clamped = v.clamp(widget.min, widget.max).toDouble();
+    return double.tryParse(clamped.toStringAsFixed(_decimals)) ?? clamped;
+  }
+
+  /// 加减一格。没有 divisions 的连续参数按百分之一档走，且不小于最小显示精度。
   void _nudge(int dir) {
-    final step = _step ?? (widget.max - widget.min) / 100;
-    final next = quantizeToDivisions(
-      (_current + dir * step).clamp(widget.min, widget.max),
-      min: widget.min,
-      max: widget.max,
-      divisions: widget.divisions,
+    final minDisplayStep = _decimals == 0
+        ? 1.0
+        : 1.0 / math.pow(10, _decimals).toDouble();
+    final step =
+        _step ?? math.max((widget.max - widget.min) / 100, minDisplayStep);
+    final next = _cleanValue(
+      quantizeToDivisions(
+        (_current + dir * step).clamp(widget.min, widget.max),
+        min: widget.min,
+        max: widget.max,
+        divisions: widget.divisions,
+      ),
     );
     Haptics.selection();
     final s = next.toStringAsFixed(_decimals);
@@ -223,11 +235,13 @@ class _ParamInputDialogState extends State<_ParamInputDialog> {
     }
     Navigator.pop(
       context,
-      quantizeToDivisions(
-        v.clamp(widget.min, widget.max),
-        min: widget.min,
-        max: widget.max,
-        divisions: widget.divisions,
+      _cleanValue(
+        quantizeToDivisions(
+          v.clamp(widget.min, widget.max),
+          min: widget.min,
+          max: widget.max,
+          divisions: widget.divisions,
+        ),
       ),
     );
   }
@@ -235,7 +249,10 @@ class _ParamInputDialogState extends State<_ParamInputDialog> {
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
+    final showZero =
+        widget.zeroLabel != null && widget.min <= 0 && widget.max >= 0;
     return AlertDialog(
+      scrollable: true,
       // 压掉 M3 弹窗标题的 headlineSmall(24sp):这里的标题是参数名,
       // 「Info Extracted 信息提取」那种长度按 24sp 排要占掉两行
       title: Text(widget.title, style: context.texts.titleMedium),
@@ -265,6 +282,8 @@ class _ParamInputDialogState extends State<_ParamInputDialog> {
                   inputFormatters: [
                     if (_decimals == 0 && widget.min >= 0)
                       FilteringTextInputFormatter.digitsOnly
+                    else if (widget.min >= 0)
+                      FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))
                     else
                       FilteringTextInputFormatter.allow(RegExp(r'[0-9.\-]')),
                   ],
@@ -312,10 +331,10 @@ class _ParamInputDialogState extends State<_ParamInputDialog> {
           ],
         ],
       ),
-      actionsPadding: widget.zeroLabel != null
+      actionsPadding: showZero
           ? const EdgeInsets.fromLTRB(14, 0, 24, 20)
           : null,
-      actions: widget.zeroLabel != null
+      actions: showZero
           ? [
               Row(
                 children: [
@@ -385,12 +404,14 @@ class _StepBtnState extends State<_StepBtn> {
   int _ticks = 0;
 
   void _start() {
+    _stop();
     _ticks = 0;
     _repeat();
   }
 
   /// 每次触发读最新的 [widget.onTap]:到边界变成 null 就停。
   void _repeat() {
+    if (!mounted) return _stop();
     final tap = widget.onTap;
     if (tap == null) return _stop();
     tap();

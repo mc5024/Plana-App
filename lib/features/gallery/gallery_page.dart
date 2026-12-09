@@ -59,7 +59,9 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
     with AutomaticKeepAliveClientMixin {
   bool _hintChecked = false;
   bool _guideChecked = false;
+  bool _guideShowing = false;
   Timer? _guideTimer;
+  final Set<String> _storingIds = {};
 
   /// 最近一次成功显示的原图字节。切到尚未读盘的老图时先继续画它,
   /// 避免空窗期露占位;新图解码完由 gaplessPlayback 无缝换掉。
@@ -183,7 +185,13 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
 
   /// 首次切到图库页时弹一次新版图库使用引导(只弹一次)。
   bool _maybeWorkflowGuide(bool front) {
-    if (_guideChecked || !front) return false;
+    if (!front) {
+      _guideTimer?.cancel();
+      _guideTimer = null;
+      return false;
+    }
+    if (_guideShowing) return true;
+    if (_guideChecked) return false;
     if (ref.read(inpaintSessionProvider) != null) return false;
     final prefs = ref.read(prefsStoreProvider);
     if (!needsGalleryWorkflowGuide(prefs)) {
@@ -192,12 +200,50 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
     }
     if (_guideTimer?.isActive ?? false) return true;
     _guideTimer = Timer(const Duration(milliseconds: 260), () {
+      _guideTimer = null;
       if (!mounted || ref.read(shellIndexProvider) != kTabGallery) return;
       if (ref.read(inpaintSessionProvider) != null) return;
+      // 顶层已有其他弹层/路由时本次暂缓，待返回图库主路由再弹
+      if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
       _guideChecked = true;
-      unawaited(showGalleryWorkflowGuide(context, prefs));
+      _guideShowing = true;
+      unawaited(
+        showGalleryWorkflowGuide(context, prefs).whenComplete(() {
+          if (mounted) {
+            setState(() => _guideShowing = false);
+          } else {
+            _guideShowing = false;
+          }
+        }),
+      );
     });
     return true;
+  }
+
+  Future<void> _storeStaged(
+    ResultImage image, {
+    bool offerChangeAlbum = false,
+    bool selectAfterInScope = false,
+  }) async {
+    if (!_storingIds.add(image.id)) return;
+    if (mounted) setState(() {});
+    try {
+      await keepStagedImage(
+        context,
+        ref,
+        image,
+        offerChangeAlbum: offerChangeAlbum,
+      );
+      if (!mounted || !selectAfterInScope) return;
+      final curScope = ref.read(galleryBrowseAlbumProvider);
+      final albums = ref.read(albumsProvider);
+      if (curScope != stagingId && albums.contains(curScope, image.id)) {
+        ref.read(galleryProvider.notifier).select(image.id);
+      }
+    } finally {
+      _storingIds.remove(image.id);
+      if (mounted) setState(() {});
+    }
   }
 
   /// 图库里有图了 → 提一条还没提过的引导(见 [_kGalleryHints])。
@@ -249,7 +295,7 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
     // 页面常驻,停在别的 tab 时也会重建:只在图库在前台时提引导
     final front = ref.watch(shellIndexProvider.select((i) => i == kTabGallery));
     final showingGuide = _maybeWorkflowGuide(front);
-    if (!showingGuide) _maybeHint(front && !state.isEmpty);
+    if (!showingGuide && !_guideShowing) _maybeHint(front && !state.isEmpty);
 
     if (!gen.busy && state.isEmpty && inpaint == null && pool.jobs.isEmpty) {
       return const _EmptyGallery();
@@ -270,7 +316,6 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
     // 裁切(256²),拉到全画布会变形又变回去,比斜纹更晃眼(实测反馈)。
     // 改为留住上一张已显示的原图,直到新图解码完成,视觉上完全无缝。
     if (selBytes != null) _lastShown = selBytes;
-    final showChrome = !showGen && selected != null;
 
     final results = state.results;
     final selIdx = selected == null
@@ -297,7 +342,10 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
     // **手拖期间一律不盖**:拖到过半就发 onPageChanged,此刻若入场页的字节碰巧
     // 还在读盘,盖上去的是上一张,等于把跟手的半页画面糊死,比露一格空画框糟得多。
     // 拖动时露空画框也几乎见不着 —— 邻页在上面预取过了。
-    final bridge = !showGen && !_userDrag && (desynced || selBytes == null)
+    final bridge =
+        !showGen &&
+            !_userDrag &&
+            (desynced || changedScope || selBytes == null)
         ? (selBytes ?? _lastShown)
         : null;
 
@@ -356,16 +404,24 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
                       overlay: gen.pasteUnder == null ? null : gen.preview,
                       overlayAt: gen.pasteAt,
                     ),
-                  // 结果操作层:非生成态淡入,生成时淡出
+                  // 结果操作层:非生成态淡入,生成时淡出；空相册+后台未跟随任务时仍保留左下切相册入口
                   AnimatedOpacity(
                     duration: Motion.medium,
                     curve: Motion.standard,
-                    opacity: showChrome ? 1 : 0,
+                    opacity: !showGen ? 1 : 0,
                     child: IgnorePointer(
-                      ignoring: !showChrome,
+                      ignoring: showGen,
                       child: selected != null
                           ? ResultChrome(result: selected)
-                          : const SizedBox.shrink(),
+                          : const Stack(
+                              children: [
+                                Positioned(
+                                  left: 12,
+                                  bottom: 4,
+                                  child: BrowseAlbumChip(),
+                                ),
+                              ],
+                            ),
                     ),
                   ),
                   // 进度胶囊:渐显+上滑进 / 渐隐+下滑出
@@ -445,18 +501,12 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
                     ),
                     if (previewImage.staged)
                       TextButton(
-                        onPressed: () async {
-                          await keepStagedImage(context, ref, previewImage);
-                          if (!context.mounted) return;
-                          final curScope = ref.read(galleryBrowseAlbumProvider);
-                          final albums = ref.read(albumsProvider);
-                          if (curScope != stagingId &&
-                              albums.contains(curScope, previewImage.id)) {
-                            ref
-                                .read(galleryProvider.notifier)
-                                .select(previewImage.id);
-                          }
-                        },
+                        onPressed: _storingIds.contains(previewImage.id)
+                            ? null
+                            : () => _storeStaged(
+                                previewImage,
+                                selectAfterInScope: true,
+                              ),
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 120),
                           child: Text(
@@ -476,12 +526,17 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
                     if (preview.fromSave)
                       TextButton(
                         onPressed: () {
-                          final raw = preview.target.albumId;
-                          final target =
-                              raw == stagingId ||
-                                  ref.read(albumsProvider).exists(raw)
-                              ? raw
-                              : stagingId;
+                          final albums = ref.read(albumsProvider);
+                          final String? target;
+                          if (!previewImage.staged) {
+                            final belong = albums.ofImage(previewImage.id);
+                            target = belong.isEmpty ? null : belong.first;
+                          } else {
+                            final raw = preview.target.albumId;
+                            target = raw == stagingId || albums.exists(raw)
+                                ? raw
+                                : stagingId;
+                          }
                           ref
                               .read(albumsProvider.notifier)
                               .browse(target, keepGeneration: false);
@@ -495,6 +550,7 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
                 ),
               ),
             FilmStrip(
+              scopeKey: viewKey,
               results: history.results,
               selectedId: previewImage == null ? history.selectedId : null,
               stagedCount: history.stagedCount,
@@ -518,17 +574,13 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
                     .where((r) => r.id == id)
                     .firstOrNull;
                 if (image == null) return;
-                keepStagedImage(
-                  context,
-                  ref,
-                  image,
-                  offerChangeAlbum: true,
-                );
+                unawaited(_storeStaged(image, offerChangeAlbum: true));
               },
               isFavorite: (id) => ref.read(albumsProvider).isFavorite(id),
               onDelete: (id) {
                 final gallery = ref.read(galleryProvider.notifier);
-                final wasSelected = ref.read(galleryProvider).selectedId == id;
+                final wasSelected =
+                    ref.read(galleryViewProvider).selectedId == id;
                 gallery.deleteResults([id]);
                 hintSnack(
                   context,

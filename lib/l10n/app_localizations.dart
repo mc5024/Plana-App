@@ -10390,18 +10390,6 @@ abstract class AppLocalizations {
   /// **'已标记留存'**
   String get keptDone;
 
-  /// No description provided for @replaceOld.
-  ///
-  /// In zh, this message translates to:
-  /// **'替旧'**
-  String get replaceOld;
-
-  /// No description provided for @replacedOldN.
-  ///
-  /// In zh, this message translates to:
-  /// **'已移走 {n} 张旧版'**
-  String replacedOldN(int n);
-
   /// No description provided for @foldStacks.
   ///
   /// In zh, this message translates to:
@@ -10609,7 +10597,7 @@ abstract class AppLocalizations {
   /// No description provided for @galleryGuideStep1Body.
   ///
   /// In zh, this message translates to:
-  /// **'生成的图片统一存入「暂存相册」；左上角可任意切换浏览相册，新图会停在胶片条最左侧。'**
+  /// **'生成的图片统一存入「暂存相册」；左下角可任意切换浏览相册，新图会停在胶片条最左侧。'**
   String get galleryGuideStep1Body;
 
   /// No description provided for @galleryGuideStep2Title.
@@ -10621,7 +10609,7 @@ abstract class AppLocalizations {
   /// No description provided for @galleryGuideStep2Body.
   ///
   /// In zh, this message translates to:
-  /// **'上滑胶片条里的新图即可快速保存，默认存入位置会自动跟随左上角正在浏览的相册。'**
+  /// **'上滑胶片条里的新图即可快速保存，默认存入位置会自动跟随左下角正在浏览的相册。'**
   String get galleryGuideStep2Body;
 }
 

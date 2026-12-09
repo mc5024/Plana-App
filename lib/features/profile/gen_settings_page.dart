@@ -396,29 +396,9 @@ class _PromptRow extends StatelessWidget {
   final ValueChanged<String> onChanged;
 
   Future<void> _edit(BuildContext context) async {
-    final ctl = TextEditingController(text: prompt);
     final result = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(context.l10n.customPrompt),
-        content: TextField(
-          controller: ctl,
-          autofocus: true,
-          minLines: 2,
-          maxLines: 6,
-          decoration: InputDecoration(hintText: context.l10n.customPromptHint),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(context.l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctl.text),
-            child: Text(context.l10n.ok),
-          ),
-        ],
-      ),
+      builder: (_) => _CustomPromptDialog(initialText: prompt),
     );
     if (result != null) onChanged(result.trim());
   }
@@ -456,6 +436,49 @@ class _PromptRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _CustomPromptDialog extends StatefulWidget {
+  const _CustomPromptDialog({required this.initialText});
+
+  final String initialText;
+
+  @override
+  State<_CustomPromptDialog> createState() => _CustomPromptDialogState();
+}
+
+class _CustomPromptDialogState extends State<_CustomPromptDialog> {
+  late final _ctl = TextEditingController(text: widget.initialText);
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(context.l10n.customPrompt),
+      content: TextField(
+        controller: _ctl,
+        autofocus: true,
+        minLines: 2,
+        maxLines: 6,
+        decoration: InputDecoration(hintText: context.l10n.customPromptHint),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(context.l10n.cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctl.text),
+          child: Text(context.l10n.ok),
+        ),
+      ],
     );
   }
 }

@@ -6448,20 +6448,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get keptDone => 'Marked as kept';
 
   @override
-  String get replaceOld => 'Replace';
-
-  @override
-  String replacedOldN(int n) {
-    String _temp0 = intl.Intl.pluralLogic(
-      n,
-      locale: localeName,
-      other: 'Trashed $n older versions',
-      one: 'Trashed 1 older version',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String get foldStacks => 'Fold repeats';
 
   @override

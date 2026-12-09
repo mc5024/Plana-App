@@ -97,10 +97,12 @@ class FilmStrip extends StatefulWidget {
     this.storeTargetName,
     this.stagedCount = 0,
     this.showStagedSplit = false,
+    this.scopeKey,
   });
 
   final List<ResultImage> results;
   final String? selectedId;
+  final String? scopeKey;
   final ValueChanged<String> onSelect;
 
   /// 拖进分享区后分享这一张(按保存设置处理、拉系统面板都在调用方)。
@@ -177,11 +179,12 @@ class _FilmStripState extends State<FilmStrip>
   void didUpdateWidget(FilmStrip old) {
     super.didUpdateWidget(old);
     if (!_sameItems(old)) _reconcile();
-    // 删除后保持用户正在看的胶片位置。即使删的是选中图，状态会自动改选相邻图，
-    // 此时也不能把手动滚开的胶片条重新拉回选中项。
-    final deleted = widget.results.length < old.results.length;
+    // 同相册删除后保持用户正在看的胶片位置;切到更小的其他相册时仍正常居中选中项。
+    final sameScope = old.scopeKey == widget.scopeKey;
+    final deleted = sameScope && widget.results.length < old.results.length;
     if (!deleted &&
-        (old.selectedId != widget.selectedId ||
+        (!sameScope ||
+            old.selectedId != widget.selectedId ||
             old.selectedJobId != widget.selectedJobId)) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
     }
@@ -236,7 +239,8 @@ class _FilmStripState extends State<FilmStrip>
         ...results
       else ...[
         for (var i = 0; i < split; i++) results[i],
-        const _Entry('d:split', _dividerW, divider: true),
+        if (split < results.length)
+          const _Entry('d:split', _dividerW, divider: true),
         for (var i = split; i < results.length; i++) results[i],
       ],
     ];
@@ -503,6 +507,7 @@ class _FilmStripState extends State<FilmStrip>
         top: top - h - _bandGap,
         height: h,
         child: _DropBands(
+          acceptId: result.id,
           favorite: favorite,
           staged: staged,
           storeTargetName: widget.storeTargetName ?? context.l10n.allAlbumsName,
@@ -1073,6 +1078,7 @@ class _FilmThumb extends StatelessWidget {
 /// 自己正停在哪儿。
 class _DropBands extends StatefulWidget {
   const _DropBands({
+    required this.acceptId,
     required this.favorite,
     required this.staged,
     required this.storeTargetName,
@@ -1081,6 +1087,9 @@ class _DropBands extends StatefulWidget {
     required this.onStore,
     required this.onDelete,
   });
+
+  /// 只接住唤醒本次落点带的那张图，避免多指同拖暂存图与正式图互串。
+  final String acceptId;
 
   /// 拿起的这张已经收藏了:收藏那条改成「取消收藏」。
   final bool favorite;
@@ -1125,6 +1134,7 @@ class _DropBandsState extends State<_DropBands>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _DropBand(
+              acceptId: widget.acceptId,
               icon: Icons.delete_outline,
               activeIcon: Icons.delete_forever,
               label: context.l10n.dropToDelete,
@@ -1135,6 +1145,7 @@ class _DropBandsState extends State<_DropBands>
             const SizedBox(height: _bandSpacing),
             if (widget.staged)
               _DropBand(
+                acceptId: widget.acceptId,
                 icon: Icons.move_to_inbox_outlined,
                 activeIcon: Icons.move_to_inbox,
                 label: context.l10n.dropToStore(widget.storeTargetName),
@@ -1146,6 +1157,7 @@ class _DropBandsState extends State<_DropBands>
               )
             else
               _DropBand(
+                acceptId: widget.acceptId,
                 icon: widget.favorite ? Icons.favorite : Icons.favorite_border,
                 activeIcon: widget.favorite
                     ? Icons.favorite_border
@@ -1161,6 +1173,7 @@ class _DropBandsState extends State<_DropBands>
               ),
             const SizedBox(height: _bandSpacing),
             _DropBand(
+              acceptId: widget.acceptId,
               icon: Icons.ios_share,
               label: context.l10n.dropToShare,
               activeLabel: context.l10n.releaseToShare,
@@ -1177,6 +1190,7 @@ class _DropBandsState extends State<_DropBands>
 /// 一条落点。[destructive] 的悬停色走 error,否则走 primary。
 class _DropBand extends StatelessWidget {
   const _DropBand({
+    required this.acceptId,
     required this.icon,
     this.activeIcon,
     required this.label,
@@ -1185,6 +1199,7 @@ class _DropBand extends StatelessWidget {
     required this.onAccept,
   });
 
+  final String acceptId;
   final IconData icon;
   final IconData? activeIcon;
   final String label;
@@ -1198,6 +1213,7 @@ class _DropBand extends StatelessWidget {
     return SizedBox(
       height: _bandH,
       child: DragTarget<String>(
+        onWillAcceptWithDetails: (d) => d.data == acceptId,
         onAcceptWithDetails: (d) => onAccept(d.data),
         builder: (context, cand, _) {
           final on = cand.isNotEmpty;

@@ -5926,14 +5926,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get keptDone => '已标记留存';
 
   @override
-  String get replaceOld => '替旧';
-
-  @override
-  String replacedOldN(int n) {
-    return '已移走 $n 张旧版';
-  }
-
-  @override
   String get foldStacks => '折叠重复';
 
   @override
@@ -6055,11 +6047,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get galleryGuideStep1Body =>
-      '生成的图片统一存入「暂存相册」；左上角可任意切换浏览相册，新图会停在胶片条最左侧。';
+      '生成的图片统一存入「暂存相册」；左下角可任意切换浏览相册，新图会停在胶片条最左侧。';
 
   @override
   String get galleryGuideStep2Title => '上滑新图，存入当前浏览相册';
 
   @override
-  String get galleryGuideStep2Body => '上滑胶片条里的新图即可快速保存，默认存入位置会自动跟随左上角正在浏览的相册。';
+  String get galleryGuideStep2Body => '上滑胶片条里的新图即可快速保存，默认存入位置会自动跟随左下角正在浏览的相册。';
 }

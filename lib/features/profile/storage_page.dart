@@ -383,36 +383,9 @@ class _CapRow extends StatelessWidget {
   final ValueChanged<int> onChanged;
 
   Future<void> _edit(BuildContext context) async {
-    final ctl = TextEditingController(text: value > 0 ? '$value' : '');
     final result = await showDialog<int>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(context.l10n.capOf(label)),
-        content: TextField(
-          controller: ctl,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          decoration: InputDecoration(suffixText: unit),
-          onSubmitted: (v) =>
-              Navigator.of(ctx).pop(int.tryParse(v.trim()) ?? 0),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(0),
-            child: Text(context.l10n.noLimit),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(context.l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(ctx).pop(int.tryParse(ctl.text.trim()) ?? 0),
-            child: Text(context.l10n.ok),
-          ),
-        ],
-      ),
+      builder: (_) => _CapEditDialog(label: label, unit: unit, value: value),
     );
     if (result != null) onChanged(result.clamp(0, 999999));
   }
@@ -529,3 +502,61 @@ String _catAction(AppLocalizations l, _CatSpec spec) => switch (spec.id) {
   'temp' => l.actClean,
   _ => l.clear,
 };
+
+class _CapEditDialog extends StatefulWidget {
+  const _CapEditDialog({
+    required this.label,
+    required this.unit,
+    required this.value,
+  });
+
+  final String label;
+  final String unit;
+  final int value;
+
+  @override
+  State<_CapEditDialog> createState() => _CapEditDialogState();
+}
+
+class _CapEditDialogState extends State<_CapEditDialog> {
+  late final _ctl = TextEditingController(
+    text: widget.value > 0 ? '${widget.value}' : '',
+  );
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(context.l10n.capOf(widget.label)),
+      content: TextField(
+        controller: _ctl,
+        autofocus: true,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        decoration: InputDecoration(suffixText: widget.unit),
+        onSubmitted: (v) =>
+            Navigator.of(context).pop(int.tryParse(v.trim()) ?? 0),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(0),
+          child: Text(context.l10n.noLimit),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(context.l10n.cancel),
+        ),
+        FilledButton(
+          onPressed: () =>
+              Navigator.of(context).pop(int.tryParse(_ctl.text.trim()) ?? 0),
+          child: Text(context.l10n.ok),
+        ),
+      ],
+    );
+  }
+}

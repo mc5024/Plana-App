@@ -90,12 +90,16 @@ class _GalleryWorkflowGuideSheetState
       clipBehavior: Clip.antiAlias,
       child: SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 10, bottom: 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.88,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10, bottom: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
               Center(
                 child: Container(
                   width: 36,
@@ -193,11 +197,11 @@ class _GalleryWorkflowGuideSheetState
                         ),
                       ),
                       const SizedBox(height: 6),
-                      SizedBox(
-                        height: 40,
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 40),
                         child: Text(
                           body,
-                          maxLines: 2,
+                          maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                           style: context.texts.bodySmall!.copyWith(
                             fontSize: 13,
@@ -262,6 +266,7 @@ class _GalleryWorkflowGuideSheetState
               ),
             ],
           ),
+        ),
         ),
       ),
     );
@@ -747,12 +752,15 @@ class _Step1AnimStageState extends State<_Step1AnimStage>
                         // 左侧「生成」源卡片
                         Positioned(
                           left: sidePad,
-                          top: rowTop + 4,
+                          top: rowTop,
                           width: genW,
-                          height: 78,
+                          height: 86,
                           child: Container(
                             key: const ValueKey('guide-step1-gen-node'),
-                            padding: const EdgeInsets.all(8),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 6,
+                            ),
                             decoration: BoxDecoration(
                               color: scheme.surfaceContainerLow,
                               borderRadius: BorderRadius.circular(16),
@@ -931,8 +939,10 @@ class _Step1AnimStageState extends State<_Step1AnimStage>
                                         i++
                                       )
                                         Padding(
-                                          padding: const EdgeInsets.only(
-                                            right: 5,
+                                          padding: EdgeInsets.only(
+                                            right: i == stagedThumbs.length - 1
+                                                ? 0
+                                                : 4,
                                           ),
                                           child: SizedBox(
                                             width: 32,
@@ -1302,11 +1312,11 @@ class _Step2AnimStageState extends State<_Step2AnimStage>
                             ),
                           ),
                         ),
-                        // 顶部「浏览：日常」+「← 存入跟随此相册」标注
+                        // 左下「浏览：日常」+「← 存入跟随此相册」标注（与真实左下角入口对齐）
                         Positioned(
                           left: 12,
                           right: 12,
-                          top: 10,
+                          bottom: 8,
                           child: Wrap(
                             spacing: 6,
                             runSpacing: 5,
@@ -1368,12 +1378,12 @@ class _Step2AnimStageState extends State<_Step2AnimStage>
                             ],
                           ),
                         ),
-                        // 上滑浮出的三条落点带(中间存入与顶部浏览相册同色联动)
+                        // 上滑浮出的三条落点带(位于左下浏览芯片上方，中间存入与浏览相册同色联动)
                         if (bandsOp > 0.01)
                           Positioned(
                             left: 14,
                             right: 14,
-                            bottom: 10,
+                            bottom: 42,
                             child: Opacity(
                               opacity: bandsOp.clamp(0.0, 1.0),
                               child: Transform.translate(
@@ -1386,9 +1396,9 @@ class _Step2AnimStageState extends State<_Step2AnimStage>
                                       label: l.dropToDelete,
                                       active: false,
                                       destructive: true,
-                                      height: 36,
+                                      height: 30,
                                     ),
-                                    const SizedBox(height: 6),
+                                    const SizedBox(height: 5),
                                     _DemoBand(
                                       key: const ValueKey(
                                         'guide-step2-store-band',
@@ -1401,9 +1411,9 @@ class _Step2AnimStageState extends State<_Step2AnimStage>
                                           : l.dropToStore(albumName),
                                       active: storeHover,
                                       destructive: false,
-                                      height: 42,
+                                      height: 36,
                                     ),
-                                    const SizedBox(height: 6),
+                                    const SizedBox(height: 5),
                                     _DemoBand(
                                       icon: Icons.ios_share,
                                       label: shareHover
@@ -1411,7 +1421,7 @@ class _Step2AnimStageState extends State<_Step2AnimStage>
                                           : l.dropToShare,
                                       active: shareHover,
                                       destructive: false,
-                                      height: 36,
+                                      height: 30,
                                     ),
                                   ],
                                 ),
@@ -1489,70 +1499,76 @@ class _Step2AnimStageState extends State<_Step2AnimStage>
                         ),
                       ),
                     ),
-                    child: Row(
-                      children: [
-                        if (trayCollapse < 0.99)
-                          ClipRect(
-                            child: SizedBox(
-                              width: 72 * (1 - trayCollapse),
-                              height: 60,
-                              child: OverflowBox(
-                                alignment: Alignment.centerLeft,
-                                maxWidth: 72,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      width: 58,
-                                      height: 60,
-                                      decoration: BoxDecoration(
-                                        color: trayFill,
-                                        borderRadius: BorderRadius.circular(11),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      physics: const NeverScrollableScrollPhysics(),
+                      child: Row(
+                        children: [
+                          if (trayCollapse < 0.99)
+                            ClipRect(
+                              child: SizedBox(
+                                width: 72 * (1 - trayCollapse),
+                                height: 60,
+                                child: OverflowBox(
+                                  alignment: Alignment.centerLeft,
+                                  maxWidth: 72,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        width: 58,
+                                        height: 60,
+                                        decoration: BoxDecoration(
+                                          color: trayFill,
+                                          borderRadius: BorderRadius.circular(
+                                            11,
+                                          ),
+                                        ),
                                       ),
-                                    ),
-                                    const _DemoDivider(),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        if (stored)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 7),
-                            child: Transform.scale(
-                              scale: 0.85 + 0.15 * trayCollapse,
-                              child: Container(
-                                width: 48,
-                                height: 58,
-                                padding: const EdgeInsets.all(2),
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: FixedSemantic.ok,
-                                    width: 2,
+                                      const _DemoDivider(),
+                                    ],
                                   ),
                                 ),
-                                child: _DemoArtwork(
-                                  spec: _kNewArts[0],
-                                  radius: 7,
-                                  checkBadge: true,
+                              ),
+                            ),
+                          if (stored)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 7),
+                              child: Transform.scale(
+                                scale: 0.85 + 0.15 * trayCollapse,
+                                child: Container(
+                                  width: 48,
+                                  height: 58,
+                                  padding: const EdgeInsets.all(2),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: FixedSemantic.ok,
+                                      width: 2,
+                                    ),
+                                  ),
+                                  child: _DemoArtwork(
+                                    spec: _kNewArts[0],
+                                    radius: 7,
+                                    checkBadge: true,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        for (var i = 0; i < 3; i++)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 7),
-                            child: SizedBox(
-                              width: 46,
-                              height: 54,
-                              child: _DemoArtwork(
-                                spec: _kAlbumArts[i],
-                                radius: 7,
+                          for (var i = 0; i < 3; i++)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 7),
+                              child: SizedBox(
+                                width: 46,
+                                height: 54,
+                                child: _DemoArtwork(
+                                  spec: _kAlbumArts[i],
+                                  radius: 7,
+                                ),
                               ),
                             ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ],

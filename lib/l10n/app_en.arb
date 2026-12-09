@@ -1755,8 +1755,6 @@
   "keepToAlbum": "Store",
   "keptToNamed": "Stored in “{name}”",
   "keptDone": "Marked as kept",
-  "replaceOld": "Replace",
-  "replacedOldN": "{n, plural, =1{Trashed 1 older version} other{Trashed {n} older versions}}",
   "foldStacks": "Fold repeats",
   "expandStacks": "Show all",
   "versionsN": "{n}v",

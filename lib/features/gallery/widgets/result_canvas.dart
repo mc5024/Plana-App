@@ -14,6 +14,8 @@ import '../../generate/canvas_state.dart';
 import '../../generate/generation_controller.dart';
 import '../../generate/models.dart';
 import '../../generate/cost.dart' show estimateInpaintCost;
+import '../../generate/vibe_encoder.dart'
+    show vibeEncodeFeeKey, vibeEncodeFeeProvider;
 import '../../generate/widgets/common.dart'
     show ParamSlider, hintSnack, sharedAxisRoute;
 import '../../import/import_panel.dart';
@@ -21,10 +23,10 @@ import '../../inpaint/inpaint_overlay.dart';
 import '../../shell/shell_state.dart';
 import '../../../core/net/anlas_provider.dart';
 import '../../../core/store/app_stores.dart';
+import '../../../core/util/friendly_error.dart';
 import '../../../core/util/haptics.dart';
 import '../../../core/util/image_ops.dart';
 import '../../../core/util/image_pick.dart';
-import '../gallery_stacks.dart';
 import '../gallery_state.dart';
 import '../albums/album_models.dart';
 import '../albums/album_state.dart';
@@ -125,7 +127,7 @@ class ResultChrome extends StatelessWidget {
     return Stack(
       children: [
         Positioned(right: 12, bottom: 4, child: _ActionRail(result: result)),
-        const Positioned(left: 12, bottom: 4, child: _BrowseAlbumChip()),
+        const Positioned(left: 12, bottom: 4, child: BrowseAlbumChip()),
       ],
     );
   }
@@ -321,6 +323,17 @@ class _ActionRail extends ConsumerStatefulWidget {
 class _ActionRailState extends ConsumerState<_ActionRail> {
   ResultImage get result => widget.result;
   final Set<String> _savingIds = {};
+  bool _actionBusy = false;
+
+  Future<void> _guardAction(Future<void> Function() run) async {
+    if (_actionBusy) return;
+    _actionBusy = true;
+    try {
+      await run();
+    } finally {
+      _actionBusy = false;
+    }
+  }
 
   /// 收起 = 只留「重新生成」那一颗。四颗次要动作平时顺着右边缘占掉大半屏高,
   /// 挡的正好是竖图的主体;而看图的时候多半一颗都不用点。
@@ -333,12 +346,17 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
   @override
   Widget build(BuildContext context) {
     final collapsed = ref.watch(railCollapsedProvider);
-    final ancestors = result.inpaintFrom == null
-        ? const <ResultImage>[]
-        : lineageAncestorsOf(
-            result.id,
-            ref.watch(galleryProvider.select((s) => s.results)),
-          );
+    final fromId = result.inpaintFrom;
+    final canCompare =
+        fromId != null &&
+        (result.badge == ResultBadge.inpaint ||
+            ref.watch(
+              galleryProvider.select(
+                (s) =>
+                    s.results.any((r) => r.id == fromId) ||
+                    s.trash.any((t) => t.image.id == fromId),
+              ),
+            ));
     return GestureDetector(
       // 竖向拖:上滑展开、下滑收起 —— 方向即语义,不用先找那颗小箭头在哪。
       // 只认速度不认位移:这条轨很窄,一路拖到底反而别扭,轻甩一下就该认。
@@ -372,13 +390,13 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
                     _RailButton(
                       label: context.l10n.inpaint,
                       icon: Icons.brush,
-                      onTap: () => _inpaint(context, ref),
+                      onTap: () => _guardAction(() => _inpaint(context, ref)),
                     ),
                     const SizedBox(height: 10),
                     _RailButton(
                       label: context.l10n.upscale,
                       icon: Icons.open_in_full,
-                      onTap: () => _upscale(context, ref),
+                      onTap: () => _guardAction(() => _upscale(context, ref)),
                     ),
                     const SizedBox(height: 10),
                     _RailButton(
@@ -388,22 +406,15 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
                       icon: result.saved ? Icons.download_done : Icons.download,
                       busy: _savingIds.contains(result.id),
                       onTap: () => _download(context, ref),
-                      onLongPress: () => _openSaveSheet(context, ref),
+                      onLongPress: () =>
+                          _guardAction(() => _openSaveSheet(context, ref)),
                     ),
                     const SizedBox(height: 10),
                     _RailButton(
                       label: context.l10n.importLabel,
                       icon: Icons.input,
-                      onTap: () => _import(context, ref),
+                      onTap: () => _guardAction(() => _import(context, ref)),
                     ),
-                    if (ancestors.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      _RailButton(
-                        label: context.l10n.replaceOld,
-                        icon: Icons.layers_clear_outlined,
-                        onTap: () => _replaceOld(context, ref, ancestors),
-                      ),
-                    ],
                     const SizedBox(height: 10),
                   ],
                 ),
@@ -419,8 +430,8 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              // 只有重绘产物才有「之前」可看;源图被删了也不给(取不到字节)。
-              if (result.inpaintFrom != null) ...[
+              // 衍生图且源图仍可取时提供「按住对比」
+              if (canCompare) ...[
                 _RailButton(
                   label: context.l10n.compare,
                   icon: Icons.compare,
@@ -433,31 +444,12 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
                 label: context.l10n.regenerate,
                 icon: Icons.refresh,
                 primary: true,
-                onTap: () => _regenerate(context, ref),
+                onTap: () => _guardAction(() => _regenerate(context, ref)),
               ),
             ],
           ),
         ],
       ),
-    );
-  }
-
-  void _replaceOld(
-    BuildContext context,
-    WidgetRef ref,
-    List<ResultImage> ancestors,
-  ) {
-    if (ancestors.isEmpty) return;
-    final ids = [for (final a in ancestors) a.id];
-    final gallery = ref.read(galleryProvider.notifier);
-    Haptics.medium();
-    gallery.deleteResults(ids);
-    hintSnack(
-      context,
-      context.l10n.replacedOldN(ids.length),
-      icon: Icons.layers_clear_outlined,
-      actionLabel: context.l10n.undo,
-      onAction: () => gallery.restoreTrash(ids),
     );
   }
 
@@ -479,12 +471,14 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
     if (ref.read(_holdingProvider)) n.show(bytes);
   }
 
-  /// 重绘前的样子:优先取参数快照里那份底图(局部是原图,扩图是白底垫大后的
-  /// 画布),和成图同尺寸、逐像素对位;快照里没有再退回源图。
+  /// 处理前的样子:重绘产物优先取参数快照里的底图(局部是原图,扩图是白底垫大后的
+  /// 画布);超分 / 打码等衍生图直接取 [inpaintFrom] 指向的源图,避免沿用源图重绘快照比错图。
   Future<Uint8List?> _beforeBytes(WidgetRef ref) async {
-    final job = (await _inputOf(ref))?.inpaint;
-    final base = job?.paste?.original ?? job?.image;
-    if (base != null) return base;
+    if (result.badge == ResultBadge.inpaint) {
+      final job = (await _inputOf(ref))?.inpaint;
+      final base = job?.paste?.original ?? job?.image;
+      if (base != null) return base;
+    }
     final from = result.inpaintFrom;
     if (from == null) return null;
     return ref.read(appStoresProvider).gallery.readImage(from);
@@ -764,7 +758,7 @@ class _ActionRailState extends ConsumerState<_ActionRail> {
       if (context.mounted) {
         hintSnack(
           context,
-          context.l10n.saveFailedSpace('$e'),
+          context.l10n.saveFailedSpace(friendlyError(e)),
           icon: Icons.error_outline,
         );
       }
@@ -955,8 +949,9 @@ class _RailButton extends StatelessWidget {
   }
 }
 
-class _BrowseAlbumChip extends ConsumerWidget {
-  const _BrowseAlbumChip();
+/// 图库画布左下角的浏览相册切换芯片。
+class BrowseAlbumChip extends ConsumerWidget {
+  const BrowseAlbumChip({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1126,29 +1121,25 @@ class _UpscalePanelState extends ConsumerState<_UpscalePanel> {
     };
   }
 
-  /// 预估点数;null = 这条路当前给不出结果(CTA 禁用)。
-  ///
-  /// 两条路两种算法:V5 扩散按**源图**像素查表;图生图放大走生成公式
-  /// (按**结果**尺寸 + 强度折算)。
-  int? get _cost => switch (_method) {
-    UpscaleMethod.naiV5 => naiV5UpscalePrice(_w, _h),
-    UpscaleMethod.redraw => _redrawCost(),
-  };
-
   /// 图生图放大的点数。借 [estimateInpaintCost] —— 它就是「同一套生成公式,
   /// 但像素按发送尺寸算、再按强度折算」,正好是重绘放大要的那个口径;
-  /// 画布里的 Vibe / 角色参考附加费也照收(那些确实会跟着一起发出去)。
-  int? _redrawCost() {
+  /// 画布里的 Vibe 编码费 / 角色参考附加费也照收(那些确实会跟着一起发出去)。
+  int _redrawCost({
+    required bool isOpus,
+    required bool v5Charged,
+    required int vibeEncodeFee,
+  }) {
     final t = _target;
-    return estimateInpaintCost(
+    final base = estimateInpaintCost(
       widget.redrawInput,
-      isOpus: ref.read(anlasProvider).value?.isOpus ?? false,
+      isOpus: isOpus,
       sendW: t.w,
       sendH: t.h,
       strength: _s.strength,
-      v5Charged: ref.read(v5ChargedProvider),
+      v5Charged: v5Charged,
       inpaint: false,
     );
+    return base + vibeEncodeFee;
   }
 
   /// 超分那一句话说明(含价钱);尺寸不受理时说清为什么。
@@ -1179,7 +1170,21 @@ class _UpscalePanelState extends ConsumerState<_UpscalePanel> {
   Widget build(BuildContext context) {
     final scheme = context.scheme;
     final t = _target;
-    final cost = _cost;
+    final isOpus = ref.watch(anlasProvider).value?.isOpus ?? false;
+    final v5Charged = ref.watch(v5ChargedProvider);
+    final vibeFee =
+        ref
+            .watch(vibeEncodeFeeProvider(vibeEncodeFeeKey(widget.redrawInput)))
+            .value ??
+        0;
+    final cost = switch (_method) {
+      UpscaleMethod.naiV5 => naiV5UpscalePrice(_w, _h),
+      UpscaleMethod.redraw => _redrawCost(
+        isOpus: isOpus,
+        v5Charged: v5Charged,
+        vibeEncodeFee: vibeFee,
+      ),
+    };
     return SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,

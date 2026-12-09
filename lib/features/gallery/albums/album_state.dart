@@ -515,7 +515,6 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
     final gallery = ref.read(galleryProvider.notifier);
     if (targets.isNotEmpty) {
       gallery.markKept(images);
-      ref.read(appStoresProvider).gallery.flushIndexFireAndForget();
     }
     if (adj.changed) {
       gallery.select(adj.selectedId);
@@ -543,7 +542,6 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
     final gallery = ref.read(galleryProvider.notifier);
     if (on) {
       gallery.markKept([imageId]);
-      ref.read(appStoresProvider).gallery.flushIndexFireAndForget();
     } else if (adj.changed) {
       gallery.select(adj.selectedId);
     }

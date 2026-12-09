@@ -1703,7 +1703,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('画布右侧「替旧」一键清理衍生旧版并支持撤销', (tester) async {
+  testWidgets('画布右侧操作轨不再展示替旧按钮', (tester) async {
     tester.view.physicalSize = const Size(369, 821);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -1725,16 +1725,8 @@ void main() {
     await tester.pumpWidget(app(const GalleryPage()));
     await tester.pumpAndSettle();
 
-    expect(find.text('替旧'), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.layers_clear_outlined));
-    await tester.pumpAndSettle();
-    expect(container.read(galleryProvider).trash.single.image.id, 'gen0');
-    expect(find.text('替旧'), findsNothing);
-
-    await tester.tap(find.text('撤销'));
-    await tester.pumpAndSettle();
-    expect(container.read(galleryProvider).trash, isEmpty);
-    expect(find.text('替旧'), findsOneWidget);
+    expect(find.byIcon(Icons.layers_clear_outlined), findsNothing);
+    expect(find.text('2x'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 }

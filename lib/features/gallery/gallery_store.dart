@@ -334,11 +334,13 @@ class GalleryStore {
       Future.wait([_chain, _searchChain, _deleting]).then((_) {});
 
   Future<void> _enqueue(Future<void> Function() job) {
-    final work = _chain.then((_) => job());
-    _chain = work.catchError((Object e) {
-      logd('[gallery-store] 写入失败: $e');
+    return Zone.root.run(() {
+      final work = _chain.then((_) => job());
+      _chain = work.catchError((Object e) {
+        logd('[gallery-store] 写入失败: $e');
+      });
+      return work;
     });
-    return work;
   }
 
   /// 新结果落盘:原图 + 缩略图 + 参数快照(有则)。
@@ -631,11 +633,13 @@ class GalleryStore {
   int _searchBaseCount = 0;
 
   Future<void> _enqueueSearch(Future<void> Function() job) {
-    final work = _searchChain.then((_) => job());
-    _searchChain = work.catchError((Object e) {
-      logd('[gallery-store] 检索索引写入失败: $e');
+    return Zone.root.run(() {
+      final work = _searchChain.then((_) => job());
+      _searchChain = work.catchError((Object e) {
+        logd('[gallery-store] 检索索引写入失败: $e');
+      });
+      return work;
     });
-    return work;
   }
 
   /// 检索索引读入(后台 isolate);空/坏/**版本不对** → 空表(回填会重扫快照补齐)。

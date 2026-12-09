@@ -2121,9 +2121,6 @@
   "keptToNamed": "已存入「{name}」",
   "@keptToNamed": {"placeholders": {"name": {"type": "String"}}},
   "keptDone": "已标记留存",
-  "replaceOld": "替旧",
-  "replacedOldN": "已移走 {n} 张旧版",
-  "@replacedOldN": {"placeholders": {"n": {"type": "int"}}},
   "foldStacks": "折叠重复",
   "expandStacks": "全部展开",
   "versionsN": "{n} 版",
@@ -2167,7 +2164,7 @@
   "galleryGuideSample1": "日常",
   "galleryGuideFollowTag": "存入跟随此相册",
   "galleryGuideStep1Title": "新图统一暂存，浏览相册随心切",
-  "galleryGuideStep1Body": "生成的图片统一存入「暂存相册」；左上角可任意切换浏览相册，新图会停在胶片条最左侧。",
+  "galleryGuideStep1Body": "生成的图片统一存入「暂存相册」；左下角可任意切换浏览相册，新图会停在胶片条最左侧。",
   "galleryGuideStep2Title": "上滑新图，存入当前浏览相册",
-  "galleryGuideStep2Body": "上滑胶片条里的新图即可快速保存，默认存入位置会自动跟随左上角正在浏览的相册。"
+  "galleryGuideStep2Body": "上滑胶片条里的新图即可快速保存，默认存入位置会自动跟随左下角正在浏览的相册。"
 }
