@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:math' show min;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:google_sign_in_platform_interface/google_sign_in_platform_interface.dart';
@@ -23,7 +23,7 @@ const _kServerClientId =
 const _kEmailKey = 'google_drive_email';
 
 class DriveException implements Exception {
-  DriveException(this.message, {this.status, this.quotaFull = false});
+  const DriveException(this.message, {this.status, this.quotaFull = false});
 
   final String message;
   final int? status;
@@ -40,9 +40,19 @@ final googleDriveAuthProvider = NotifierProvider<GoogleDriveAuth, String?>(
 /// 连着的 Google 账号(邮箱;null = 没连)。
 class GoogleDriveAuth extends Notifier<String?> {
   static Future<void>? _init;
+  int _sessionRevision = 0;
 
   @visibleForTesting
   static void resetInitForTest() => _init = null;
+
+  void _checkRevision(int revision) {
+    if (revision != _sessionRevision) {
+      throw DriveException(l10nNow.googleAccountChanged);
+    }
+  }
+
+  /// 当前已连账号对应的本机备份作用域标识。
+  String? get backupScope => state?.trim().toLowerCase();
 
   @override
   String? build() => ref.read(prefsStoreProvider).get(_kEmailKey);
@@ -62,12 +72,14 @@ class GoogleDriveAuth extends Notifier<String?> {
 
   /// 选账号并授权;用户取消返回 false。
   Future<bool> connect() async {
+    final revision = ++_sessionRevision;
     try {
       await _ready();
       final account = await GoogleSignIn.instance.authenticate(
         scopeHint: const [kDriveScope],
       );
       await account.authorizationClient.authorizeScopes(const [kDriveScope]);
+      _checkRevision(revision);
       await ref
           .read(prefsStoreProvider)
           .write(key: _kEmailKey, value: account.email);
@@ -84,6 +96,7 @@ class GoogleDriveAuth extends Notifier<String?> {
 
   /// 撤销授权并忘掉账号;云端硬盘里的备份不动。
   Future<void> disconnect() async {
+    _sessionRevision++;
     try {
       await _ready();
       if (state != null) {
@@ -151,13 +164,36 @@ typedef DriveFile = ({
   Map<String, String> props,
 });
 
+abstract interface class DriveFiles {
+  void close();
+  Future<List<DriveFile>> list({String? nameContains});
+  Future<int?> free();
+  Future<String> createBytes(
+    String name,
+    Uint8List bytes, {
+    String mime = 'application/octet-stream',
+    Map<String, String>? props,
+    void Function(int sent)? onSent,
+  });
+  Future<String> createFile(
+    String name,
+    File file, {
+    String mime = 'application/octet-stream',
+    void Function(int sent)? onSent,
+  });
+  Future<Uint8List> download(String id);
+  Future<void> delete(String id);
+}
+
 /// 云端硬盘隐藏数据区的文件接口。令牌失效自动换一次。
-class DriveClient {
+class DriveClient implements DriveFiles {
   /// [interactive] = 第一次取令牌时允许弹授权(用户刚点过按钮)。
   DriveClient(this._auth, {this._interactive = false, http.Client? httpClient})
-    : _http = _NoRedirectDriveClient(httpClient ?? http.Client());
+    : _revision = _auth._sessionRevision,
+      _http = _NoRedirectDriveClient(httpClient ?? http.Client());
 
   final GoogleDriveAuth _auth;
+  final int _revision;
   bool _interactive;
   String? _token;
   final http.Client _http;
@@ -171,6 +207,7 @@ class DriveClient {
   /// 每段大小(须是 256KB 的整数倍)。
   static const _chunk = 8 << 20;
 
+  @override
   void close() => _http.close();
 
   Future<http.Response> _send(
@@ -178,7 +215,9 @@ class DriveClient {
     Duration timeout = const Duration(seconds: 60),
   }) async {
     for (var attempt = 0; ; attempt++) {
+      _auth._checkRevision(_revision);
       final token = _token ??= await _auth.token(interactive: _interactive);
+      _auth._checkRevision(_revision);
       _interactive = false;
       final http.Response r;
       try {
@@ -188,6 +227,7 @@ class DriveClient {
       } catch (_) {
         throw DriveException(l10nNow.googleUnreachable);
       }
+      _auth._checkRevision(_revision);
       if (r.statusCode == 401 && attempt == 0) {
         await _auth.dropToken(token);
         _token = null;
@@ -231,6 +271,7 @@ class DriveClient {
       Duration(seconds: 60 + bytes ~/ 50000);
 
   /// 隐藏数据区的全部文件;[nameContains] 只列名字含它的。
+  @override
   Future<List<DriveFile>> list({String? nameContains}) async {
     final out = <DriveFile>[];
     String? page;
@@ -267,6 +308,7 @@ class DriveClient {
   }
 
   /// 剩余空间(字节);null = 不限。
+  @override
   Future<int?> free() async {
     final r = await _send(
       (h) => _http.get(
@@ -281,6 +323,7 @@ class DriveClient {
   }
 
   /// 新建文件,返回 id。[props] 附在文件上(列文件时能读到),[onSent] 报已传字节。
+  @override
   Future<String> createBytes(
     String name,
     Uint8List bytes, {
@@ -296,6 +339,7 @@ class DriveClient {
     onSent,
   );
 
+  @override
   Future<String> createFile(
     String name,
     File file, {
@@ -449,11 +493,49 @@ class DriveClient {
     return end == null ? 0 : end + 1;
   }
 
+  @override
   Future<Uint8List> download(String id) async => (await _send(
     (h) => _http.get(Uri.parse('$_api/files/$id?alt=media'), headers: h),
     timeout: const Duration(minutes: 5),
   )).bodyBytes;
 
+  /// 使用 Drive v2 文件 ETag 条件替换密钥文件,避免并发修改口令互相覆盖。
+  Future<void> replaceEnvelope(
+    String id,
+    Uint8List expected,
+    Uint8List next,
+  ) async {
+    final metadata = await _send(
+      (h) => _http.get(
+        Uri.https('www.googleapis.com', '/drive/v2/files/$id', {
+          'fields': 'etag',
+        }),
+        headers: h,
+      ),
+    );
+    final etag = (jsonDecode(metadata.body) as Map)['etag'];
+    if (etag is! String ||
+        etag.isEmpty ||
+        !listEquals(await download(id), expected)) {
+      throw DriveException(l10nNow.driveSyncChanged, status: 412);
+    }
+    await _send(
+      (h) => _http.put(
+        Uri.https('www.googleapis.com', '/upload/drive/v2/files/$id', {
+          'uploadType': 'media',
+          'newRevision': 'false',
+        }),
+        headers: {
+          ...h,
+          'If-Match': etag,
+          'Content-Type': 'application/octet-stream',
+        },
+        body: next,
+      ),
+    );
+  }
+
+  @override
   Future<void> delete(String id) async {
     try {
       await _send(

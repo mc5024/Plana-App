@@ -6589,4 +6589,236 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get galleryGuideStep2Body =>
       'Swipe up on a new thumbnail to save it—the store target follows your current Browse Album.';
+
+  @override
+  String get googleAccountChanged => 'Google account changed; please retry';
+
+  @override
+  String get vaultTitle => 'Encrypted backups';
+
+  @override
+  String get vaultOff => 'Unencrypted';
+
+  @override
+  String get vaultOn => 'Encryption on';
+
+  @override
+  String get vaultNeedsUnlock => 'Locked';
+
+  @override
+  String get vaultIntro =>
+      'Encrypt inspirations, previews, and Vibes. Devices without encryption use unencrypted backups. Each mode keeps its own history.';
+
+  @override
+  String get vaultSetupTitle => 'Set up encrypted backup';
+
+  @override
+  String get vaultFirstSetup => 'New vault';
+
+  @override
+  String get vaultSetupSubtitle => 'Choose a passphrase for your cloud vault';
+
+  @override
+  String get vaultFirstTitle => 'You can start without a recovery file';
+
+  @override
+  String get vaultFirstBody =>
+      'The next step generates a recovery code and lets you save an offline recovery file. Keep both in case you forget your passphrase or lose the cloud key file.';
+
+  @override
+  String get vaultSetupPassword => 'Backup passphrase (at least 12 characters)';
+
+  @override
+  String get vaultSetupRepeat => 'Confirm passphrase';
+
+  @override
+  String get vaultPasswordHint => 'Enter a memorable passphrase';
+
+  @override
+  String get vaultRepeatHint => 'Enter the same passphrase again';
+
+  @override
+  String get vaultMatch => 'Passphrases match';
+
+  @override
+  String get vaultMismatch => 'Passphrases differ';
+
+  @override
+  String vaultTooShort(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'At least 12 characters required ($n more needed)',
+      one: 'At least 12 characters required (1 more needed)',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get vaultSetupAction => 'Create recovery code';
+
+  @override
+  String get vaultCode => 'Recovery code';
+
+  @override
+  String get vaultKeepCode =>
+      'Keep this code somewhere safe offline. Save the recovery file as well to restore your backup if the cloud key file is lost.';
+
+  @override
+  String get vaultSaveRecovery => 'Save recovery file';
+
+  @override
+  String get vaultSavedRecovery => 'Recovery file saved';
+
+  @override
+  String get vaultSavedCode => 'I have saved the recovery code';
+
+  @override
+  String get vaultEnable => 'Enable encrypted backups';
+
+  @override
+  String get vaultUnlock => 'Unlock vault';
+
+  @override
+  String get vaultPassword => 'Backup passphrase';
+
+  @override
+  String get vaultNewPassword => 'New passphrase (at least 12 characters)';
+
+  @override
+  String get vaultRepeat => 'Confirm new passphrase';
+
+  @override
+  String get vaultCodeHint =>
+      'Enter the 40 hexadecimal characters. Hyphens are optional.';
+
+  @override
+  String get vaultDeviceHint =>
+      'This device remembers the key in system secure storage.';
+
+  @override
+  String get vaultChange => 'Change passphrase';
+
+  @override
+  String get vaultChangeHint =>
+      'Verify with the current passphrase or recovery code, then set a new passphrase. Your files stay in place.';
+
+  @override
+  String get vaultSwitch => 'Switch to unencrypted';
+
+  @override
+  String get vaultSwitchHint =>
+      'Your next backup will be written as an unencrypted backup in plaintext. Existing encrypted backups are kept.';
+
+  @override
+  String get vaultContinueCompatible => 'Continue without encryption';
+
+  @override
+  String get vaultMissingBadge => 'Missing key';
+
+  @override
+  String get vaultMissingSubtitle =>
+      'The cloud vault could not be unlocked automatically';
+
+  @override
+  String get vaultMissingTitle => 'Cloud key file missing (evault.json)';
+
+  @override
+  String get vaultMissingBody =>
+      'Choose the offline recovery file you saved and enter its recovery code to regain access to your existing backups.';
+
+  @override
+  String get vaultNoFile => 'Don\'t have the recovery file handy?';
+
+  @override
+  String get vaultRecover => 'Use offline recovery file';
+
+  @override
+  String get vaultRecoverTitle => 'Recover offline and reset passphrase';
+
+  @override
+  String get vaultRecoverSubtitle =>
+      'Verify the recovery file and choose a new passphrase for your existing backups';
+
+  @override
+  String get vaultRecoveryStep => 'Open your recovery file and enter its code';
+
+  @override
+  String get vaultNewPassStep => 'Choose a new vault passphrase';
+
+  @override
+  String get vaultChooseFile => 'Choose offline recovery file';
+
+  @override
+  String get vaultRecoveryFileHint =>
+      'Choose your exported plana-recovery-*.json';
+
+  @override
+  String get vaultBrowse => 'Browse';
+
+  @override
+  String get vaultResetAction => 'Recover and reset';
+
+  @override
+  String get vaultImportCompatible => 'Import unencrypted backup';
+
+  @override
+  String get vaultImportHint =>
+      'Merge your unencrypted backup into this device. Then use Back up to Google Drive to write it to the encrypted vault.';
+
+  @override
+  String get vaultUnlockFailed =>
+      'Verification failed. Check the passphrase, recovery code, or backup file integrity.';
+
+  @override
+  String get vaultLockedHint => 'Open Encrypted backups to unlock this device.';
+
+  @override
+  String get vaultMissing =>
+      'The cloud key file is missing. Use this vault\'s offline recovery file.';
+
+  @override
+  String get vaultAmbiguous =>
+      'Several key files were found. Use the matching recovery file to select the vault.';
+
+  @override
+  String get vaultWrong =>
+      'The recovery file or key does not match a vault in this account.';
+
+  @override
+  String get vaultInvalid =>
+      'The encrypted file failed its format, integrity, or version check. Verify the file and try again.';
+
+  @override
+  String driveCounts(int local, int cloud) {
+    return 'On device $local · In Drive $cloud';
+  }
+
+  @override
+  String get driveSmartBackup => 'Merge and back up';
+
+  @override
+  String get driveModeMerge => 'Merge';
+
+  @override
+  String get driveModeOverwrite => 'Replace cloud';
+
+  @override
+  String get driveMergeHint =>
+      'New items from both devices are kept. New or updated cloud items are imported here. If both devices edited the same item, this device wins.';
+
+  @override
+  String get driveReplaceTitle => 'Replace cloud data';
+
+  @override
+  String get driveReplaceHint =>
+      'The next snapshot will use only this device\'s content for the selected sections. Cloud-only items will be removed from those sections.';
+
+  @override
+  String get driveSyncChanged =>
+      'The library changed during backup. Please retry.';
+
+  @override
+  String get driveSyncInvalid =>
+      'A backup file is missing or could not be verified. Check the files and retry.';
 }

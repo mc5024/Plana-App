@@ -1,0 +1,24 @@
+{
+  "password": "Plana 雪 🐾 fixture",
+  "code": "101112131415161718191a1b1c1d1e1f20212223",
+  "header": {
+    "format": "plana-drive-vault",
+    "version": 1,
+    "id": "d729bc59bc9b0733eb3567f97830d0f0",
+    "password": {
+      "kdf": "argon2id",
+      "version": 19,
+      "memoryKiB": 19456,
+      "iterations": 2,
+      "lanes": 1,
+      "salt": "MDEyMzQ1Njc4OTo7PD0+Pw==",
+      "box": "UFZFMR8gISIjJCUmJygpKnIGqWo9UKcJVOoNUw/B2qOwvRjn+wWtn3DNbQjcWv+ytQAxEStr0iHxRDnQFsnd/g=="
+    },
+    "recovery": "UFZFMT4/QEFCQ0RFRkdISaChi8knDNs22VZgjldCkmZ5wvCziiv2jYv6FDkQ514CVnthA7MJ0/pt18JbDvJhuQ==",
+    "auth": "8kpcQoP9zTiWZwEB6eU3ctFp/sIFEs6t8S1/GASQBao="
+  },
+  "logical": "p_3e5718fea51a8f3f5baca61c77afab473c1810f8b9db330273b4011ce92c787e",
+  "file": "ep_d729bc59bc9b0733eb3567f97830d0f0_e48930a9a01f057d684e2d5a96b8d47c178f39bdcb5a09339065e426d259c844",
+  "payload": "AAECAwQFBgcICQoLDA0ODxA=",
+  "sealed": "UFZFMV1eX2BhYmNkZWZnaH9n8d5QSCU7CHVJfsn1tcyVkOcRfwyPQLE7LIMRxjniaA=="
+}

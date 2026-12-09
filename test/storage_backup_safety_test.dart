@@ -133,6 +133,19 @@ class _FakeDrive implements DriveClient {
   Future<Uint8List> download(String id) async => files[id]!.bytes;
 
   @override
+  Future<void> replaceEnvelope(
+    String id,
+    Uint8List expected,
+    Uint8List next,
+  ) async {
+    final old = files[id]!;
+    if (base64.encode(old.bytes) != base64.encode(expected)) {
+      throw const DriveException('changed', status: 412);
+    }
+    files[id] = (name: old.name, bytes: next, props: old.props);
+  }
+
+  @override
   Future<void> delete(String id) async {
     deleted.add(id);
     files.remove(id);
@@ -823,7 +836,7 @@ void main() {
       final c = ProviderContainer(
         overrides: [
           driveBackupProvider.overrideWith(
-            (ref) => DriveBackup(ref, client: (_) => drive),
+            (ref) => DriveBackup(ref, client: (_) => drive, syncScope: 'test'),
           ),
         ],
       );
@@ -876,17 +889,21 @@ void main() {
         expect(drive.files.keys, beforeFiles.keys);
       }
 
-      // 413 空间满允许写清单并上报 previewsFailed。
+      // 413 空间满也中止写清单,不发布残缺引用。
+      drive.created.clear();
+      drive.deleted.clear();
       drive.onCreateError = (name) =>
-          name.startsWith('p_') ? DriveException('空间满', status: 413) : null;
-      final r413 = await backup.backup(
-        await backup.plan(),
-        inspiration: true,
-        vibes: false,
+          name.startsWith('p_') ? const DriveException('空间满', status: 413) : null;
+      await expectLater(
+        backup.backup(await backup.plan(), inspiration: true, vibes: false),
+        throwsA(
+          isA<DriveException>().having((e) => e.status, 'status', 413),
+        ),
       );
-      expect(r413.previewsFailed, 1);
+      expect(drive.created.where((n) => n.startsWith('backup_')), isEmpty);
+      expect(drive.deleted, isEmpty);
 
-      // plan() 冻结快照：plan 后新增带本地预览的条目不会以缺失预览的残缺状态写入本次清单。
+      // plan() 后本机库变更会被检测并中止发布,避免写出陈旧/残缺快照。
       drive.onCreateError = null;
       final pic3 = File('${root.path}/p3.png')..writeAsBytesSync([9, 8, 7, 6]);
       final frozenPlan = await backup.plan();
@@ -898,12 +915,10 @@ void main() {
           previews: [pic3.path],
         ),
       );
-      final rFrozen = await backup.backup(
-        frozenPlan,
-        inspiration: true,
-        vibes: false,
+      await expectLater(
+        backup.backup(frozenPlan, inspiration: true, vibes: false),
+        throwsA(isA<DriveException>()),
       );
-      expect(rFrozen.entries, 2); // 仍为 plan 时的 2 条，不含 a3_after_plan
       final snap = (await backup.snapshot())!;
       addTearDown(snap.drive.close);
       final encoded = jsonEncode(snap.inspiration);

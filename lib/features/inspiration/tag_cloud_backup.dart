@@ -334,6 +334,7 @@ class TagCloudBackup {
   Future<T> withResolver<T>(
     Future<T> Function(PreviewResolver resolve) body, {
     void Function()? onEach,
+    bool strictSource = false,
     FutureOr<Uint8List?> Function(String sha)? source,
   }) async {
     final hashes = await PreviewHashes.open();
@@ -349,6 +350,15 @@ class TagCloudBackup {
         try {
           if (await hashes.shaOf(p) == sha) return p;
         } catch (_) {}
+      }
+      if (strictSource) {
+        final data = await source!(sha);
+        if (data == null || sha256.convert(data).toString() != sha) {
+          throw const FormatException('Missing or invalid Drive preview');
+        }
+        final path = await TagLibrary.savePreviewBytes(entryId, index, data);
+        await hashes.remember(path, sha);
+        return path;
       }
       Uint8List? bytes;
       try {

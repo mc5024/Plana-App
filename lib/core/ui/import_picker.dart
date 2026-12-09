@@ -67,6 +67,21 @@ Future<Set<String>?> showImportPicker(
   );
 }
 
+/// Google 云端硬盘备份确认层:复用自选列表,支持在合并同步与覆盖云端之间切换。
+Future<({Set<String> picked, bool overwrite})?> showDriveBackupPicker(
+  BuildContext context, {
+  required List<ImportOption> options,
+}) {
+  return showModalBottomSheet<({Set<String> picked, bool overwrite})>(
+    context: context,
+    isScrollControlled: true,
+    constraints: BoxConstraints(
+      maxHeight: MediaQuery.sizeOf(context).height * .85,
+    ),
+    builder: (ctx) => _DriveBackupPicker(options: options),
+  );
+}
+
 /// 一项:勾选框 | 标签 + 下方一行小字(大小、说明;冲突与警告标红)| 右侧条数。
 /// 小字放不下就换行,不挤右侧的数。
 class _OptionRow extends StatelessWidget {
@@ -308,6 +323,150 @@ class _ImportPickerState extends State<_ImportPicker> {
                       ),
                     ),
                   ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DriveBackupPicker extends StatefulWidget {
+  const _DriveBackupPicker({required this.options});
+
+  final List<ImportOption> options;
+
+  @override
+  State<_DriveBackupPicker> createState() => _DriveBackupPickerState();
+}
+
+class _DriveBackupPickerState extends State<_DriveBackupPicker> {
+  late final Set<String> _sel = {
+    for (final o in widget.options)
+      if (o.enabled) o.key,
+  };
+  bool _overwrite = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.scheme;
+    final l = context.l10n;
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _overwrite ? l.driveReplaceTitle : l.driveSmartBackup,
+                    style: context.texts.titleMedium!.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<bool>(
+                showSelectedIcon: false,
+                segments: [
+                  ButtonSegment(value: false, label: Text(l.driveModeMerge)),
+                  ButtonSegment(value: true, label: Text(l.driveModeOverwrite)),
+                ],
+                selected: {_overwrite},
+                onSelectionChanged: (v) => setState(() => _overwrite = v.first),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+              decoration: BoxDecoration(
+                color: _overwrite
+                    ? scheme.errorContainer.withValues(alpha: .55)
+                    : scheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    _overwrite
+                        ? Icons.warning_amber_outlined
+                        : Icons.info_outline,
+                    size: 17,
+                    color: _overwrite ? scheme.error : scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      _overwrite ? l.driveReplaceHint : l.driveMergeHint,
+                      style: context.texts.bodySmall!.copyWith(height: 1.5),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              children: [
+                for (final o in widget.options)
+                  _OptionRow(
+                    option: o,
+                    selected: _sel.contains(o.key),
+                    onTap: o.enabled
+                        ? () => setState(
+                            () => _sel.contains(o.key)
+                                ? _sel.remove(o.key)
+                                : _sel.add(o.key),
+                          )
+                        : null,
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(context),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(46),
+                    ),
+                    child: Text(l.cancel),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: _sel.isEmpty
+                        ? null
+                        : () => Navigator.pop(context, (
+                            picked: _sel,
+                            overwrite: _overwrite,
+                          )),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(46),
+                      backgroundColor: _overwrite ? scheme.error : null,
+                      foregroundColor: _overwrite ? scheme.onError : null,
+                    ),
+                    child: Text(_overwrite ? l.driveModeOverwrite : l.backup),
+                  ),
                 ),
               ],
             ),

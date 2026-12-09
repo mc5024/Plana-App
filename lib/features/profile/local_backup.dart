@@ -570,6 +570,8 @@ class LocalBackup {
   mergeInspiration(
     Map<String, dynamic> j, {
     FutureOr<Uint8List?> Function(String sha)? source,
+    bool strictSource = false,
+    void Function()? beforeCommit,
     required String label,
     void Function(String label, int done, int total)? onProgress,
   }) async {
@@ -594,8 +596,10 @@ class LocalBackup {
                     ? j['pools'] as Map<String, dynamic>
                     : null,
                 resolvePreview: resolve,
+                beforeCommit: beforeCommit,
               ),
           source: source,
+          strictSource: strictSource,
           onEach: () => onProgress?.call(label, ++done, total),
         );
     final favs = j['codex_favorites'];
@@ -624,6 +628,7 @@ class LocalBackup {
     int count,
     Future<Uint8List?> Function(int i) read, {
     required String label,
+    void Function(int start, int end)? beforeWrite,
     void Function(String label, int done, int total)? onProgress,
   }) async {
     final lib = ref.read(vibeLibraryProvider.notifier);
@@ -646,7 +651,12 @@ class LocalBackup {
         }
       }
       if (files.isEmpty) continue;
-      final got = (await lib.importVibeFiles(files, applyCap: false)).length;
+      final end = (i + 20).clamp(0, count);
+      final got = (await lib.importVibeFiles(
+        files,
+        applyCap: false,
+        beforeWrite: beforeWrite == null ? null : () => beforeWrite(i, end),
+      )).length;
       imported += got;
       failed += files.length - got;
     }

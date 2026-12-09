@@ -911,7 +911,8 @@ class VibeLibrary extends AsyncNotifier<List<VibeEntry>> {
   Future<List<VibeEntry>> importVibeFiles(
     List<Uint8List> files, {
     bool applyCap = true,
-  }) => _ingest(files, applyCap: applyCap);
+    void Function()? beforeWrite,
+  }) => _ingest(files, applyCap: applyCap, beforeWrite: beforeWrite);
 
   /// 每批这么多条交给一个后台 isolate。
   static const _ingestBatch = 10;
@@ -922,6 +923,7 @@ class VibeLibrary extends AsyncNotifier<List<VibeEntry>> {
     String? originFilename,
     void Function(int done, int total)? onProgress,
     bool applyCap = true,
+    void Function()? beforeWrite,
   }) async {
     await future;
     if (srcs.isEmpty) return const [];
@@ -944,6 +946,8 @@ class VibeLibrary extends AsyncNotifier<List<VibeEntry>> {
     }
 
     if (!ref.mounted || ingested.isEmpty) return const [];
+
+    beforeWrite?.call();
 
     // 基于当前最新列表在单一同步临界区内合并写入。
     final kept = [..._entries];

@@ -13,6 +13,8 @@ import '../inspiration/tag_models.dart';
 import '../vibe_library/vibe_cloud_sync.dart';
 import '../vibe_library/vibe_library.dart';
 import 'drive_backup.dart';
+import 'drive_crypto.dart';
+import 'drive_vault.dart';
 
 /// 云端备份 / 恢复的进行状态。
 class CloudJobState {
@@ -188,6 +190,7 @@ class CloudJob extends Notifier<CloudJobState> {
     DriveBackupPlan plan, {
     required bool inspiration,
     required bool vibes,
+    bool overwrite = false,
   }) => _run(
     'drive-backup',
     l10nNow.backingUpToDrive,
@@ -204,12 +207,15 @@ class CloudJob extends Notifier<CloudJobState> {
             plan,
             inspiration: inspiration,
             vibes: vibes,
+            overwrite: overwrite,
             onProgress: (label, d, t, bd, bt) =>
                 _report(label, d, t, bytesDone: bd, bytesTotal: bt),
           );
       if (inspiration) {
         final pics = [
           if (r.previews > 0) l.previewsUploadedN(r.previews),
+          if (r.receivedEntries > 0)
+            l.importedWith(l.itemsN(r.receivedEntries)),
           if (r.previewsFailed > 0) l.previewsFailedN(r.previewsFailed),
         ].join(' · ');
         (r.previewsFailed > 0 ? failed : done).add(
@@ -218,9 +224,16 @@ class CloudJob extends Notifier<CloudJobState> {
         );
       }
       if (vibes) {
-        final skipped = plan.vibes.length - r.vibes - r.vibesFailed;
+        final skipped = (plan.vibes.length - r.vibes - r.vibesFailed).clamp(
+          0,
+          plan.vibes.length,
+        );
         final text = _vibeText(r.vibes, 0, skipped, r.vibesFailed, l.backup);
-        (r.vibesFailed > 0 ? failed : done).add('Vibe $text');
+        final summary = [
+          if (r.receivedVibes == 0 || skipped + r.vibes > 0) text,
+          if (r.receivedVibes > 0) l.importedWith(l.itemsN(r.receivedVibes)),
+        ].join(' · ');
+        (r.vibesFailed > 0 ? failed : done).add('Vibe $summary');
       }
     },
   );
@@ -364,6 +377,7 @@ class CloudJob extends Notifier<CloudJobState> {
       );
 
   static String _errText(Object e) => switch (e) {
+    VaultProblem() => vaultErrorText(e),
     BackendException(:final message) ||
     DriveException(:final message) ||
     FormatException(:final message) => message,

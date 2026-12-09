@@ -854,41 +854,55 @@ class TagLibrary extends AsyncNotifier<TagLibraryState> {
     Map<String, dynamic>? custom,
     Map<String, dynamic>? pools,
     PreviewResolver? resolvePreview,
+    void Function()? beforeCommit,
   }) async {
     await future;
     final incoming = <String, ({TagCategory cat, TagEntry entry})>{};
-    for (final en in _flat(categories, custom).entries) {
-      final cat = tagCategoryByWebId(en.key);
-      if (cat == null) continue;
-      for (final item in en.value as List) {
-        if (item is! Map<String, dynamic>) continue;
-        final e = decodeBackupEntry(cat, item);
-        if (e == null) continue;
-        TagEntry? local = incoming[e.id]?.entry;
-        if (local == null) {
-          for (final cur in _s.entries) {
-            if (cur.id == e.id) {
-              local = cur;
-              break;
+    final created = <String>[];
+    try {
+      for (final en in _flat(categories, custom).entries) {
+        final cat = tagCategoryByWebId(en.key);
+        if (cat == null) continue;
+        for (final item in en.value as List) {
+          if (item is! Map<String, dynamic>) continue;
+          final e = decodeBackupEntry(cat, item);
+          if (e == null) continue;
+          TagEntry? local = incoming[e.id]?.entry;
+          if (local == null) {
+            for (final cur in _s.entries) {
+              if (cur.id == e.id) {
+                local = cur;
+                break;
+              }
             }
           }
+          final previews = await _restorePreviews(
+            item,
+            e.id,
+            local,
+            created,
+            resolvePreview,
+          );
+          incoming[e.id] = (cat: cat, entry: e.copyWith(previews: previews));
         }
-        final previews = await _restorePreviews(
-          item,
-          e.id,
-          local,
-          resolvePreview,
-        );
-        incoming[e.id] = (cat: cat, entry: e.copyWith(previews: previews));
       }
+      if (!ref.mounted) return const {};
+      beforeCommit?.call();
+    } catch (_) {
+      unawaited(
+        _gcPreviewFiles(
+          created,
+          keep: [for (final e in _s.entries) ...e.previews],
+        ),
+      );
+      rethrow;
     }
-    if (!ref.mounted) return const {};
 
     // 基于当前最新状态在单一同步临界区内合并。
     final cur = _s;
     final byId = {for (final e in cur.entries) e.id: e};
     final localIds = {...byId.keys};
-    final replaced = <String>[];
+    final replaced = <String>[...created];
     final stat = <TagCategory, ({int added, int updated})>{};
     for (final rec in incoming.values) {
       final e = rec.entry;
@@ -911,9 +925,11 @@ class TagLibrary extends AsyncNotifier<TagLibraryState> {
           for (final d in cur.customDefs)
             if (!cloudIds.contains(d.webId)) d,
         ],
-        order: _strs(custom['order']),
-        hidden: _strs(custom['hidden']).toSet(),
-        labels: _labelsOf(custom['defs']),
+        order: custom.containsKey('order') ? _strs(custom['order']) : cur.order,
+        hidden: custom.containsKey('hidden')
+            ? _strs(custom['hidden']).toSet()
+            : cur.hidden,
+        labels: {...cur.labels, ..._labelsOf(custom['defs'])},
       );
     }
     if (pools != null) {
@@ -950,24 +966,22 @@ class TagLibrary extends AsyncNotifier<TagLibraryState> {
     Map<String, dynamic> item,
     String id,
     TagEntry? local,
+    List<String> created,
     PreviewResolver? resolve,
   ) async {
     final out = <String>[];
     final seen = <String>{};
     var embedded = false;
+    final existing = local?.previews ?? const <String>[];
     for (final p in [
       item['preview'],
       if (item['previews'] case final List l) ...l,
     ]) {
       if (p is! String || p.isEmpty || !seen.add(p)) continue;
       if (previewRefSha(p) case final String sha when resolve != null) {
-        final r = await resolve(
-          sha,
-          id,
-          out.length,
-          local?.previews ?? const [],
-        );
+        final r = await resolve(sha, id, out.length, existing);
         if (out.contains(r)) continue;
+        if (!r.startsWith('http') && !existing.contains(r)) created.add(r);
         out.add(r);
         if (!r.startsWith('http')) embedded = true;
         continue;
@@ -979,7 +993,9 @@ class TagLibrary extends AsyncNotifier<TagLibraryState> {
       final bytes = decodeDataUrl(p);
       if (bytes == null) continue;
       try {
-        out.add(await savePreviewBytes(id, out.length, bytes));
+        final path = await savePreviewBytes(id, out.length, bytes);
+        created.add(path);
+        out.add(path);
         embedded = true;
       } catch (_) {}
     }

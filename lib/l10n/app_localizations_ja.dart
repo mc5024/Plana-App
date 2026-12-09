@@ -6055,4 +6055,210 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get galleryGuideStep2Body => '上滑胶片条里的新图即可快速保存，默认存入位置会自动跟随左下角正在浏览的相册。';
+
+  @override
+  String get googleAccountChanged => 'Google 账号已切换，请重试';
+
+  @override
+  String get vaultTitle => '加密备份';
+
+  @override
+  String get vaultOff => '未加密';
+
+  @override
+  String get vaultOn => '已启用加密';
+
+  @override
+  String get vaultNeedsUnlock => '需解锁';
+
+  @override
+  String get vaultIntro => '加密保护灵感、预览图和 Vibe。未开启加密的设备只读写未加密备份，两种模式分别保留记录。';
+
+  @override
+  String get vaultSetupTitle => '开启加密备份';
+
+  @override
+  String get vaultFirstSetup => '首次建库';
+
+  @override
+  String get vaultSetupSubtitle => '为云端加密库设置专属口令';
+
+  @override
+  String get vaultFirstTitle => '首次开启无需恢复文件';
+
+  @override
+  String get vaultFirstBody => '下一步会生成恢复码，并可保存离线恢复文件。忘记口令或云端密钥文件丢失时，可用它们找回备份。';
+
+  @override
+  String get vaultSetupPassword => '加密口令（至少 12 个字符）';
+
+  @override
+  String get vaultSetupRepeat => '再次输入口令';
+
+  @override
+  String get vaultPasswordHint => '输入一段好记的长口令';
+
+  @override
+  String get vaultRepeatHint => '再输入一次以防拼错';
+
+  @override
+  String get vaultMatch => '两次输入一致';
+
+  @override
+  String get vaultMismatch => '两次口令不一致';
+
+  @override
+  String vaultTooShort(int n) {
+    return '至少需要 12 个字符，还差 $n 个';
+  }
+
+  @override
+  String get vaultSetupAction => '创建并生成恢复码';
+
+  @override
+  String get vaultCode => '恢复码';
+
+  @override
+  String get vaultKeepCode => '请将恢复码保存在安全的离线位置。下方的恢复文件需与恢复码配合，云端密钥文件丢失时也能找回备份。';
+
+  @override
+  String get vaultSaveRecovery => '保存恢复文件';
+
+  @override
+  String get vaultSavedRecovery => '恢复文件已保存';
+
+  @override
+  String get vaultSavedCode => '我已保存恢复码';
+
+  @override
+  String get vaultEnable => '启用加密备份';
+
+  @override
+  String get vaultUnlock => '解锁加密库';
+
+  @override
+  String get vaultPassword => '备份口令';
+
+  @override
+  String get vaultNewPassword => '新口令（至少 12 个字符）';
+
+  @override
+  String get vaultRepeat => '再次输入新口令';
+
+  @override
+  String get vaultCodeHint => '输入恢复码中的 40 位十六进制字符，可保留连字符';
+
+  @override
+  String get vaultDeviceHint => '此设备使用系统安全存储记住密钥。';
+
+  @override
+  String get vaultChange => '更换口令';
+
+  @override
+  String get vaultChangeHint => '用当前口令或恢复码验证，再设置新口令。已备份文件无需重新上传。';
+
+  @override
+  String get vaultSwitch => '切换为未加密';
+
+  @override
+  String get vaultSwitchHint => '下一次备份会以明文写入未加密备份。已有加密备份会保留。';
+
+  @override
+  String get vaultContinueCompatible => '继续使用未加密';
+
+  @override
+  String get vaultMissingBadge => '密钥缺失';
+
+  @override
+  String get vaultMissingSubtitle => '无法自动解锁云端加密库';
+
+  @override
+  String get vaultMissingTitle => '云端缺少密钥文件（evault.json）';
+
+  @override
+  String get vaultMissingBody => '请选择此前保存的离线恢复文件并输入恢复码，找回这个加密库的密钥。已有备份可以继续使用。';
+
+  @override
+  String get vaultNoFile => '暂时没有离线恢复文件？';
+
+  @override
+  String get vaultRecover => '使用离线恢复文件';
+
+  @override
+  String get vaultRecoverTitle => '离线恢复并重设口令';
+
+  @override
+  String get vaultRecoverSubtitle => '验证恢复文件后自设新口令，原有云端备份保持可用';
+
+  @override
+  String get vaultRecoveryStep => '导入原有恢复文件与恢复码';
+
+  @override
+  String get vaultNewPassStep => '为这个加密库设置新口令';
+
+  @override
+  String get vaultChooseFile => '选择离线恢复文件';
+
+  @override
+  String get vaultRecoveryFileHint => '选择此前导出的 plana-recovery-*.json';
+
+  @override
+  String get vaultBrowse => '浏览';
+
+  @override
+  String get vaultResetAction => '恢复并重设口令';
+
+  @override
+  String get vaultImportCompatible => '从未加密备份导入';
+
+  @override
+  String get vaultImportHint => '将未加密备份合并到本机。随后可用「备份到 Google 云端硬盘」写入加密库。';
+
+  @override
+  String get vaultUnlockFailed => '验证失败，请检查口令、恢复码或备份文件是否完整。';
+
+  @override
+  String get vaultLockedHint => '请打开「加密备份」解锁此设备。';
+
+  @override
+  String get vaultMissing => '云端缺少密钥文件，请使用这个加密库的离线恢复文件。';
+
+  @override
+  String get vaultAmbiguous => '发现多个密钥文件，请用对应的恢复文件选择加密库。';
+
+  @override
+  String get vaultWrong => '恢复文件或密钥与此账号的加密库不匹配。';
+
+  @override
+  String get vaultInvalid => '加密文件格式、完整性或版本校验失败。请检查文件后重试。';
+
+  @override
+  String driveCounts(int local, int cloud) {
+    return '本机 $local · 云端 $cloud';
+  }
+
+  @override
+  String get driveSmartBackup => '智能合并备份';
+
+  @override
+  String get driveModeMerge => '合并同步';
+
+  @override
+  String get driveModeOverwrite => '覆盖云端';
+
+  @override
+  String get driveMergeHint =>
+      '合并本机和云端各自新增的条目，并将云端新增或更新的内容带回本机。两端都改了同一条时采用本机版本。';
+
+  @override
+  String get driveReplaceTitle => '以本机覆盖云端';
+
+  @override
+  String get driveReplaceHint => '用本机当前内容替换所选分类的云端清单。仅在云端的条目会从新清单移除。';
+
+  @override
+  String get driveSyncChanged => '备份期间内容发生变化，请重试。';
+
+  @override
+  String get driveSyncInvalid => '备份缺少文件或内容校验失败，请检查后重试。';
 }

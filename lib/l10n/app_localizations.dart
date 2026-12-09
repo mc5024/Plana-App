@@ -10611,6 +10611,408 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'上滑胶片条里的新图即可快速保存，默认存入位置会自动跟随左下角正在浏览的相册。'**
   String get galleryGuideStep2Body;
+
+  /// No description provided for @googleAccountChanged.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 账号已切换，请重试'**
+  String get googleAccountChanged;
+
+  /// No description provided for @vaultTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'加密备份'**
+  String get vaultTitle;
+
+  /// No description provided for @vaultOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'未加密'**
+  String get vaultOff;
+
+  /// No description provided for @vaultOn.
+  ///
+  /// In zh, this message translates to:
+  /// **'已启用加密'**
+  String get vaultOn;
+
+  /// No description provided for @vaultNeedsUnlock.
+  ///
+  /// In zh, this message translates to:
+  /// **'需解锁'**
+  String get vaultNeedsUnlock;
+
+  /// No description provided for @vaultIntro.
+  ///
+  /// In zh, this message translates to:
+  /// **'加密保护灵感、预览图和 Vibe。未开启加密的设备只读写未加密备份，两种模式分别保留记录。'**
+  String get vaultIntro;
+
+  /// No description provided for @vaultSetupTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'开启加密备份'**
+  String get vaultSetupTitle;
+
+  /// No description provided for @vaultFirstSetup.
+  ///
+  /// In zh, this message translates to:
+  /// **'首次建库'**
+  String get vaultFirstSetup;
+
+  /// No description provided for @vaultSetupSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'为云端加密库设置专属口令'**
+  String get vaultSetupSubtitle;
+
+  /// No description provided for @vaultFirstTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'首次开启无需恢复文件'**
+  String get vaultFirstTitle;
+
+  /// No description provided for @vaultFirstBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'下一步会生成恢复码，并可保存离线恢复文件。忘记口令或云端密钥文件丢失时，可用它们找回备份。'**
+  String get vaultFirstBody;
+
+  /// No description provided for @vaultSetupPassword.
+  ///
+  /// In zh, this message translates to:
+  /// **'加密口令（至少 12 个字符）'**
+  String get vaultSetupPassword;
+
+  /// No description provided for @vaultSetupRepeat.
+  ///
+  /// In zh, this message translates to:
+  /// **'再次输入口令'**
+  String get vaultSetupRepeat;
+
+  /// No description provided for @vaultPasswordHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'输入一段好记的长口令'**
+  String get vaultPasswordHint;
+
+  /// No description provided for @vaultRepeatHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'再输入一次以防拼错'**
+  String get vaultRepeatHint;
+
+  /// No description provided for @vaultMatch.
+  ///
+  /// In zh, this message translates to:
+  /// **'两次输入一致'**
+  String get vaultMatch;
+
+  /// No description provided for @vaultMismatch.
+  ///
+  /// In zh, this message translates to:
+  /// **'两次口令不一致'**
+  String get vaultMismatch;
+
+  /// No description provided for @vaultTooShort.
+  ///
+  /// In zh, this message translates to:
+  /// **'至少需要 12 个字符，还差 {n} 个'**
+  String vaultTooShort(int n);
+
+  /// No description provided for @vaultSetupAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'创建并生成恢复码'**
+  String get vaultSetupAction;
+
+  /// No description provided for @vaultCode.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复码'**
+  String get vaultCode;
+
+  /// No description provided for @vaultKeepCode.
+  ///
+  /// In zh, this message translates to:
+  /// **'请将恢复码保存在安全的离线位置。下方的恢复文件需与恢复码配合，云端密钥文件丢失时也能找回备份。'**
+  String get vaultKeepCode;
+
+  /// No description provided for @vaultSaveRecovery.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存恢复文件'**
+  String get vaultSaveRecovery;
+
+  /// No description provided for @vaultSavedRecovery.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复文件已保存'**
+  String get vaultSavedRecovery;
+
+  /// No description provided for @vaultSavedCode.
+  ///
+  /// In zh, this message translates to:
+  /// **'我已保存恢复码'**
+  String get vaultSavedCode;
+
+  /// No description provided for @vaultEnable.
+  ///
+  /// In zh, this message translates to:
+  /// **'启用加密备份'**
+  String get vaultEnable;
+
+  /// No description provided for @vaultUnlock.
+  ///
+  /// In zh, this message translates to:
+  /// **'解锁加密库'**
+  String get vaultUnlock;
+
+  /// No description provided for @vaultPassword.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份口令'**
+  String get vaultPassword;
+
+  /// No description provided for @vaultNewPassword.
+  ///
+  /// In zh, this message translates to:
+  /// **'新口令（至少 12 个字符）'**
+  String get vaultNewPassword;
+
+  /// No description provided for @vaultRepeat.
+  ///
+  /// In zh, this message translates to:
+  /// **'再次输入新口令'**
+  String get vaultRepeat;
+
+  /// No description provided for @vaultCodeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'输入恢复码中的 40 位十六进制字符，可保留连字符'**
+  String get vaultCodeHint;
+
+  /// No description provided for @vaultDeviceHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'此设备使用系统安全存储记住密钥。'**
+  String get vaultDeviceHint;
+
+  /// No description provided for @vaultChange.
+  ///
+  /// In zh, this message translates to:
+  /// **'更换口令'**
+  String get vaultChange;
+
+  /// No description provided for @vaultChangeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'用当前口令或恢复码验证，再设置新口令。已备份文件无需重新上传。'**
+  String get vaultChangeHint;
+
+  /// No description provided for @vaultSwitch.
+  ///
+  /// In zh, this message translates to:
+  /// **'切换为未加密'**
+  String get vaultSwitch;
+
+  /// No description provided for @vaultSwitchHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'下一次备份会以明文写入未加密备份。已有加密备份会保留。'**
+  String get vaultSwitchHint;
+
+  /// No description provided for @vaultContinueCompatible.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续使用未加密'**
+  String get vaultContinueCompatible;
+
+  /// No description provided for @vaultMissingBadge.
+  ///
+  /// In zh, this message translates to:
+  /// **'密钥缺失'**
+  String get vaultMissingBadge;
+
+  /// No description provided for @vaultMissingSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法自动解锁云端加密库'**
+  String get vaultMissingSubtitle;
+
+  /// No description provided for @vaultMissingTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'云端缺少密钥文件（evault.json）'**
+  String get vaultMissingTitle;
+
+  /// No description provided for @vaultMissingBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'请选择此前保存的离线恢复文件并输入恢复码，找回这个加密库的密钥。已有备份可以继续使用。'**
+  String get vaultMissingBody;
+
+  /// No description provided for @vaultNoFile.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂时没有离线恢复文件？'**
+  String get vaultNoFile;
+
+  /// No description provided for @vaultRecover.
+  ///
+  /// In zh, this message translates to:
+  /// **'使用离线恢复文件'**
+  String get vaultRecover;
+
+  /// No description provided for @vaultRecoverTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'离线恢复并重设口令'**
+  String get vaultRecoverTitle;
+
+  /// No description provided for @vaultRecoverSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'验证恢复文件后自设新口令，原有云端备份保持可用'**
+  String get vaultRecoverSubtitle;
+
+  /// No description provided for @vaultRecoveryStep.
+  ///
+  /// In zh, this message translates to:
+  /// **'导入原有恢复文件与恢复码'**
+  String get vaultRecoveryStep;
+
+  /// No description provided for @vaultNewPassStep.
+  ///
+  /// In zh, this message translates to:
+  /// **'为这个加密库设置新口令'**
+  String get vaultNewPassStep;
+
+  /// No description provided for @vaultChooseFile.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择离线恢复文件'**
+  String get vaultChooseFile;
+
+  /// No description provided for @vaultRecoveryFileHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择此前导出的 plana-recovery-*.json'**
+  String get vaultRecoveryFileHint;
+
+  /// No description provided for @vaultBrowse.
+  ///
+  /// In zh, this message translates to:
+  /// **'浏览'**
+  String get vaultBrowse;
+
+  /// No description provided for @vaultResetAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复并重设口令'**
+  String get vaultResetAction;
+
+  /// No description provided for @vaultImportCompatible.
+  ///
+  /// In zh, this message translates to:
+  /// **'从未加密备份导入'**
+  String get vaultImportCompatible;
+
+  /// No description provided for @vaultImportHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'将未加密备份合并到本机。随后可用「备份到 Google 云端硬盘」写入加密库。'**
+  String get vaultImportHint;
+
+  /// No description provided for @vaultUnlockFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'验证失败，请检查口令、恢复码或备份文件是否完整。'**
+  String get vaultUnlockFailed;
+
+  /// No description provided for @vaultLockedHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'请打开「加密备份」解锁此设备。'**
+  String get vaultLockedHint;
+
+  /// No description provided for @vaultMissing.
+  ///
+  /// In zh, this message translates to:
+  /// **'云端缺少密钥文件，请使用这个加密库的离线恢复文件。'**
+  String get vaultMissing;
+
+  /// No description provided for @vaultAmbiguous.
+  ///
+  /// In zh, this message translates to:
+  /// **'发现多个密钥文件，请用对应的恢复文件选择加密库。'**
+  String get vaultAmbiguous;
+
+  /// No description provided for @vaultWrong.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复文件或密钥与此账号的加密库不匹配。'**
+  String get vaultWrong;
+
+  /// No description provided for @vaultInvalid.
+  ///
+  /// In zh, this message translates to:
+  /// **'加密文件格式、完整性或版本校验失败。请检查文件后重试。'**
+  String get vaultInvalid;
+
+  /// No description provided for @driveCounts.
+  ///
+  /// In zh, this message translates to:
+  /// **'本机 {local} · 云端 {cloud}'**
+  String driveCounts(int local, int cloud);
+
+  /// No description provided for @driveSmartBackup.
+  ///
+  /// In zh, this message translates to:
+  /// **'智能合并备份'**
+  String get driveSmartBackup;
+
+  /// No description provided for @driveModeMerge.
+  ///
+  /// In zh, this message translates to:
+  /// **'合并同步'**
+  String get driveModeMerge;
+
+  /// No description provided for @driveModeOverwrite.
+  ///
+  /// In zh, this message translates to:
+  /// **'覆盖云端'**
+  String get driveModeOverwrite;
+
+  /// No description provided for @driveMergeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'合并本机和云端各自新增的条目，并将云端新增或更新的内容带回本机。两端都改了同一条时采用本机版本。'**
+  String get driveMergeHint;
+
+  /// No description provided for @driveReplaceTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'以本机覆盖云端'**
+  String get driveReplaceTitle;
+
+  /// No description provided for @driveReplaceHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'用本机当前内容替换所选分类的云端清单。仅在云端的条目会从新清单移除。'**
+  String get driveReplaceHint;
+
+  /// No description provided for @driveSyncChanged.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份期间内容发生变化，请重试。'**
+  String get driveSyncChanged;
+
+  /// No description provided for @driveSyncInvalid.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份缺少文件或内容校验失败，请检查后重试。'**
+  String get driveSyncInvalid;
 }
 
 class _AppLocalizationsDelegate
