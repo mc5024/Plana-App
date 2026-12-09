@@ -28,6 +28,7 @@ OrtSession? _session;
 Future<OrtSession>? _loading;
 int _loadingGen = -1;
 int _sessionGen = 0;
+int _sessionRefs = 0;
 int _inFlight = 0;
 final List<OrtSession> _deferredClose = <OrtSession>[];
 Future<void> _runGate = Future<void>.value();
@@ -82,6 +83,19 @@ Future<void> warmUpCensorSession() async {
     await _ensureSession();
   } catch (_) {
     // 预热失败不打扰用户,真点「自动」时再报
+  }
+}
+
+/// 声明持有自动打码会话（与 [releaseCensorSession] 成对使用，防面板实例替换误杀新会话）。
+void acquireCensorSession() {
+  _sessionRefs++;
+}
+
+/// 释放一次会话引用；引用计数归零时销毁全局 ONNX 会话。
+Future<void> releaseCensorSession() async {
+  if (_sessionRefs > 0) _sessionRefs--;
+  if (_sessionRefs == 0) {
+    await disposeCensorSession();
   }
 }
 

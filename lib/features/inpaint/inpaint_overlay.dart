@@ -170,6 +170,7 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
   int _censorPreviewBlockPx = 32;
   Timer? _censorDebounce;
   bool _detecting = false; // 自动识别进行中(按钮置灰,防连点)
+  int _detectGen = 0; // 自动识别代际(切模式/清空遮罩自增,丢弃过时结果)
 
   /// 高频手势(涂抹/缩放/平移/拖框)直接触发画布重绘,不重建外层面板。
   final _canvasTick = _CanvasTick();
@@ -233,6 +234,7 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
   @override
   void initState() {
     super.initState();
+    acquireCensorSession();
     // 上次的手感。同步取值,面板一开就是对的,不会先画一帧默认值再跳。
     final p = ref.read(inpaintPrefsProvider);
     _brush = p.brush;
@@ -356,7 +358,7 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
     _prevImg?.dispose();
     _previewImg?.dispose();
     _censorPreview?.dispose();
-    unawaited(disposeCensorSession());
+    unawaited(releaseCensorSession());
     super.dispose();
   }
 
@@ -541,10 +543,12 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
 
   void _clearAll() {
     if (_grid!.isEmpty) return;
+    _detectGen++;
     _pushUndo();
     _grid!.clear();
     setState(() {
       _rev++;
+      _detecting = false;
       _maskTouched();
     });
   }
@@ -592,8 +596,10 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
       // 首次加载要解压 + 建会话 —— 进档就在后台读好,别等用户点了才开始
       unawaited(warmUpCensorSession());
     }
+    _detectGen++;
     setState(() {
       _mode = m;
+      _detecting = false;
       _resetPad();
       _slider = null;
       _viewport = Size.zero; // 强制重 fit + 居中(web 切换时重置视角同款)
@@ -992,8 +998,18 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
   ///
   /// 存完直接跳创作页:主生成按钮在那儿,留在图库等于让人自己去找。
   void _saveInto(InpaintJob job) {
-    // 存入会顶掉图生图底图:提示条上给「撤销」,整份放回存入之前
+    // 存入当前活跃画布前再次校验模型兼容性，防止编码期间切到 Anima/Krea 画布误写。
     final before = ref.read(generateProvider);
+    if (isModalModel(before.params.model)) {
+      hintSnack(
+        context,
+        context.l10n.inpaintNeedNai(
+          isKreaModel(before.params.model) ? 'Krea 2' : 'Anima',
+        ),
+        icon: Icons.block,
+      );
+      return;
+    }
     final canvasId = ref.read(canvasWorkspaceProvider).activeId;
     final canvases = ref.read(canvasWorkspaceProvider.notifier);
     ref.read(generateProvider.notifier).setInpaint(job);
@@ -1110,19 +1126,20 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
   Future<void> _autoDetect() async {
     final grid = _grid;
     final img = _img;
-    if (grid == null || img == null || _detecting) return;
+    if (grid == null || img == null || _detecting || !_censorMode) return;
+    final gen = ++_detectGen;
     setState(() => _detecting = true);
     try {
       // 直接喂**已经原生解码好**的这张位图,别再让检测层去解一遍 PNG:
       // 那是纯 Dart 解码,一张 1216×832 就要几百毫秒。
       final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
-      if (bd == null || !mounted) return;
+      if (bd == null || !mounted || !_censorMode || gen != _detectGen) return;
       final boxes = await detectCensorBoxes(
         bd.buffer.asUint8List(),
         img.width,
         img.height,
       );
-      if (!mounted) return;
+      if (!mounted || !_censorMode || gen != _detectGen) return;
       if (boxes.isEmpty) {
         hintSnack(
           context,
@@ -1142,7 +1159,7 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
       );
       if (n == 0) return;
     } catch (e) {
-      if (mounted) {
+      if (mounted && _censorMode && gen == _detectGen) {
         hintSnack(
           context,
           context.l10n.censorDetectFailed('$e'),
@@ -1150,7 +1167,7 @@ class _InpaintOverlayState extends ConsumerState<InpaintOverlay>
         );
       }
     } finally {
-      if (mounted) setState(() => _detecting = false);
+      if (mounted && gen == _detectGen) setState(() => _detecting = false);
     }
   }
 

@@ -99,6 +99,7 @@ class _ControlledGeneration extends GenerationNotifier {
     GenerateState? using,
     bool stay = false,
     void Function(String)? onJob,
+    void Function(List<String>)? onResults,
     CanvasOrigin? origin,
   }) {
     snapshots.add(using);
