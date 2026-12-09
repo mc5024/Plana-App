@@ -327,20 +327,31 @@ class GalleryStore {
 
   // ---- 写入(串行队列,互不重叠) ----
 
-  Future<void> _chain = Future.value();
+  Future<void> _chain = Zone.root.run(() => Future<void>.value());
 
   /// 写入队列与后台删除都排空(存储管理在清空后等它,再做 GC/重扫)。
   Future<void> get idle =>
       Future.wait([_chain, _searchChain, _deleting]).then((_) {});
 
   Future<void> _enqueue(Future<void> Function() job) {
-    return Zone.root.run(() {
-      final work = _chain.then((_) => job());
-      _chain = work.catchError((Object e) {
-        logd('[gallery-store] 写入失败: $e');
+    final done = Completer<void>();
+    Zone.root.run(() {
+      final prev = _chain;
+      final next = Completer<void>();
+      _chain = next.future;
+      prev.whenComplete(() async {
+        try {
+          await job();
+          next.complete();
+          done.complete();
+        } catch (e, st) {
+          logd('[gallery-store] 写入失败: $e');
+          next.complete();
+          done.completeError(e, st);
+        }
       });
-      return work;
     });
+    return done.future;
   }
 
   /// 新结果落盘:原图 + 缩略图 + 参数快照(有则)。
@@ -375,7 +386,7 @@ class GalleryStore {
   List<TrashedImage> _idxTrash = const [];
   String? _idxSelected;
   int _idxSeq = 0;
-  Future<void> _indexWrite = Future.value();
+  Future<void> _indexWrite = Zone.root.run(() => Future<void>.value());
 
   void scheduleIndex({
     required List<ResultImage> results,
@@ -447,7 +458,7 @@ class GalleryStore {
         rethrow;
       }
     });
-    _indexWrite = work.catchError((Object _) {});
+    _indexWrite = _chain;
     return work;
   }
 
@@ -628,18 +639,29 @@ class GalleryStore {
   /// 攒多了在后台并回 search.json。文件名带版本,换版本后旧日志自然作废。
   File get _searchLog => File('${_root.path}/search.v$_searchVersion.log');
 
-  Future<void> _searchChain = Future.value();
+  Future<void> _searchChain = Zone.root.run(() => Future<void>.value());
   int _searchLogLines = 0;
   int _searchBaseCount = 0;
 
   Future<void> _enqueueSearch(Future<void> Function() job) {
-    return Zone.root.run(() {
-      final work = _searchChain.then((_) => job());
-      _searchChain = work.catchError((Object e) {
-        logd('[gallery-store] 检索索引写入失败: $e');
+    final done = Completer<void>();
+    Zone.root.run(() {
+      final prev = _searchChain;
+      final next = Completer<void>();
+      _searchChain = next.future;
+      prev.whenComplete(() async {
+        try {
+          await job();
+          next.complete();
+          done.complete();
+        } catch (e, st) {
+          logd('[gallery-store] 检索索引写入失败: $e');
+          next.complete();
+          done.completeError(e, st);
+        }
       });
-      return work;
     });
+    return done.future;
   }
 
   /// 检索索引读入(后台 isolate);空/坏/**版本不对** → 空表(回填会重扫快照补齐)。

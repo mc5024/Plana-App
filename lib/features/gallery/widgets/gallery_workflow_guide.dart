@@ -1,5 +1,5 @@
 /// 图库工作流的一次性动画引导(共 2 页):
-/// 1) 生成图统一先入暂存相册,左上角可任意切换浏览相册,新图停在胶片条最左;
+/// 1) 生成图统一先入暂存相册,左下角可任意切换浏览相册,新图停在胶片条最左;
 /// 2) 上滑胶片条里的新图快速存入,存入位置自动跟随当前正在浏览的相册。
 library;
 
@@ -100,173 +100,197 @@ class _GalleryWorkflowGuideSheetState
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: scheme.outlineVariant.withValues(alpha: .7),
-                    borderRadius: BorderRadius.circular(2),
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: scheme.outlineVariant.withValues(alpha: .7),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 10, 12, 6),
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 10, 12, 6),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: context.solidFill(scheme.primaryContainer),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            l.galleryGuideBadge,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.texts.labelSmall!.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: context.onSolidFill(
+                                scheme.onPrimaryContainer,
+                              ),
+                            ),
+                          ),
                         ),
-                        decoration: BoxDecoration(
-                          color: context.solidFill(scheme.primaryContainer),
-                          borderRadius: BorderRadius.circular(20),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${_page + 1} / $_stepCount',
+                        style: mono(
+                          context,
+                          size: 12,
+                          color: scheme.onSurfaceVariant,
                         ),
-                        child: Text(
-                          l.galleryGuideBadge,
+                      ),
+                      const Spacer(),
+                      if (!isLast)
+                        TextButton(
+                          key: const ValueKey('gallery-guide-skip'),
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(0, 36),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          onPressed: _close,
+                          child: Text(l.galleryGuideSkip),
+                        )
+                      else
+                        const SizedBox(height: 36),
+                    ],
+                  ),
+                ),
+                SizedBox(
+                  height: 274,
+                  child: PageView(
+                    controller: _pager,
+                    onPageChanged: (i) => setState(() => _page = i),
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: _Step1AnimStage(active: _page == 0),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: _Step2AnimStage(active: _page == 1),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(22, 16, 22, 8),
+                  child: AnimatedSwitcher(
+                    duration: Motion.fast,
+                    child: Column(
+                      key: ValueKey(_page),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: context.texts.labelSmall!.copyWith(
+                          style: context.texts.titleMedium!.copyWith(
+                            fontSize: 17,
                             fontWeight: FontWeight.w700,
-                            color: context.onSolidFill(
-                              scheme.onPrimaryContainer,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 40),
+                          child: Text(
+                            body,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.texts.bodySmall!.copyWith(
+                              fontSize: 13,
+                              height: 1.45,
+                              color: scheme.onSurfaceVariant,
                             ),
                           ),
                         ),
-                      ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '${_page + 1} / $_stepCount',
-                      style: mono(
-                        context,
-                        size: 12,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const Spacer(),
-                    if (!isLast)
-                      TextButton(
-                        key: const ValueKey('gallery-guide-skip'),
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(0, 36),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                        ),
-                        onPressed: _close,
-                        child: Text(l.galleryGuideSkip),
-                      )
-                    else
-                      const SizedBox(height: 36),
-                  ],
+                  ),
                 ),
-              ),
-              SizedBox(
-                height: 274,
-                child: PageView(
-                  controller: _pager,
-                  onPageChanged: (i) => setState(() => _page = i),
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      child: _Step1AnimStage(active: _page == 0),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      child: _Step2AnimStage(active: _page == 1),
-                    ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(22, 16, 22, 8),
-                child: AnimatedSwitcher(
-                  duration: Motion.fast,
-                  child: Column(
-                    key: ValueKey(_page),
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(22, 8, 20, 4),
+                  child: Row(
                     children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.texts.titleMedium!.copyWith(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                        ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (var i = 0; i < _stepCount; i++)
+                            AnimatedContainer(
+                              duration: Motion.fast,
+                              curve: Motion.standard,
+                              margin: const EdgeInsets.only(right: 6),
+                              width: i == _page ? 20 : 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                color: i == _page
+                                    ? scheme.primary
+                                    : scheme.outlineVariant.withValues(
+                                        alpha: .7,
+                                      ),
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                            ),
+                        ],
                       ),
-                      const SizedBox(height: 6),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 40),
-                        child: Text(
-                          body,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.texts.bodySmall!.copyWith(
-                            fontSize: 13,
-                            height: 1.45,
-                            color: scheme.onSurfaceVariant,
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_page > 0) ...[
+                                  TextButton(
+                                    key: const ValueKey('gallery-guide-prev'),
+                                    style: TextButton.styleFrom(
+                                      minimumSize: const Size(0, 40),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                      ),
+                                    ),
+                                    onPressed: () => _goTo(_page - 1),
+                                    child: Text(l.galleryGuidePrev),
+                                  ),
+                                  const SizedBox(width: 6),
+                                ],
+                                FilledButton(
+                                  key: const ValueKey('gallery-guide-primary'),
+                                  style: FilledButton.styleFrom(
+                                    minimumSize: const Size(0, 40),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 18,
+                                    ),
+                                  ),
+                                  onPressed: isLast
+                                      ? _close
+                                      : () => _goTo(_page + 1),
+                                  child: Text(
+                                    isLast
+                                        ? l.galleryGuideDone
+                                        : l.galleryGuideNext,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ],
                   ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(22, 8, 20, 4),
-                child: Row(
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (var i = 0; i < _stepCount; i++)
-                          AnimatedContainer(
-                            duration: Motion.fast,
-                            curve: Motion.standard,
-                            margin: const EdgeInsets.only(right: 6),
-                            width: i == _page ? 20 : 6,
-                            height: 6,
-                            decoration: BoxDecoration(
-                              color: i == _page
-                                  ? scheme.primary
-                                  : scheme.outlineVariant.withValues(alpha: .7),
-                              borderRadius: BorderRadius.circular(3),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const Spacer(),
-                    if (_page > 0) ...[
-                      TextButton(
-                        key: const ValueKey('gallery-guide-prev'),
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(0, 40),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                        ),
-                        onPressed: () => _goTo(_page - 1),
-                        child: Text(l.galleryGuidePrev),
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                    FilledButton(
-                      key: const ValueKey('gallery-guide-primary'),
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 40),
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                      ),
-                      onPressed: isLast ? _close : () => _goTo(_page + 1),
-                      child: Text(
-                        isLast ? l.galleryGuideDone : l.galleryGuideNext,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
         ),
       ),
     );
@@ -422,10 +446,7 @@ class _StageFrame extends StatelessWidget {
             color: scheme.outlineVariant.withValues(alpha: .55),
           ),
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(19),
-          child: child,
-        ),
+        child: ClipRRect(borderRadius: BorderRadius.circular(19), child: child),
       ),
     );
   }
@@ -468,11 +489,7 @@ class _DemoBrowseChip extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              icon,
-              size: 15,
-              color: accent ? scheme.primary : fg,
-            ),
+            Icon(icon, size: 15, color: accent ? scheme.primary : fg),
             const SizedBox(width: 5),
             Flexible(
               child: ConstrainedBox(
@@ -702,8 +719,10 @@ class _Step1AnimStageState extends State<_Step1AnimStage>
           final landed2 = t >= 0.70;
           final strip2 = _seg(t, 0.68, 0.80);
 
-          final catchPulse =
-              (_pulse(t, 0.33) + _pulse(t, 0.69)).clamp(0.0, 1.0);
+          final catchPulse = (_pulse(t, 0.33) + _pulse(t, 0.69)).clamp(
+            0.0,
+            1.0,
+          );
           final plus1Op =
               (_seg(t, 0.33, 0.37) * (1 - _seg(t, 0.42, 0.49))) +
               (_seg(t, 0.69, 0.73) * (1 - _seg(t, 0.80, 0.88)));
@@ -1002,9 +1021,9 @@ class _Step1AnimStageState extends State<_Step1AnimStage>
                                 22 -
                                 20 * 4 * activeFly.p * (1 - activeFly.p),
                             child: Transform.scale(
-                              scale: 0.88 +
-                                  0.22 *
-                                      (1 - (activeFly.p - 0.5).abs() * 2) -
+                              scale:
+                                  0.88 +
+                                  0.22 * (1 - (activeFly.p - 0.5).abs() * 2) -
                                   0.18 * activeFly.p,
                               child: Container(
                                 width: 36,
@@ -1087,126 +1106,131 @@ class _Step1AnimStageState extends State<_Step1AnimStage>
                   },
                 ),
               ),
-                  // 底部胶片条:新图随落地出现在最左暂存托盘，与正在浏览的相册原图分开
-                  Container(
-                    height: 76,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
+              // 底部胶片条:新图随落地出现在最左暂存托盘，与正在浏览的相册原图分开
+              Container(
+                height: 76,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerLowest,
+                  border: Border(
+                    top: BorderSide(
+                      color: scheme.outlineVariant.withValues(alpha: .4),
                     ),
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerLowest,
-                      border: Border(
-                        top: BorderSide(
-                          color: scheme.outlineVariant.withValues(alpha: .4),
-                        ),
-                      ),
-                    ),
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      physics: const NeverScrollableScrollPhysics(),
-                      child: Row(
-                  children: [
-                    if (strip1 > 0.01)
-                      ClipRect(
-                        child: SizedBox(
-                          width: (72 + 52 * strip2) * strip1,
-                          height: 60,
-                          child: OverflowBox(
-                            alignment: Alignment.centerLeft,
-                            maxWidth: 132,
-                            child: Opacity(
-                              opacity: strip1,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 5,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: trayFill,
-                                      borderRadius: BorderRadius.circular(11),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (strip2 > 0.01)
-                                          ClipRect(
-                                            child: SizedBox(
-                                              width: 52 * strip2,
-                                              height: 54,
-                                              child: OverflowBox(
-                                                alignment: Alignment.centerLeft,
-                                                maxWidth: 52,
-                                                child: Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        right: 6,
+                  ),
+                ),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  physics: const NeverScrollableScrollPhysics(),
+                  child: Row(
+                    children: [
+                      if (strip1 > 0.01)
+                        ClipRect(
+                          child: SizedBox(
+                            width: (72 + 52 * strip2) * strip1,
+                            height: 60,
+                            child: OverflowBox(
+                              alignment: Alignment.centerLeft,
+                              maxWidth: 132,
+                              child: Opacity(
+                                opacity: strip1,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: trayFill,
+                                        borderRadius: BorderRadius.circular(11),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (strip2 > 0.01)
+                                            ClipRect(
+                                              child: SizedBox(
+                                                width: 52 * strip2,
+                                                height: 54,
+                                                child: OverflowBox(
+                                                  alignment:
+                                                      Alignment.centerLeft,
+                                                  maxWidth: 52,
+                                                  child: Padding(
+                                                    padding:
+                                                        const EdgeInsets.only(
+                                                          right: 6,
+                                                        ),
+                                                    child: SizedBox(
+                                                      width: 46,
+                                                      height: 54,
+                                                      child: _DemoArtwork(
+                                                        spec: _kNewArts[1],
+                                                        radius: 7,
+                                                        badge: l
+                                                            .galleryGuideNewTag,
+                                                        badgeColor:
+                                                            scheme.primary,
+                                                        badgeFg:
+                                                            scheme.onPrimary,
                                                       ),
-                                                  child: SizedBox(
-                                                    width: 46,
-                                                    height: 54,
-                                                    child: _DemoArtwork(
-                                                      spec: _kNewArts[1],
-                                                      radius: 7,
-                                                      badge:
-                                                          l.galleryGuideNewTag,
-                                                      badgeColor:
-                                                          scheme.primary,
-                                                      badgeFg: scheme.onPrimary,
                                                     ),
                                                   ),
                                                 ),
                                               ),
                                             ),
+                                          SizedBox(
+                                            width: 46,
+                                            height: 54,
+                                            child: _DemoArtwork(
+                                              spec: _kNewArts[0],
+                                              radius: 7,
+                                              badge: l.galleryGuideNewTag,
+                                              badgeColor: scheme.primary,
+                                              badgeFg: scheme.onPrimary,
+                                            ),
                                           ),
-                                        SizedBox(
-                                          width: 46,
-                                          height: 54,
-                                          child: _DemoArtwork(
-                                            spec: _kNewArts[0],
-                                            radius: 7,
-                                            badge: l.galleryGuideNewTag,
-                                            badgeColor: scheme.primary,
-                                            badgeFg: scheme.onPrimary,
-                                          ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                  const _DemoDivider(
-                                    key: ValueKey('guide-step1-divider'),
-                                  ),
-                                ],
+                                    const _DemoDivider(
+                                      key: ValueKey('guide-step1-divider'),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    for (var i = 0; i < 3; i++)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 7),
-                        child: Container(
-                          width: 48,
-                          height: 58,
-                          padding: const EdgeInsets.all(2),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: i == 0
-                                  ? scheme.primary
-                                  : Colors.transparent,
-                              width: 2,
+                      for (var i = 0; i < 3; i++)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 7),
+                          child: Container(
+                            width: 48,
+                            height: 58,
+                            padding: const EdgeInsets.all(2),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: i == 0
+                                    ? scheme.primary
+                                    : Colors.transparent,
+                                width: 2,
+                              ),
+                            ),
+                            child: _DemoArtwork(
+                              spec: _kAlbumArts[i],
+                              radius: 7,
                             ),
                           ),
-                        child: _DemoArtwork(spec: _kAlbumArts[i], radius: 7),
-                      ),
-                    ),
-                  ],
+                        ),
+                    ],
+                  ),
                 ),
-              ),
               ),
             ],
           );
@@ -1276,14 +1300,12 @@ class _Step2AnimStageState extends State<_Step2AnimStage>
           final dragP = _seg(t, 0.22, 0.50, Curves.easeInOutCubic);
           final stored = t >= 0.62;
           final dragY = stored ? 0.0 : -86.0 * dragP;
-          final bandsOp =
-              _seg(t, 0.20, 0.28) * (1 - _seg(t, 0.60, 0.66));
+          final bandsOp = _seg(t, 0.20, 0.28) * (1 - _seg(t, 0.60, 0.66));
           final storeHover = !stored && dragP >= 0.65;
           final shareHover = !stored && dragP >= 0.22 && dragP < 0.65;
           final dotOp = _seg(t, 0.10, 0.16) * (1 - _seg(t, 0.60, 0.65));
           final dotPressed = t >= 0.16 && t < 0.62;
-          final storedBadgeOp =
-              _seg(t, 0.64, 0.74) * (1 - _seg(t, 0.92, 0.98));
+          final storedBadgeOp = _seg(t, 0.64, 0.74) * (1 - _seg(t, 0.92, 0.98));
           final trayCollapse = stored ? _seg(t, 0.62, 0.72) : 0.0;
           final followOp = stored ? (1 - trayCollapse) : 1.0;
 
@@ -1359,16 +1381,20 @@ class _Step2AnimStageState extends State<_Step2AnimStage>
                                                 ),
                                         ),
                                         const SizedBox(width: 3),
-                                        Text(
-                                          l.galleryGuideFollowTag,
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w700,
-                                            color: storeHover
-                                                ? scheme.onPrimary
-                                                : context.onSolidFill(
-                                                    scheme.onPrimaryContainer,
-                                                  ),
+                                        Flexible(
+                                          child: Text(
+                                            l.galleryGuideFollowTag,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                              color: storeHover
+                                                  ? scheme.onPrimary
+                                                  : context.onSolidFill(
+                                                      scheme.onPrimaryContainer,
+                                                    ),
+                                            ),
                                           ),
                                         ),
                                       ],
@@ -1467,13 +1493,17 @@ class _Step2AnimStageState extends State<_Step2AnimStage>
                                         color: FixedSemantic.ok,
                                       ),
                                       const SizedBox(width: 6),
-                                      Text(
-                                        l.galleryGuideStoredBadge(albumName),
-                                        style: context.texts.labelLarge!
-                                            .copyWith(
-                                              fontWeight: FontWeight.w700,
-                                              color: scheme.onSurface,
-                                            ),
+                                      Flexible(
+                                        child: Text(
+                                          l.galleryGuideStoredBadge(albumName),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: context.texts.labelLarge!
+                                              .copyWith(
+                                                fontWeight: FontWeight.w700,
+                                                color: scheme.onSurface,
+                                              ),
+                                        ),
                                       ),
                                     ],
                                   ),
