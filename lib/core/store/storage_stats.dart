@@ -168,7 +168,25 @@ Future<void> clearRetiredRoleLexicon({Directory? root}) async {
   } catch (_) {}
 }
 
-/// 删除支持目录顶层遗留的本地超分模型文件（`.bin` / `.param` 及临时文件）。
+const _retiredUpscalePrefixes = ['upscayl-lite-4x', 'digital-art-4x'];
+
+bool _isRetiredUpscaleFile(String name) {
+  for (final prefix in _retiredUpscalePrefixes) {
+    if (!name.startsWith('$prefix.')) continue;
+    final rest = name.substring(prefix.length);
+    if (rest == '.bin' ||
+        rest == '.param' ||
+        rest == '.bin.tmp' ||
+        rest == '.param.tmp' ||
+        ((rest.startsWith('.bin.') || rest.startsWith('.param.')) &&
+            rest.endsWith('.tmp'))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// 删除支持目录顶层遗留的本地超分模型文件（按退役模型白名单匹配，含原子写中断残留）。
 /// 仅扫描顶层普通文件，不递归 `blobs/` 等子目录。
 Future<void> clearRetiredUpscaleModels({Directory? root}) async {
   try {
@@ -177,12 +195,7 @@ Future<void> clearRetiredUpscaleModels({Directory? root}) async {
     await for (final e in sup.list(followLinks: false)) {
       if (e is! File) continue;
       final name = _baseName(e.path);
-      if (!name.endsWith('.bin') &&
-          !name.endsWith('.param') &&
-          !name.endsWith('.bin.tmp') &&
-          !name.endsWith('.param.tmp')) {
-        continue;
-      }
+      if (!_isRetiredUpscaleFile(name)) continue;
       try {
         await e.delete();
         deleted++;

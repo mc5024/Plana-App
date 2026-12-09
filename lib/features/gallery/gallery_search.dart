@@ -9,6 +9,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:async';
 import 'dart:isolate';
 import 'dart:math' as math;
 
@@ -183,11 +184,19 @@ class GallerySearchNotifier extends Notifier<GallerySearchState> {
     if (!ref.mounted || epoch != _epoch) return;
     final loaded = await _store.readSearchIndex();
     if (!ref.mounted || epoch != _epoch) return;
-    // 已 put 的新图优先(_init 前生成的),已删条目不复活
-    final filtered = {
-      for (final e in loaded.entries)
-        if (!_removedDuringBackfill.contains(e.key)) e.key: e.value,
-    };
+    // 已 put 的新图优先(_init 前生成的),已删条目不复活;冷启清理漏写的磁盘删除在此补写
+    final removedFromDisk = <String>[];
+    final filtered = <String, GallerySearchMeta>{};
+    for (final e in loaded.entries) {
+      if (_removedDuringBackfill.contains(e.key)) {
+        removedFromDisk.add(e.key);
+      } else {
+        filtered[e.key] = e.value;
+      }
+    }
+    if (removedFromDisk.isNotEmpty) {
+      _store.appendSearchRemovals(removedFromDisk);
+    }
     state = state.copyWith(byId: {...filtered, ...state.byId});
     await _backfill(epoch);
   }
@@ -282,7 +291,7 @@ class GallerySearchNotifier extends Notifier<GallerySearchState> {
     _putDuringBackfill.clear();
     _removedDuringBackfill.clear();
     state = const GallerySearchState();
-    _store.clearSearch();
+    unawaited(_store.clearSearch().catchError((Object _) {}));
   }
 }
 

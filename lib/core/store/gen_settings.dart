@@ -63,7 +63,7 @@ class GenSettings {
   );
 
   static int _intIn(Object? v, int fallback, int min, int max) {
-    final n = (v as num?)?.toInt() ?? fallback;
+    final n = v is num ? v.toInt() : fallback;
     return n.clamp(min, max);
   }
 

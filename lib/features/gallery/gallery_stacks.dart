@@ -18,32 +18,41 @@ class GalleryItemStack {
   String get key => '${kind.name}:${lead.id}';
 }
 
-/// 按天分段的叠栈组。
+/// 按天分段的叠栈组。[leads] 与 [stacks] 一一对应且不可变，避免网格每帧重建。
 typedef GalleryStackDayGroup = ({
   String key,
   String label,
   List<GalleryItemStack> stacks,
+  List<ResultImage> leads,
 });
 
 /// 连抽聚堆允许的相邻最大时间间隔(15 分钟)。
 const kBurstWindowMs = 15 * 60 * 1000;
 
 /// 沿 [ResultImage.inpaintFrom] 向上找出 [imageId] 在 [pool] 中仍然存活的所有祖先旧版。
+/// 传入 [allById]（如含回收站条目）时可穿透已删中间节点继续上溯。
 List<ResultImage> lineageAncestorsOf(
   String imageId,
-  Iterable<ResultImage> pool,
-) {
-  final byId = {for (final r in pool) r.id: r};
-  final cur = byId[imageId];
+  Iterable<ResultImage> pool, {
+  Map<String, ResultImage>? allById,
+}) {
+  final liveById = {for (final r in pool) r.id: r};
+  final lookup = allById ?? liveById;
+  final cur = liveById[imageId] ?? lookup[imageId];
   if (cur == null) return const [];
   final out = <ResultImage>[];
   final seen = <String>{imageId};
   var parentId = cur.inpaintFrom;
   while (parentId != null && seen.add(parentId)) {
-    final p = byId[parentId];
-    if (p == null) break;
-    out.add(p);
-    parentId = p.inpaintFrom;
+    final live = liveById[parentId];
+    if (live != null) {
+      out.add(live);
+      parentId = live.inpaintFrom;
+      continue;
+    }
+    final ghost = lookup[parentId];
+    if (ghost == null) break;
+    parentId = ghost.inpaintFrom;
   }
   return out;
 }
@@ -85,16 +94,34 @@ List<GalleryItemStack> collapseGalleryStacks(
     }
   }
 
+  // 记录非当前视图祖先节点的归属下标：同时解决兄弟分支合并与外部长链 O(N²) 退化
+  final ancestorOwner = <String, int>{};
   for (var i = 0; i < items.length; i++) {
     var src = items[i].inpaintFrom;
     final seen = <String>{items[i].id};
+    final trail = <String>[];
+    var owner = i;
     while (src != null && seen.add(src)) {
       final hit = indexOf[src];
       if (hit != null) {
         union(i, hit);
+        owner = find(i);
         break;
       }
+      final prevOwner = ancestorOwner[src];
+      if (prevOwner != null) {
+        union(i, prevOwner);
+        owner = find(i);
+        break;
+      }
+      trail.add(src);
       src = lookup[src]?.inpaintFrom;
+    }
+    if (trail.isNotEmpty) {
+      final root = find(owner);
+      for (final id in trail) {
+        ancestorOwner[id] = root;
+      }
     }
   }
 
@@ -181,6 +208,13 @@ List<GalleryStackDayGroup> groupStacksByDay(
   }
   return [
     for (final e in by.entries)
-      (key: '${e.key}', label: galleryDayLabel(e.key, now), stacks: e.value),
+      (
+        key: '${e.key}',
+        label: galleryDayLabel(e.key, now),
+        stacks: e.value,
+        leads: List<ResultImage>.unmodifiable([
+          for (final s in e.value) s.lead,
+        ]),
+      ),
   ];
 }

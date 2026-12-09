@@ -261,14 +261,14 @@ class UpscaleSettings {
         (e) => e.name == j['enhanceScale'],
         orElse: () => EnhanceScale.x15,
       ),
-      strength: ((j['strength'] as num?)?.toDouble() ?? kRedrawStrength).clamp(
-        kStrengthMin,
-        kStrengthMax,
-      ),
-      noise: ((j['noise'] as num?)?.toDouble() ?? kRedrawNoise).clamp(
-        0.0,
-        kNoiseMax,
-      ),
+      strength:
+          (j['strength'] is num
+                  ? (j['strength'] as num).toDouble()
+                  : kRedrawStrength)
+              .clamp(kStrengthMin, kStrengthMax),
+      noise:
+          (j['noise'] is num ? (j['noise'] as num).toDouble() : kRedrawNoise)
+              .clamp(0.0, kNoiseMax),
     );
   }
 }

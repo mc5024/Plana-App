@@ -106,6 +106,32 @@ class GalleryStore {
     }
   }
 
+  /// 启动加载完图库与相册后调用：将已有相册/收藏归属却仍标着 staged 的历史冲突图
+  /// 归一为非暂存态，防止其从所有相册隐身且免疫清理。
+  void normalizeStagedOnBoot(Set<String> albumMemberIds) {
+    if (albumMemberIds.isEmpty) return;
+    var changed = false;
+    final fixed = <ResultImage>[
+      for (final r in initialResults)
+        if (r.staged && albumMemberIds.contains(r.id)) ...[
+          (() {
+            changed = true;
+            return r.asKept();
+          })(),
+        ] else
+          r,
+    ];
+    if (!changed) return;
+    initialResults = List.unmodifiable(fixed);
+    scheduleIndex(
+      results: initialResults,
+      trash: initialTrash,
+      selectedId: initialSelectedId,
+      seq: seq,
+    );
+    flushIndexFireAndForget();
+  }
+
   /// 索引里的一条;坏条目返回 null。
   static ResultImage? _parseItem(Object? e) {
     if (e is! Map || e['id'] is! String) return null;
@@ -116,14 +142,14 @@ class GalleryStore {
     }
     return ResultImage(
       id: id,
-      width: (e['w'] as num?)?.toInt() ?? 0,
-      height: (e['h'] as num?)?.toInt() ?? 0,
-      seed: (e['seed'] as num?)?.toInt() ?? 0,
+      width: e['w'] is num ? (e['w'] as num).toInt() : 0,
+      height: e['h'] is num ? (e['h'] as num).toInt() : 0,
+      seed: e['seed'] is num ? (e['seed'] as num).toInt() : 0,
       badge: badge,
-      createdAt: (e['t'] as num?)?.toInt() ?? 0,
+      createdAt: e['t'] is num ? (e['t'] as num).toInt() : 0,
       // 老索引没这键 → -1(不是批次产物)
-      batchIndex: (e['bi'] as num?)?.toInt() ?? -1,
-      inpaintFrom: e['from'] as String?,
+      batchIndex: e['bi'] is num ? (e['bi'] as num).toInt() : -1,
+      inpaintFrom: e['from'] is String ? e['from'] as String : null,
       saved: e['sv'] == true,
       staged: e['stg'] == true,
       hasInput: e['hasInput'] == true,
@@ -240,7 +266,11 @@ class GalleryStore {
         return m == null ? -1 : int.parse(m.group(1)!);
       }
 
-      files.sort((a, b) => numOf(a).compareTo(numOf(b))); // 还原生成先后
+      files.sort((a, b) {
+        final na = numOf(a), nb = numOf(b);
+        if (na != nb) return nb.compareTo(na);
+        return _idOf(b).compareTo(_idOf(a));
+      }); // 还原生成先后(新→旧)
       for (final f in files) {
         final id = _idOf(f);
         final (w, h) = await _imageSize(f);
@@ -267,7 +297,7 @@ class GalleryStore {
     }
     initialResults = List.unmodifiable(out);
     initialTrash = const []; // 回收站只记在索引里,重建时连同其余图一起回到列表
-    initialSelectedId = out.isEmpty ? null : out.last.id;
+    initialSelectedId = out.isEmpty ? null : out.first.id;
     // 关键一行:发号器只进不退,否则新图会覆盖盘上老图
     if (maxSeq > seq) seq = maxSeq;
     if (out.isNotEmpty) {
@@ -356,7 +386,10 @@ class GalleryStore {
     _idxSelected = selectedId;
     _idxSeq = seq;
     _idxTimer?.cancel();
-    _idxTimer = Timer(const Duration(milliseconds: 400), flushIndex);
+    _idxTimer = Timer(
+      const Duration(milliseconds: 400),
+      flushIndexFireAndForget,
+    );
   }
 
   // 盘上索引 / 选中记录对应的状态:条目没变只换了选中,就只写选中记录
@@ -366,6 +399,11 @@ class GalleryStore {
   String? _flushedSel;
 
   File get _selFile => File('${_root.path}/selected.txt');
+
+  /// 后台触发立即写索引并吞掉未监听错误（用于防抖定时、退后台与删盘前排障）。
+  void flushIndexFireAndForget() {
+    unawaited(flushIndex().catchError((Object _) {}));
+  }
 
   /// 立即写索引(前后台切换时由 AppStores.flushNow 调用)。
   Future<void> flushIndex() {
@@ -383,15 +421,32 @@ class GalleryStore {
     final selChanged = selected != _flushedSel;
     if (!itemsChanged && !selChanged) return _indexWrite;
     final text = itemsChanged ? _indexText(seq, selected, items, trash) : null;
-    _flushedItems = items;
-    _flushedTrash = trash;
-    _flushedSeq = seq;
-    _flushedSel = selected;
-    return _indexWrite = _enqueue(() async {
-      // 索引是最不能半截的一个文件:坏了会让整库看起来是空的(见 S1C-01)
-      if (text != null) await writeStringAtomic(_indexFile, text);
-      if (selChanged) await writeStringAtomic(_selFile, selected ?? '');
+    final work = _enqueue(() async {
+      try {
+        // 索引是最不能半截的一个文件:写盘成功后再推进 _flushed*，失败可重试
+        if (text != null) {
+          await writeStringAtomic(_indexFile, text);
+          _flushedItems = items;
+          _flushedTrash = trash;
+          _flushedSeq = seq;
+        }
+        if (selChanged) {
+          await writeStringAtomic(_selFile, selected ?? '');
+          _flushedSel = selected;
+        }
+      } catch (_) {
+        // 若期间无更新的 scheduleIndex 覆盖，则回填待写状态以便后续重试
+        if (_idxItems == null) {
+          _idxItems = items;
+          _idxTrash = trash;
+          _idxSelected = selected;
+          _idxSeq = seq;
+        }
+        rethrow;
+      }
     });
+    _indexWrite = work.catchError((Object _) {});
+    return work;
   }
 
   // 批量删文件走后台 isolate,不占写入队列:新图落盘不必等它删完
@@ -619,19 +674,24 @@ class GalleryStore {
   void _appendSearchLines(String text, int n) {
     _searchLogLines += n;
     final log = _searchLog;
-    _enqueueSearch(() => log.writeAsString(text, mode: FileMode.append));
+    unawaited(
+      _enqueueSearch(
+        () => log.writeAsString(text, mode: FileMode.append),
+      ).catchError((Object _) {}),
+    );
     if (_searchLogLines >= math.max(2000, _searchBaseCount)) {
-      unawaited(compactSearch());
+      unawaited(compactSearch().catchError((Object _) {}));
     }
   }
 
   /// 把日志并回 search.json(后台 isolate)。
   Future<void> compactSearch() {
-    _searchLogLines = 0;
+    final before = _searchLogLines;
     final base = _searchFile.path;
     final log = _searchLog.path;
     return _enqueueSearch(() async {
       _searchBaseCount = await _compactSearchInIsolate(base, log);
+      _searchLogLines = math.max(0, _searchLogLines - before);
     });
   }
 
@@ -774,15 +834,13 @@ _readSearch(String basePath, String logPath) {
 /// 后台 isolate:日志并回 search.json,删日志。返回并完的条数。
 int _compactSearch(String basePath, String logPath) {
   final items = _readSearch(basePath, logPath).items;
-  final tmp = File('$basePath.tmp');
-  tmp.writeAsStringSync(
+  writeStringAtomicSync(
+    File(basePath),
     jsonEncode({
       'v': GalleryStore._searchVersion,
       'items': {for (final e in items.entries) e.key: _searchItemJson(e.value)},
     }),
-    flush: true,
   );
-  tmp.renameSync(basePath);
   try {
     File(logPath).deleteSync();
   } catch (_) {}
@@ -802,7 +860,7 @@ typedef _IndexData = ({
 _IndexData? _parseIndexFile(String path) {
   final j = jsonDecode(File(path).readAsStringSync());
   if (j is! Map) return null;
-  var seq = (j['seq'] as num?)?.toInt() ?? 0;
+  var seq = j['seq'] is num ? (j['seq'] as num).toInt() : 0;
   // 索引防抖窗口内被杀时 seq 可能落后于条目 id,取最大防撞车
   void bump(String id) {
     final m = GalleryStore._seqRe.firstMatch(id);
@@ -816,7 +874,8 @@ _IndexData? _parseIndexFile(String path) {
     for (final e in j['trash'] as List) {
       if (GalleryStore._parseItem(e) case final r?) {
         bump(r.id);
-        trash.add(TrashedImage(r, ((e as Map)['dt'] as num?)?.toInt() ?? 0));
+        final dt = (e as Map)['dt'];
+        trash.add(TrashedImage(r, dt is num ? dt.toInt() : 0));
       }
     }
   }
@@ -833,7 +892,7 @@ _IndexData? _parseIndexFile(String path) {
   }
   return (
     seq: seq,
-    selectedId: j['selectedId'] as String?,
+    selectedId: j['selectedId'] is String ? j['selectedId'] as String : null,
     items: items,
     itemJson: itemJson,
     trash: trash,

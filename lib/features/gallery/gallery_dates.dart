@@ -33,6 +33,25 @@ int galleryDaysSince(int ms, DateTime now) {
   ).difference(DateTime.utc(d.year, d.month, d.day)).inDays;
 }
 
+/// 保留期是否已满（按实际经过 24h × [days] 计算）。
+/// [days] <= 0（不自动清理）或 [atMs] <= 0（时间戳缺失）时恒为 false。
+bool galleryRetentionExpired(int atMs, int days, DateTime now) {
+  if (days <= 0 || atMs <= 0) return false;
+  return now.millisecondsSinceEpoch - atMs >=
+      days * Duration.millisecondsPerDay;
+}
+
+/// 距离保留期届满还剩几天（向上取整，未满 24h 记 1 天）；
+/// [days] <= 0 或 [atMs] <= 0 返回 null，已到期返回 0。
+int? galleryDaysRemaining(int atMs, int days, DateTime now) {
+  if (days <= 0 || atMs <= 0) return null;
+  final remainMs =
+      atMs + days * Duration.millisecondsPerDay - now.millisecondsSinceEpoch;
+  if (remainMs <= 0) return 0;
+  return (remainMs + Duration.millisecondsPerDay - 1) ~/
+      Duration.millisecondsPerDay;
+}
+
 /// 缩略图右下角时刻(HH:mm)。段头已给出日期,逐张再标日期是纯重复,
 /// 标时刻才是段内的增量信息。无时间戳返回空串(不画)。
 String galleryTimeBadge(int createdAtMs) {

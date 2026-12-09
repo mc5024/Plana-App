@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,6 +6,8 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../features/assistant/application/session_repository.dart';
 import '../../features/editor/data/trans_cache_store.dart';
+import '../../features/gallery/albums/album_models.dart'
+    show allPhotosBrowseKey;
 import '../../features/gallery/gallery_store.dart';
 import '../../features/gallery/albums/album_store.dart';
 import '../../features/generate/canvas_history.dart';
@@ -31,10 +34,12 @@ class AppStores {
     this.albums,
     this.history,
     this.transCache,
-    this._root,
-  );
+    this._root, {
+    this._fallbackTemp = false,
+  });
 
   final Directory _root;
+  final bool _fallbackTemp;
 
   final BlobStore blobs;
   final WorkspaceStore workspace;
@@ -80,6 +85,7 @@ class AppStores {
   /// [rootOverride]:测试指定根目录(生产走平台 support 目录)。
   static Future<AppStores> open({Directory? rootOverride}) async {
     Directory root;
+    var fallbackTemp = false;
     if (rootOverride != null) {
       root = rootOverride;
     } else {
@@ -87,6 +93,7 @@ class AppStores {
         root = await getApplicationSupportDirectory();
       } catch (_) {
         root = Directory.systemTemp; // 拿不到目录的极端兜底:本次会话内存态可用
+        fallbackTemp = true;
       }
     }
     // 远端图缓存目录:ImageProvider 拿不到 ref,只能挂静态量,这里是唯一
@@ -118,6 +125,18 @@ class AppStores {
       assistant.load(),
       transCache.load(),
     ]);
+    // 已有相册/收藏归属但仍标着 staged 的历史冲突图在启动期归一，防止从相册隐身。
+    if (!albums.readOnly) {
+      final memberIds = {
+        for (final e in albums.data.memberships.entries)
+          if (e.value.isNotEmpty) e.key,
+      };
+      gallery.normalizeStagedOnBoot(memberIds);
+    }
+    // 存量老用户升级迁移：已有非暂存老图且未显式选过浏览相册时，默认落回「全部相册」。
+    if (!prefs.loadFailed && gallery.initialResults.any((r) => !r.staged)) {
+      _migrateLegacyBrowseAlbum(prefs);
+    }
     return AppStores._(
       blobs,
       workspace,
@@ -129,13 +148,33 @@ class AppStores {
       CanvasHistoryStore(workspace, root),
       transCache,
       root,
+      fallbackTemp: fallbackTemp,
     );
+  }
+
+  static void _migrateLegacyBrowseAlbum(PrefsStore prefs) {
+    const key = 'ui_prefs';
+    try {
+      final raw = prefs.get(key);
+      final Map<String, dynamic> map;
+      if (raw == null || raw.isEmpty) {
+        map = <String, dynamic>{};
+      } else {
+        final decoded = jsonDecode(raw);
+        if (decoded is! Map<String, dynamic>) return;
+        map = Map<String, dynamic>.of(decoded);
+      }
+      final existing = map['galleryBrowseAlbum'];
+      if (existing is String && existing.isNotEmpty) return;
+      map['galleryBrowseAlbum'] = allPhotosBrowseKey;
+      prefs.write(key: key, value: jsonEncode(map));
+    } catch (_) {}
   }
 
   /// 退后台/失焦即刻把防抖窗口里的挂起状态落盘(进程被杀不丢)。
   void flushNow() {
     workspace.flush();
-    gallery.flushIndex();
+    gallery.flushIndexFireAndForget();
     ledger.flush();
     assistant.flush();
     transCache.flush();
@@ -165,6 +204,7 @@ class AppStores {
 
   /// 启动时清理已退役的遗留文件(旧本地超分模型、旧角色库缓存)。
   Future<void> clearRetiredFiles() async {
+    if (_fallbackTemp) return;
     await clearRetiredUpscaleModels(root: _root);
     await clearRetiredRoleLexicon(root: _root);
   }

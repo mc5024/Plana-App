@@ -69,6 +69,11 @@ class GallerySessionStagedNotifier extends Notifier<Set<String>> {
     state = {...state, id};
   }
 
+  void remove(String id) {
+    if (!state.contains(id)) return;
+    state = {...state}..remove(id);
+  }
+
   void clear() {
     if (state.isEmpty) return;
     state = const {};
@@ -485,6 +490,20 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
     Set<String> targets, {
     Set<String>? sources,
   }) async {
+    final scope = _browseScopeOf(
+      state,
+      ref.read(uiPrefsProvider).galleryBrowseAlbum,
+    );
+    ({String? selectedId, bool changed}) adj = (selectedId: null, changed: false);
+    if (scope != null &&
+        scope != stagingId &&
+        sources != null &&
+        sources.contains(scope) &&
+        !targets.contains(scope)) {
+      adj = ref
+          .read(galleryProvider.notifier)
+          .previewAdjacentOnLeaving(images, albums: state, scope: scope);
+    }
     late AlbumChange change;
     await _edit((d) {
       final live = images.intersection(_live);
@@ -492,17 +511,41 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
       change = AlbumChange(d, next, live);
       return next;
     });
-    if (ref.mounted && targets.isNotEmpty) {
-      ref.read(galleryProvider.notifier).markKept(images);
+    if (!ref.mounted) return change;
+    final gallery = ref.read(galleryProvider.notifier);
+    if (targets.isNotEmpty) {
+      gallery.markKept(images);
+      ref.read(appStoresProvider).gallery.flushIndexFireAndForget();
+    }
+    if (adj.changed) {
+      gallery.select(adj.selectedId);
     }
     return change;
   }
 
   Future<void> setFavorite(String imageId, bool on) async {
     if (!_live.contains(imageId)) throw StateError(l10nNow.imageWasDeleted);
+    final scope = _browseScopeOf(
+      state,
+      ref.read(uiPrefsProvider).galleryBrowseAlbum,
+    );
+    final adj = (!on && scope == favoritesId)
+        ? ref
+              .read(galleryProvider.notifier)
+              .previewAdjacentOnLeaving(
+                {imageId},
+                albums: state,
+                scope: scope,
+              )
+        : (selectedId: null, changed: false);
     await _edit((d) => d.favorite({imageId}, on));
-    if (ref.mounted && on) {
-      ref.read(galleryProvider.notifier).markKept([imageId]);
+    if (!ref.mounted) return;
+    final gallery = ref.read(galleryProvider.notifier);
+    if (on) {
+      gallery.markKept([imageId]);
+      ref.read(appStoresProvider).gallery.flushIndexFireAndForget();
+    } else if (adj.changed) {
+      gallery.select(adj.selectedId);
     }
   }
 

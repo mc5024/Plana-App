@@ -15,7 +15,7 @@ enum ResultBadge { none, upscaled, inpaint, censored }
 extension ResultBadgeX on ResultBadge {
   /// 角标短文案;none 无角标。
   String? get label => switch (this) {
-    ResultBadge.upscaled => '4x',
+    ResultBadge.upscaled => '2x',
     ResultBadge.inpaint => l10nNow.inpaint,
     ResultBadge.censored => l10nNow.tabCensor,
     ResultBadge.none => null,
@@ -31,7 +31,7 @@ extension ResultBadgeX on ResultBadge {
   };
 }
 
-/// 回收站保留天数(按自然日算),过了就彻底删除。
+/// 回收站默认保留天数，满期后彻底删除。
 const kTrashKeepDays = 30;
 
 /// 回收站里的一张:原条目 + 移入时刻(ms epoch)。
