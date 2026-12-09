@@ -201,7 +201,7 @@ void main() {
     expect(c.read(galleryViewProvider).selectedId, ids[1]);
   });
 
-  test('落盘期间改选图片，旧结果只提示；主动跟随结果使用临时预览', () async {
+  test('落盘期间改选图片，旧结果只提示；主动跟随跨相册结果直接切到目标相册并选中', () async {
     final albums = c.read(albumsProvider.notifier);
     final a = await albums.create('A'), b = await albums.create('B');
     final gallery = c.read(galleryProvider.notifier);
@@ -222,8 +222,8 @@ void main() {
     );
     gallery.select(old.id);
     final saved = await pending;
+    expect(c.read(galleryBrowseAlbumProvider), b);
     expect(c.read(galleryViewProvider).selectedId, old.id);
-    expect(c.read(galleryResultPreviewProvider), isNull);
     expect(c.read(gallerySavedNoticeProvider)?.imageId, saved.id);
     final followed = await gallery.addResultToGallery(
       bytes: png,
@@ -232,11 +232,8 @@ void main() {
       seed: 3,
       target: GallerySaveTarget.album(a),
     );
-    expect(c.read(galleryResultPreviewProvider)?.imageId, followed.id);
-    expect(c.read(galleryBrowseAlbumProvider), b);
-    expect(c.read(galleryViewProvider).selectedId, old.id);
-    gallery.select(old.id);
-    expect(c.read(galleryResultPreviewProvider), isNull);
+    expect(c.read(galleryBrowseAlbumProvider), a);
+    expect(c.read(galleryViewProvider).selectedId, followed.id);
   });
 
   test('清空期间的旧入库不会恢复已清除的图片、图库或关系', () async {

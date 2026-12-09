@@ -9,7 +9,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/store/app_stores.dart';
-import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
 import '../generate/generation_controller.dart';
 import '../generate/widgets/common.dart' show hintSnack;
@@ -139,7 +138,7 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
     // 程序 jumpToPage 也会走这里；只校正实际页码，不回写用户选择。
     // 否则新图前插导致的页码平移会增加 selectionRevision，阻止入库后选中新图。
     if (_pageAt != i) setState(() => _pageAt = i);
-    if (_syncingPage || ref.read(galleryResultPreviewProvider) != null) return;
+    if (_syncingPage) return;
     final results = ref.read(galleryViewProvider).results;
     if (i < 0 || i >= results.length) return;
     ref.read(galleryProvider.notifier).select(results[i].id);
@@ -223,7 +222,6 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
   Future<void> _storeStaged(
     ResultImage image, {
     bool offerChangeAlbum = false,
-    bool selectAfterInScope = false,
   }) async {
     if (!_storingIds.add(image.id)) return;
     if (mounted) setState(() {});
@@ -234,12 +232,6 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
         image,
         offerChangeAlbum: offerChangeAlbum,
       );
-      if (!mounted || !selectAfterInScope) return;
-      final curScope = ref.read(galleryBrowseAlbumProvider);
-      final albums = ref.read(albumsProvider);
-      if (curScope != stagingId && albums.contains(curScope, image.id)) {
-        ref.read(galleryProvider.notifier).select(image.id);
-      }
     } finally {
       _storingIds.remove(image.id);
       if (mounted) setState(() {});
@@ -268,20 +260,9 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final history = ref.watch(galleryViewProvider);
+    final state = ref.watch(galleryViewProvider);
     final scope = ref.watch(galleryBrowseAlbumProvider);
-    final preview = ref.watch(galleryResultPreviewProvider);
-    final previewImage = preview == null
-        ? null
-        : ref
-              .watch(galleryProvider)
-              .results
-              .where((r) => r.id == preview.imageId)
-              .firstOrNull;
-    final state = previewImage == null
-        ? history
-        : GalleryState(results: [previewImage], selectedId: previewImage.id);
-    final viewKey = '${scope ?? ''}/${previewImage?.id ?? ''}';
+    final viewKey = scope ?? '';
     final changedScope = _viewKey != viewKey;
     if (changedScope) {
       _viewKey = viewKey;
@@ -343,9 +324,7 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
     // 还在读盘,盖上去的是上一张,等于把跟手的半页画面糊死,比露一格空画框糟得多。
     // 拖动时露空画框也几乎见不着 —— 邻页在上面预取过了。
     final bridge =
-        !showGen &&
-            !_userDrag &&
-            (desynced || changedScope || selBytes == null)
+        !showGen && !_userDrag && (desynced || changedScope || selBytes == null)
         ? (selBytes ?? _lastShown)
         : null;
 
@@ -470,96 +449,15 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
                 ],
               ),
             ),
-            if (previewImage != null && !showGen)
-              Material(
-                color: context.raisedFill(context.scheme.surfaceContainer),
-                child: Row(
-                  children: [
-                    IconButton(
-                      tooltip: context.l10n.backToHistory,
-                      onPressed: () => ref
-                          .read(galleryResultPreviewProvider.notifier)
-                          .clear(),
-                      icon: const Icon(Icons.close),
-                    ),
-                    Expanded(
-                      child: Text(
-                        preview!.fromSave
-                            ? (previewImage.staged
-                                  ? context.l10n.stagedNotice
-                                  : context.l10n.savedToNamed(
-                                      ref
-                                          .watch(albumsProvider)
-                                          .name(preview.target.albumId),
-                                    ))
-                            : ref
-                                  .watch(albumsProvider)
-                                  .name(preview.target.albumId),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (previewImage.staged)
-                      TextButton(
-                        onPressed: _storingIds.contains(previewImage.id)
-                            ? null
-                            : () => _storeStaged(
-                                previewImage,
-                                selectAfterInScope: true,
-                              ),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 120),
-                          child: Text(
-                            context.l10n.stageTargetLabel(
-                              ref.watch(albumsProvider).name(
-                                defaultStoreTargetOf(
-                                  ref.watch(albumsProvider),
-                                  ref.watch(galleryBrowseAlbumProvider),
-                                ),
-                              ),
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ),
-                    if (preview.fromSave)
-                      TextButton(
-                        onPressed: () {
-                          final albums = ref.read(albumsProvider);
-                          final String? target;
-                          if (!previewImage.staged) {
-                            final belong = albums.ofImage(previewImage.id);
-                            target = belong.isEmpty ? null : belong.first;
-                          } else {
-                            final raw = preview.target.albumId;
-                            target = raw == stagingId || albums.exists(raw)
-                                ? raw
-                                : stagingId;
-                          }
-                          ref
-                              .read(albumsProvider.notifier)
-                              .browse(target, keepGeneration: false);
-                          ref
-                              .read(galleryProvider.notifier)
-                              .select(preview.imageId);
-                        },
-                        child: Text(context.l10n.browseAlbums),
-                      ),
-                  ],
-                ),
-              ),
             FilmStrip(
               scopeKey: viewKey,
-              results: history.results,
-              selectedId: previewImage == null ? history.selectedId : null,
-              stagedCount: history.stagedCount,
+              results: state.results,
+              selectedId: state.selectedId,
+              stagedCount: state.stagedCount,
               showStagedSplit: scope != stagingId,
               storeTargetName: ref
                   .watch(albumsProvider)
-                  .name(
-                    defaultStoreTargetOf(ref.watch(albumsProvider), scope),
-                  ),
+                  .name(defaultStoreTargetOf(ref.watch(albumsProvider), scope)),
               onSelect: (id) {
                 // 生成中点历史图 = 解除跟随(任务继续);平时就是普通选图
                 ref.read(generationProvider.notifier).select(null);
@@ -597,7 +495,6 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
               jobs: pool.newestFirst,
               selectedJobId: pool.selectedId,
               onSelectJob: (id) {
-                ref.read(galleryResultPreviewProvider.notifier).clear();
                 ref.read(generationProvider.notifier).select(id);
               },
             ),
@@ -625,9 +522,7 @@ class _ResultPage extends ConsumerWidget {
         result.bytes ?? ref.watch(galleryImageProvider(result.id)).value;
     // 按住对比只作用在**当前这张**上:PageView 会把左右邻页也建出来,
     // 不判一下的话邻页也跟着换图(看不见,但白解码)。
-    final selected =
-        ref.watch(galleryViewProvider).selectedId == result.id ||
-        ref.watch(galleryResultPreviewProvider)?.imageId == result.id;
+    final selected = ref.watch(galleryViewProvider).selectedId == result.id;
     return _ZoomableImage(
       bytes: bytes,
       width: result.width,
@@ -817,9 +712,6 @@ class _EmptyGallery extends ConsumerWidget {
     final scope = ref.watch(galleryBrowseAlbumProvider);
     final inAlbum = scope != null;
     final isStaging = scope == stagingId;
-    final hasAny = ref.watch(
-      galleryProvider.select((s) => s.results.isNotEmpty),
-    );
     final hasTrash = ref.watch(
       galleryProvider.select((s) => s.trash.isNotEmpty),
     );
@@ -844,22 +736,21 @@ class _EmptyGallery extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 6),
-          // 空页面没有胶片条,也就没有进网格的「›」;浏览的是空相册/空暂存时
-          // 留出查看相册与切换浏览相册的入口。
+          // 空页面没有胶片条,留出切换浏览相册入口;有回收站时附带查看回收站。
           if (inAlbum)
             Wrap(
               spacing: 8,
               alignment: WrapAlignment.center,
               children: [
-                if (hasAny || hasTrash)
-                  TextButton(
-                    onPressed: () => showGalleryGrid(context),
-                    child: Text(context.l10n.browseAlbums),
-                  ),
                 TextButton(
                   onPressed: () => showGalleryBrowseAlbumPicker(context),
                   child: Text(context.l10n.chooseAlbum),
                 ),
+                if (hasTrash)
+                  TextButton(
+                    onPressed: () => showGalleryGrid(context, trash: true),
+                    child: Text(context.l10n.viewTrash),
+                  ),
               ],
             )
           else if (hasTrash)

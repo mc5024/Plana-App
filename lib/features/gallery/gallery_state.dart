@@ -176,7 +176,6 @@ class GalleryNotifier extends Notifier<GalleryState> {
 
   void select(String? id) {
     _selectionRevision++;
-    ref.read(galleryResultPreviewProvider.notifier).clear();
     if (id == state.selectedId) return;
     state = state.copyWith(selectedId: id, clearSelection: id == null);
     _persistIndex();
@@ -343,11 +342,14 @@ class GalleryNotifier extends Notifier<GalleryState> {
     if (select &&
         revision == _selectionRevision &&
         (canSelect?.call() ?? true)) {
-      if (inScope) {
-        this.select(r.id);
-      } else {
-        ref.read(galleryResultPreviewProvider.notifier).show(r.id, actual);
+      if (!inScope) {
+        try {
+          ref
+              .read(albumsProvider.notifier)
+              .browse(actual.albumId, keepGeneration: false);
+        } catch (_) {}
       }
+      this.select(r.id);
     } else if (notify && !inScope) {
       ref.read(gallerySavedNoticeProvider.notifier).show(r.id, actual);
     }
@@ -489,14 +491,6 @@ class GalleryNotifier extends Notifier<GalleryState> {
         }
       }),
     );
-    _clearPreview(ids);
-  }
-
-  void _clearPreview(List<String> ids) {
-    final preview = ref.read(galleryResultPreviewProvider);
-    if (preview != null && ids.contains(preview.imageId)) {
-      ref.read(galleryResultPreviewProvider.notifier).clear();
-    }
   }
 
   /// 删除单张或多张图片:移进回收站,文件与相册归属都留着,恢复时原样回来。
@@ -524,7 +518,6 @@ class GalleryNotifier extends Notifier<GalleryState> {
         ...state.trash,
       ],
     );
-    _clearPreview(ids);
     _persistIndex();
   }
 

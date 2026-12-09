@@ -196,12 +196,7 @@ class GalleryResultPreview {
   final bool fromSave;
 }
 
-final galleryResultPreviewProvider =
-    NotifierProvider<GalleryResultPreviewNotifier, GalleryResultPreview?>(
-      GalleryResultPreviewNotifier.new,
-    );
-
-/// 后台结果的轻提示；点击查看才打开临时预览，不自动切库。
+/// 后台结果的轻提示；点击查看后切到目标相册并选中该图。
 final gallerySavedNoticeProvider =
     NotifierProvider<GalleryResultPreviewNotifier, GalleryResultPreview?>(
       GalleryResultPreviewNotifier.new,
@@ -436,7 +431,6 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
     final pref = _browsePrefOf(id);
     if (old == id && raw == pref) {
       if (!keepGeneration) ref.read(generationProvider.notifier).select(null);
-      ref.read(galleryResultPreviewProvider.notifier).clear();
       return;
     }
     final all = ref.read(galleryProvider);
@@ -460,7 +454,6 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
         ? candidate
         : newOwn.firstOrNull?.id;
     if (!keepGeneration) ref.read(generationProvider.notifier).select(null);
-    ref.read(galleryResultPreviewProvider.notifier).clear();
     // 切换浏览相册后归零本次会话暂存列表,新相册干净呈现自身图片
     ref.read(gallerySessionStagedProvider.notifier).clear();
     ref
@@ -494,7 +487,10 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
       state,
       ref.read(uiPrefsProvider).galleryBrowseAlbum,
     );
-    ({String? selectedId, bool changed}) adj = (selectedId: null, changed: false);
+    ({String? selectedId, bool changed}) adj = (
+      selectedId: null,
+      changed: false,
+    );
     if (scope != null &&
         scope != stagingId &&
         sources != null &&
@@ -531,11 +527,7 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
     final adj = (!on && scope == favoritesId)
         ? ref
               .read(galleryProvider.notifier)
-              .previewAdjacentOnLeaving(
-                {imageId},
-                albums: state,
-                scope: scope,
-              )
+              .previewAdjacentOnLeaving({imageId}, albums: state, scope: scope)
         : (selectedId: null, changed: false);
     await _edit((d) => d.favorite({imageId}, on));
     if (!ref.mounted) return;
@@ -561,7 +553,6 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
     if (!ref.mounted) return;
     _lastSelected.clear();
     ref.read(gallerySessionStagedProvider.notifier).clear();
-    ref.read(galleryResultPreviewProvider.notifier).clear();
     ref
         .read(uiPrefsProvider.notifier)
         .patch(

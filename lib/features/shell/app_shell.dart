@@ -80,8 +80,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     ref.listenManual(authModeProvider, (_, _) => _syncBotSocket());
     ref.listenManual(botSessionProvider, (_, _) => _syncBotSocket());
     ref.listenManual(backendBaseProvider, (_, _) => _syncBotSocket());
-    final naiStatus = ref.read(naiStatusProvider.notifier)
-      ..setForeground(true);
+    final naiStatus = ref.read(naiStatusProvider.notifier)..setForeground(true);
     _life = AppLifecycleListener(
       onResume: () {
         BotSocket.instance.setForeground(true);
@@ -336,9 +335,12 @@ class _AppShellState extends ConsumerState<AppShell> {
               ? next.target
               : const GallerySaveTarget.all();
           ref.read(generationProvider.notifier).select(null);
-          ref
-              .read(galleryResultPreviewProvider.notifier)
-              .show(next.imageId, target);
+          try {
+            ref
+                .read(albumsProvider.notifier)
+                .browse(target.albumId, keepGeneration: false);
+          } catch (_) {}
+          ref.read(galleryProvider.notifier).select(next.imageId);
           ref.read(shellIndexProvider.notifier).select(kTabGallery);
         },
       );
@@ -433,7 +435,10 @@ class _AppShellState extends ConsumerState<AppShell> {
               label: context.l10n.tabInspiration,
             ),
             NavigationDestination(
-              icon: const _NavIcon(Icons.person_outline, Symbols.person_rounded),
+              icon: const _NavIcon(
+                Icons.person_outline,
+                Symbols.person_rounded,
+              ),
               selectedIcon: const _NavIcon(
                 Icons.person,
                 Symbols.person_rounded,

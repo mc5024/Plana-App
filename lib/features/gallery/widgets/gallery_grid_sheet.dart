@@ -400,26 +400,19 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
     _setAlbumHome(false);
   }
 
-  /// 选定单张回填画布并关掉相册页;不切换图库页的浏览相册范围:
-  /// 在当前浏览相册内直接选中,否则以临时预览展示。
+  /// 选定单张回填画布并关掉相册页;不在当前浏览相册时直接切换到当前查看的这本相册。
   void _selectAndClose(String imageId) {
     ref.read(generationProvider.notifier).select(null);
-    final inCurrent = ref
-        .read(galleryViewProvider)
-        .results
-        .any((r) => r.id == imageId);
-    if (inCurrent) {
-      ref.read(galleryProvider.notifier).select(imageId);
-    } else {
-      final target = switch (_activeAlbumId) {
-        stagingId => const GallerySaveTarget.staging(),
-        null => const GallerySaveTarget.all(),
-        final id => GallerySaveTarget.album(id),
-      };
-      ref
-          .read(galleryResultPreviewProvider.notifier)
-          .show(imageId, target, fromSave: false);
+    final scope = ref.read(galleryBrowseAlbumProvider);
+    final targetScope = _activeAlbumId;
+    if (targetScope != trashId && targetScope != scope) {
+      try {
+        ref
+            .read(albumsProvider.notifier)
+            .browse(targetScope, keepGeneration: false);
+      } catch (_) {}
     }
+    ref.read(galleryProvider.notifier).select(imageId);
     Navigator.of(context).pop();
   }
 
