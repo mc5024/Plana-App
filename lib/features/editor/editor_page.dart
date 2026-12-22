@@ -542,9 +542,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
         _query = word;
         _loading = true;
       });
-      var res = await ref.read(tagCompletionProvider).query(word);
-      // 实体建议关闭:只留标签行(引擎缓存不区分设置,出口过滤)
-      if (!_settings.entitySuggest) res = SuggestResult(tags: res.tags);
+      final res = await ref.read(tagCompletionProvider).query(word);
       // 被后续输入/移光标取代,或光标已移出该词 → 丢弃这次结果
       if (!mounted || gen != _queryGen || _queryWord() != word) return;
       setState(() {
@@ -1453,10 +1451,6 @@ class _EditorPageState extends ConsumerState<EditorPage>
         if (p.showTranslation != next.showTranslation) {
           _controller.showTrans = next.showTranslation;
           _refreshAnnotations();
-        }
-        // 实体建议切换:正在显示的补全就地重查(结果有缓存,秒回)
-        if (p.entitySuggest != next.entitySuggest && _query.isNotEmpty) {
-          _scheduleQuery();
         }
       },
     );

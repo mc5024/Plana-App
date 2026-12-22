@@ -555,8 +555,6 @@
   "settingCompletion": "补全",
   "enableCompletion": "启用补全提示",
   "enableCompletionDesc": "输入时在底部给出标签补全建议",
-  "entitySuggestions": "实体建议",
-  "entitySuggestionsDesc": "补全中包含角色 / 作品",
   "autoComma": "选词自动补逗号",
   "autoCommaDesc": "选中补全后自动加「, 」,方便连打下一枚",
   "settingTagBar": "词条栏",

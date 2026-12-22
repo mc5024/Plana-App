@@ -13,7 +13,6 @@ class EditorSettings {
     this.enableCompletion = true,
     this.enableTagPanel = true,
     this.autoComma = true,
-    this.entitySuggest = true,
     this.weightStep = 0.1,
     this.fontSize = 16,
     this.chipFontSize = 16,
@@ -52,9 +51,6 @@ class EditorSettings {
   /// 选中补全后自动在词尾补「, 」以便连打下一枚。
   final bool autoComma;
 
-  /// 补全结果里是否出现实体建议(画师 / 角色 / OC / 作品),关=只留标签。
-  final bool entitySuggest;
-
   /// 词条栏 +/− 每步的数值调整量,见 [weightStepMin] / [weightStepMax]。
   final double weightStep;
 
@@ -80,7 +76,6 @@ class EditorSettings {
     bool? enableCompletion,
     bool? enableTagPanel,
     bool? autoComma,
-    bool? entitySuggest,
     double? weightStep,
     double? fontSize,
     double? chipFontSize,
@@ -92,7 +87,6 @@ class EditorSettings {
     enableCompletion: enableCompletion ?? this.enableCompletion,
     enableTagPanel: enableTagPanel ?? this.enableTagPanel,
     autoComma: autoComma ?? this.autoComma,
-    entitySuggest: entitySuggest ?? this.entitySuggest,
     weightStep: weightStep ?? this.weightStep,
     fontSize: fontSize ?? this.fontSize,
     chipFontSize: chipFontSize ?? this.chipFontSize,
@@ -113,7 +107,6 @@ class EditorSettings {
     enableCompletion: j['enableCompletion'] as bool? ?? true,
     enableTagPanel: j['enableTagPanel'] as bool? ?? true,
     autoComma: j['autoComma'] as bool? ?? true,
-    entitySuggest: j['entitySuggest'] as bool? ?? true,
     weightStep: _range(
       (j['weightStep'] as num?)?.toDouble(),
       weightStepMin,
@@ -143,7 +136,6 @@ class EditorSettings {
     'enableCompletion': enableCompletion,
     'enableTagPanel': enableTagPanel,
     'autoComma': autoComma,
-    'entitySuggest': entitySuggest,
     'weightStep': weightStep,
     'fontSize': fontSize,
     'chipFontSize': chipFontSize,
@@ -159,7 +151,6 @@ class EditorSettings {
       other.enableCompletion == enableCompletion &&
       other.enableTagPanel == enableTagPanel &&
       other.autoComma == autoComma &&
-      other.entitySuggest == entitySuggest &&
       other.weightStep == weightStep &&
       other.fontSize == fontSize &&
       other.chipFontSize == chipFontSize &&
@@ -173,7 +164,6 @@ class EditorSettings {
     enableCompletion,
     enableTagPanel,
     autoComma,
-    entitySuggest,
     weightStep,
     fontSize,
     chipFontSize,

@@ -2794,18 +2794,6 @@ abstract class AppLocalizations {
   /// **'输入时在底部给出标签补全建议'**
   String get enableCompletionDesc;
 
-  /// No description provided for @entitySuggestions.
-  ///
-  /// In zh, this message translates to:
-  /// **'实体建议'**
-  String get entitySuggestions;
-
-  /// No description provided for @entitySuggestionsDesc.
-  ///
-  /// In zh, this message translates to:
-  /// **'补全中包含角色 / 作品'**
-  String get entitySuggestionsDesc;
-
   /// No description provided for @autoComma.
   ///
   /// In zh, this message translates to:

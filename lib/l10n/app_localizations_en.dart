@@ -1636,13 +1636,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get enableCompletionDesc => 'Suggest tags at the bottom while typing';
 
   @override
-  String get entitySuggestions => 'Entity Suggestions';
-
-  @override
-  String get entitySuggestionsDesc =>
-      'Include characters / works in suggestions';
-
-  @override
   String get autoComma => 'Auto Comma';
 
   @override

@@ -1535,12 +1535,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get enableCompletionDesc => '输入时在底部给出标签补全建议';
 
   @override
-  String get entitySuggestions => '实体建议';
-
-  @override
-  String get entitySuggestionsDesc => '补全中包含角色 / 作品';
-
-  @override
   String get autoComma => '选词自动补逗号';
 
   @override

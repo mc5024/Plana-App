@@ -466,8 +466,6 @@
   "settingCompletion": "Autocomplete",
   "enableCompletion": "Autocomplete Suggestions",
   "enableCompletionDesc": "Suggest tags at the bottom while typing",
-  "entitySuggestions": "Entity Suggestions",
-  "entitySuggestionsDesc": "Include characters / works in suggestions",
   "autoComma": "Auto Comma",
   "autoCommaDesc": "Add “, ” after picking a suggestion, ready for the next tag",
   "settingTagBar": "Tag Bar",

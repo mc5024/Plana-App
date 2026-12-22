@@ -7,7 +7,7 @@ import '../editor_settings.dart';
 import '../../../l10n/l10n.dart';
 
 /// 编辑器设置弹层:行为开关 + 档位选择 + 加减调节,改动即时生效并持久化。
-/// 按模块分组;子项跟随所属功能开关置灰(补全关了实体/逗号无意义)。
+/// 按模块分组;子项跟随所属功能开关置灰(补全关了自动补逗号无意义)。
 class EditorSettingsSheet extends ConsumerWidget {
   const EditorSettingsSheet({super.key});
 
@@ -147,15 +147,6 @@ class EditorSettingsSheet extends ConsumerWidget {
                       onChanged: (v) => notifier.patch(
                         (c) => c.copyWith(enableCompletion: v),
                       ),
-                    ),
-                    SettingRow(
-                      icon: Icons.category_outlined,
-                      title: context.l10n.entitySuggestions,
-                      desc: context.l10n.entitySuggestionsDesc,
-                      value: s.entitySuggest,
-                      enabled: s.enableCompletion,
-                      onChanged: (v) =>
-                          notifier.patch((c) => c.copyWith(entitySuggest: v)),
                     ),
                     SettingRow(
                       icon: Icons.auto_fix_high,
