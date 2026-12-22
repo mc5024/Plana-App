@@ -1189,6 +1189,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get importNewSection => 'New Section';
 
   @override
+  String get importAppendEnd => 'Append';
+
+  @override
   String get importAppend => 'Append';
 
   @override
@@ -2640,6 +2643,19 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get streamingGen => 'Streaming Preview';
+
+  @override
+  String get promptSections => 'Prompt Sections';
+
+  @override
+  String get disablePromptSectionsQ => 'Disable prompt sections?';
+
+  @override
+  String get disablePromptSectionsBody =>
+      'Canvases with sections will be merged into the main prompt in order. Tags from disabled sections will remain disabled.';
+
+  @override
+  String get turnOff => 'Disable';
 
   @override
   String get keepImageFormat => 'Keep Image Format';

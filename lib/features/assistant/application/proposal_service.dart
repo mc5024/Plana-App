@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/store/gen_settings.dart' show promptSectionsEnabledProvider;
 import '../../editor/editor_models.dart' show outputOf;
 import '../../generate/agent_chars.dart';
 import '../../generate/canvas_state.dart';
@@ -13,7 +14,11 @@ import '../../generate/generation_controller.dart'
     show GenOutcome, generationProvider;
 import '../../generate/models.dart' show GenerateState;
 import '../../generate/prompt_sections.dart'
-    show SectionImport, importPromptsInto, joinSections;
+    show
+        SectionImport,
+        flattenSectionsValues,
+        importPromptsInto,
+        joinSections;
 import '../../inspiration/tag_models.dart';
 import '../assistant_settings.dart';
 import '../domain/conversation.dart';
@@ -167,6 +172,10 @@ class ProposalService {
 
   final Ref ref;
 
+  SectionImport get _importMode => ref.read(promptSectionsEnabledProvider)
+      ? assistantSettingsOf(ref).importTo
+      : SectionImport.clear;
+
   /// 当前画布上助手会动的那几样。
   PromptSnapshot snapshot() {
     final g = ref.read(generateProvider);
@@ -213,7 +222,7 @@ class ProposalService {
     final sent = proposalSendState(
       base,
       r,
-      assistantSettingsOf(ref).importTo,
+      _importMode,
       newId: () => 'preview${seq++}',
     );
     final mods =
@@ -251,11 +260,7 @@ class ProposalService {
     if (target == w.activeId) {
       final before = snapshot();
       final gen = ref.read(generateProvider.notifier);
-      gen.importPrompts(
-        r.positive,
-        r.negative,
-        assistantSettingsOf(ref).importTo,
-      );
+      gen.importPrompts(r.positive, r.negative, _importMode);
       final placed = gen.applyAgentCharacters([
         for (final c in r.characters)
           (
@@ -284,7 +289,7 @@ class ProposalService {
       canvasState,
       r.positive,
       r.negative,
-      assistantSettingsOf(ref).importTo,
+      _importMode,
       newId: nextId,
     );
     final built = buildAgentCharacters(
@@ -330,36 +335,68 @@ class ProposalService {
   void revert(AssistantChange c) {
     final target = c.canvasId;
     final w = ref.read(canvasWorkspaceProvider);
+    final b = c.before;
+    final sectionsEnabled = ref.read(promptSectionsEnabledProvider);
+    final flat = !sectionsEnabled && (b.sections?.isNotEmpty ?? false)
+        ? flattenSectionsValues(
+            prompt: b.positive,
+            promptRaw: b.promptRaw ?? '',
+            negativePrompt: b.negative,
+            negativePromptRaw: b.negativePromptRaw ?? '',
+            sections: b.sections!,
+          )
+        : null;
     if (target == null || target == w.activeId) {
       final gen = ref.read(generateProvider.notifier);
-      gen.setPrompts(
-        positive: c.before.positive,
-        negative: c.before.negative,
-        positiveRaw: c.before.promptRaw,
-        negativeRaw: c.before.negativePromptRaw,
-      );
-      if (c.before.sections != null) gen.replaceSections(c.before.sections!);
-      gen.replaceCharacters(c.before.characters);
-      gen.setUseCoords(c.before.useCoords);
+      if (flat != null) {
+        gen.setPrompts(
+          positive: flat.prompt,
+          negative: flat.negativePrompt,
+          positiveRaw: flat.promptRaw,
+          negativeRaw: flat.negativePromptRaw,
+        );
+        gen.replaceSections(const []);
+      } else {
+        gen.setPrompts(
+          positive: b.positive,
+          negative: b.negative,
+          positiveRaw: b.promptRaw,
+          negativeRaw: b.negativePromptRaw,
+        );
+        if (b.sections != null) gen.replaceSections(b.sections!);
+      }
+      gen.replaceCharacters(b.characters);
+      gen.setUseCoords(b.useCoords);
     } else if (w.find(target) != null) {
-      final b = c.before;
       ref
           .read(canvasWorkspaceProvider.notifier)
           .updatePrompts(
             target,
-            (p) => p.copyWith(
-              prompt: b.positive,
-              promptRaw:
-                  b.promptRaw ??
-                  (b.positive == p.prompt ? p.promptRaw : ''),
-              negativePrompt: b.negative,
-              negativePromptRaw:
-                  b.negativePromptRaw ??
-                  (b.negative == p.negativePrompt ? p.negativePromptRaw : ''),
-              sections: b.sections == null ? null : List.of(b.sections!),
-              characters: List.of(b.characters),
-              useCoords: b.useCoords,
-            ),
+            (p) => flat != null
+                ? p.copyWith(
+                    prompt: flat.prompt,
+                    promptRaw: flat.promptRaw,
+                    negativePrompt: flat.negativePrompt,
+                    negativePromptRaw: flat.negativePromptRaw,
+                    sections: const [],
+                    characters: List.of(b.characters),
+                    useCoords: b.useCoords,
+                  )
+                : p.copyWith(
+                    prompt: b.positive,
+                    promptRaw:
+                        b.promptRaw ??
+                        (b.positive == p.prompt ? p.promptRaw : ''),
+                    negativePrompt: b.negative,
+                    negativePromptRaw:
+                        b.negativePromptRaw ??
+                        (b.negative == p.negativePrompt
+                            ? p.negativePromptRaw
+                            : ''),
+                    sections: b.sections == null ? null : List.of(b.sections!),
+                    characters: List.of(b.characters),
+                    useCoords: b.useCoords,
+                  ),
           );
     }
   }

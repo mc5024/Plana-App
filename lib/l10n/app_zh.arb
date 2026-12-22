@@ -405,6 +405,7 @@
   "addedCharRef": "已加入角色参考",
   "importReplace": "完全覆盖",
   "importNewSection": "新建分区",
+  "importAppendEnd": "追加到末尾",
   "importAppend": "额外添加",
   "noParamsUseAsRef": "未在这张图里找到生成参数,仍可把它用作参考。",
   "useImageAs": "把这张图用作",
@@ -879,6 +880,10 @@
 
   "genNotify": "生成通知",
   "streamingGen": "流式生成",
+  "promptSections": "分区提示词",
+  "disablePromptSectionsQ": "关闭分区提示词?",
+  "disablePromptSectionsBody": "已有分区的画布将按顺序合并为主提示词,停用分区的标签保留为禁用状态。",
+  "turnOff": "关闭",
   "keepImageFormat": "保持图片格式",
   "autoRetry": "限流后自动重试",
   "retryDelay": "重试间隔",

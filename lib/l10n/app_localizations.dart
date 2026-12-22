@@ -2044,6 +2044,12 @@ abstract class AppLocalizations {
   /// **'新建分区'**
   String get importNewSection;
 
+  /// No description provided for @importAppendEnd.
+  ///
+  /// In zh, this message translates to:
+  /// **'追加到末尾'**
+  String get importAppendEnd;
+
   /// No description provided for @importAppend.
   ///
   /// In zh, this message translates to:
@@ -4383,6 +4389,30 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'流式生成'**
   String get streamingGen;
+
+  /// No description provided for @promptSections.
+  ///
+  /// In zh, this message translates to:
+  /// **'分区提示词'**
+  String get promptSections;
+
+  /// No description provided for @disablePromptSectionsQ.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭分区提示词?'**
+  String get disablePromptSectionsQ;
+
+  /// No description provided for @disablePromptSectionsBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'已有分区的画布将按顺序合并为主提示词,停用分区的标签保留为禁用状态。'**
+  String get disablePromptSectionsBody;
+
+  /// No description provided for @turnOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭'**
+  String get turnOff;
 
   /// No description provided for @keepImageFormat.
   ///

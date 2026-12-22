@@ -3,10 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/store/gen_settings.dart' show promptSectionsEnabledProvider;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/util/nai_tokenizer.dart';
 import '../../generate/generate_state.dart';
-import '../../generate/models.dart' show tokenLimitOf;
+import '../../generate/models.dart' show PromptSection, tokenLimitOf;
 import '../../generate/prompt_presets.dart';
 import '../../generate/prompt_sections.dart' show mainEnabled, sectionTexts;
 import '../editor_models.dart' show outputOf;
@@ -99,8 +100,13 @@ class _EditorTopBarState extends ConsumerState<EditorTopBar> {
     final countedChars = gen == null
         ? null
         : ref.watch(countedCharactersProvider);
+    final sectionsEnabled = ref.watch(promptSectionsEnabledProvider);
+    final activeSections = sectionsEnabled && gen != null
+        ? gen.sections
+        : const <PromptSection>[];
     // 主体的正向停用了就不算(负面那侧一直算,同出图)
-    final mainOn = gen == null || !activePositive || mainEnabled(gen.sections);
+    final mainOn =
+        gen == null || !activePositive || mainEnabled(activeSections);
     final parts = gen == null
         ? const <String>[]
         : [
@@ -108,7 +114,7 @@ class _EditorTopBarState extends ConsumerState<EditorTopBar> {
             if (widget.sectionId != null && mainOn)
               activePositive ? gen.prompt : gen.negative,
             ...sectionTexts(
-              gen.sections,
+              activeSections,
               positive: activePositive,
               except: widget.sectionId,
             ),
@@ -127,6 +133,7 @@ class _EditorTopBarState extends ConsumerState<EditorTopBar> {
       presetSide,
       gen,
       countedChars,
+      sectionsEnabled,
       widget.character,
       widget.sectionId,
     );

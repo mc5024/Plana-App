@@ -7,7 +7,9 @@ import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/param_input.dart';
 import '../gallery/save_settings.dart';
+import '../generate/canvas_state.dart';
 import '../generate/gen_modules.dart';
+import '../generate/widgets/common.dart' show confirmDialog;
 import 'widgets/settings_ui.dart';
 import '../../l10n/l10n.dart';
 
@@ -43,6 +45,17 @@ class GenSettingsPage extends ConsumerWidget {
                 onChanged: (v) => patch((x) => x.copyWith(streamGen: v)),
                 title: Text(
                   context.l10n.streamingGen,
+                  style: context.texts.bodyMedium!.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                contentPadding: const EdgeInsets.fromLTRB(16, 2, 10, 2),
+              ),
+              SwitchListTile(
+                value: s.promptSections,
+                onChanged: (v) => _togglePromptSections(context, ref, v),
+                title: Text(
+                  context.l10n.promptSections,
                   style: context.texts.bodyMedium!.copyWith(
                     fontWeight: FontWeight.w600,
                   ),
@@ -120,6 +133,34 @@ class GenSettingsPage extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _togglePromptSections(
+    BuildContext context,
+    WidgetRef ref,
+    bool enabled,
+  ) async {
+    if (enabled) {
+      await ref
+          .read(genSettingsProvider.notifier)
+          .patch((x) => x.copyWith(promptSections: true));
+      return;
+    }
+    final canvases = ref.read(canvasWorkspaceProvider.notifier);
+    if (canvases.hasAnySections) {
+      final ok = await confirmDialog(
+        context,
+        title: context.l10n.disablePromptSectionsQ,
+        message: context.l10n.disablePromptSectionsBody,
+        confirmLabel: context.l10n.turnOff,
+        danger: false,
+      );
+      if (!ok || !context.mounted) return;
+      canvases.flattenAllSections();
+    }
+    await ref
+        .read(genSettingsProvider.notifier)
+        .patch((x) => x.copyWith(promptSections: false));
   }
 }
 

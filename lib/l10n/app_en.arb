@@ -339,6 +339,7 @@
   "addedCharRef": "Added to Precise Reference",
   "importReplace": "Replace",
   "importNewSection": "New Section",
+  "importAppendEnd": "Append",
   "importAppend": "Append",
   "noParamsUseAsRef": "No generation settings found in this image; you can still use it as a reference.",
   "useImageAs": "Use this image as",
@@ -736,6 +737,10 @@
 
   "genNotify": "Generation Notifications",
   "streamingGen": "Streaming Preview",
+  "promptSections": "Prompt Sections",
+  "disablePromptSectionsQ": "Disable prompt sections?",
+  "disablePromptSectionsBody": "Canvases with sections will be merged into the main prompt in order. Tags from disabled sections will remain disabled.",
+  "turnOff": "Disable",
   "keepImageFormat": "Keep Image Format",
   "autoRetry": "Auto-retry When Rate Limited",
   "retryDelay": "Retry Delay",

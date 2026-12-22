@@ -1114,6 +1114,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get importNewSection => '新建分区';
 
   @override
+  String get importAppendEnd => '追加到末尾';
+
+  @override
   String get importAppend => '额外添加';
 
   @override
@@ -2436,6 +2439,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get streamingGen => '流式生成';
+
+  @override
+  String get promptSections => '分区提示词';
+
+  @override
+  String get disablePromptSectionsQ => '关闭分区提示词?';
+
+  @override
+  String get disablePromptSectionsBody => '已有分区的画布将按顺序合并为主提示词,停用分区的标签保留为禁用状态。';
+
+  @override
+  String get turnOff => '关闭';
 
   @override
   String get keepImageFormat => '保持图片格式';

@@ -632,3 +632,104 @@ List<PromptSection> withEntrySections(
   }
   return normalizeSections(out);
 }
+
+/// 把主提示词与全部分区按行序合并为单一主提示词:启用分区保留原草稿,
+/// 停用分区(含停用的主体正向)的标签标为禁用;主体的负面始终保持启用。
+({
+  String prompt,
+  String promptRaw,
+  String negativePrompt,
+  String negativePromptRaw,
+})
+flattenSectionsValues({
+  required String prompt,
+  required String promptRaw,
+  required String negativePrompt,
+  required String negativePromptRaw,
+  required List<PromptSection> sections,
+}) {
+  if (sections.isEmpty) {
+    return (
+      prompt: prompt,
+      promptRaw: promptRaw,
+      negativePrompt: negativePrompt,
+      negativePromptRaw: negativePromptRaw,
+    );
+  }
+  final rows = _withMain(sections);
+  String side(PromptSection x, {required bool positive}) {
+    final d = x.isMain
+        ? (positive
+              ? pickEditorText(promptRaw, prompt)
+              : pickEditorText(negativePromptRaw, negativePrompt))
+        : (positive
+              ? pickEditorText(x.positiveRaw, x.positive)
+              : pickEditorText(x.negativeRaw, x.negative));
+    if (d.trim().isEmpty) return '';
+    return _on(x, positive: positive) ? d : disableAllTags(d);
+  }
+
+  String join(Iterable<String> parts) =>
+      parts.map(_clean).where((p) => p.isNotEmpty).join(', ');
+  final pDraft = join([for (final x in rows) side(x, positive: true)]);
+  final nDraft = join([for (final x in rows) side(x, positive: false)]);
+  final p = outputOf(pDraft);
+  final n = outputOf(nDraft);
+  return (
+    prompt: p,
+    promptRaw: draftOf(pDraft, p),
+    negativePrompt: n,
+    negativePromptRaw: draftOf(nDraft, n),
+  );
+}
+
+/// 把 [s] 的全部分区合并回主提示词并清空分区列表。
+GenerateState flattenSectionsIn(GenerateState s) {
+  if (s.sections.isEmpty) return s;
+  final flat = flattenSectionsValues(
+    prompt: s.prompt,
+    promptRaw: s.promptRaw,
+    negativePrompt: s.negativePrompt,
+    negativePromptRaw: s.negativePromptRaw,
+    sections: s.sections,
+  );
+  return s.copyWith(
+    prompt: flat.prompt,
+    promptRaw: flat.promptRaw,
+    negativePrompt: flat.negativePrompt,
+    negativePromptRaw: flat.negativePromptRaw,
+    sections: const [],
+  );
+}
+
+/// 原样追加一段词到主提示词末尾(不去重,保留既有禁用词)。
+({String text, String raw}) appendPromptText(
+  String current,
+  String currentRaw,
+  String addition,
+) {
+  final add = _clean(addition);
+  if (add.isEmpty) return (text: current, raw: currentRaw);
+  final base = _clean(pickEditorText(currentRaw, current));
+  final draft = base.isEmpty ? add : '$base, $add';
+  final out = outputOf(draft);
+  return (text: out, raw: draftOf(draft, out));
+}
+
+/// 灵感库 / 法典条目追加到主提示词草稿末尾(不建分区):
+/// 按定稿词集判重,整条正向已全覆盖则跳过;保留原有禁用词与条目内的禁用写法。
+String appendTagPositives(String draft, Iterable<TagEntry> entries) {
+  final have = tokenizeSet(outputOf(draft));
+  final added = <String>[];
+  for (final e in entries) {
+    final raw = _clean(e.positive);
+    if (raw.isEmpty) continue;
+    final toks = tokenizeSet(outputOf(raw));
+    if (toks.isNotEmpty && have.containsAll(toks)) continue;
+    have.addAll(toks);
+    added.add(raw);
+  }
+  if (added.isEmpty) return draft;
+  final base = _clean(draft);
+  return [if (base.isNotEmpty) base, ...added].join(', ');
+}

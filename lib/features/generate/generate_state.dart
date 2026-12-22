@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/store/app_stores.dart';
+import '../../core/store/gen_settings.dart' show promptSectionsEnabledProvider;
 import '../editor/editor_models.dart' show draftOf, outputOf, pickEditorText;
 import '../inspiration/tag_models.dart'
     show TagEntry, appendTagNegatives, tagCategoryDef;
@@ -874,6 +875,28 @@ class GenerateNotifier extends Notifier<GenerateState> {
     );
   }
 
+  bool get _sectionsEnabled => ref.read(promptSectionsEnabledProvider);
+
+  /// 追加正 / 负向到主提示词末尾(不去重,保留既有禁用词)。
+  void appendPrompts({String? positive, String? negative}) {
+    final p = positive == null
+        ? null
+        : appendPromptText(state.prompt, state.promptRaw, positive);
+    final n = negative == null
+        ? null
+        : appendPromptText(
+            state.negativePrompt,
+            state.negativePromptRaw,
+            negative,
+          );
+    setPrompts(
+      positive: p?.text,
+      positiveRaw: p?.raw,
+      negative: n?.text,
+      negativeRaw: n?.raw,
+    );
+  }
+
   /// 卡上那份行(主体那一行删掉之后又写进了词,补回最上面,见 [withMainRow]);
   /// 改分区都从这份改起。
   List<PromptSection> get _rows => withMainRow(state.sections, state.prompt);
@@ -896,9 +919,17 @@ class GenerateNotifier extends Notifier<GenerateState> {
     );
   }
 
-  /// 读图导入、反推选「新建分区」:正负向原样成一格「分区 N」接在最后,原有的不动。
+  /// 读图导入、反推选「新建分区」:正负向原样成一格「分区 N」接在最后,原有的不动;
+  /// 分区关闭时直接追加到主提示词末尾。
   void addPromptSection({String positive = '', String negative = ''}) {
     if (positive.trim().isEmpty && negative.trim().isEmpty) return;
+    if (!_sectionsEnabled) {
+      appendPrompts(
+        positive: positive.trim().isEmpty ? null : positive,
+        negative: negative.trim().isEmpty ? null : negative,
+      );
+      return;
+    }
     final list = state.sections.isEmpty ? const [PromptSection.main()] : _rows;
     state = state.copyWith(
       sections: [
@@ -913,35 +944,88 @@ class GenerateNotifier extends Notifier<GenerateState> {
     );
   }
 
-  /// 读图导入图里存的分区(见 [importSectionsInto])。
+  /// 读图导入图里存的分区(见 [importSectionsInto]);分区关闭时退回主提示词覆盖/追加。
   void importSections(
     List<PromptSection> rows, {
     String? mainNegative,
     required bool append,
-  }) => state = importSectionsInto(
-    state,
-    rows,
-    mainNegative: mainNegative,
-    append: append,
-    newId: _newId,
-  );
+  }) {
+    if (!_sectionsEnabled) {
+      final main = rows.where((x) => x.isMain).firstOrNull;
+      final pos = joinSections(rows, main?.positive ?? '', positive: true);
+      final hasNeg =
+          mainNegative != null ||
+          rows.any((x) => !x.isMain && x.negative.trim().isNotEmpty);
+      final neg = hasNeg
+          ? joinSections(rows, mainNegative ?? '', positive: false)
+          : null;
+      if (append) {
+        appendPrompts(
+          positive: pos.isEmpty ? null : pos,
+          negative: neg == null || neg.isEmpty ? null : neg,
+        );
+      } else {
+        replacePrompts(positive: pos, negative: neg);
+      }
+      return;
+    }
+    state = importSectionsInto(
+      state,
+      rows,
+      mainNegative: mainNegative,
+      append: append,
+      newId: _newId,
+    );
+  }
 
-  /// AI 助手的提议写进来(见 [importPromptsInto])。
+  /// AI 助手的提议写进来(见 [importPromptsInto]);分区关闭时直接替换主提示词。
   void importPrompts(String positive, String negative, SectionImport mode) =>
-      state = importPromptsInto(state, positive, negative, mode, newId: _newId);
+      state = importPromptsInto(
+        state,
+        positive,
+        negative,
+        _sectionsEnabled ? mode : SectionImport.clear,
+        newId: _newId,
+      );
 
-  /// 整列换回一份分区(AI 写回的撤销),id 原样。
-  void replaceSections(List<PromptSection> sections) =>
-      state = state.copyWith(sections: List.of(sections));
+  /// 整列换回一份分区(AI 写回的撤销),id 原样;分区关闭时自动合并回主提示词。
+  void replaceSections(List<PromptSection> sections) {
+    final next = state.copyWith(sections: List.of(sections));
+    state = !_sectionsEnabled && next.sections.isNotEmpty
+        ? flattenSectionsIn(next)
+        : next;
+  }
 
   // ---- 主提示词分区 ----
 
-  /// 灵感库条目各自成一格,不折叠(见 [withEntrySections])。格子名是条目名,
-  /// 条目没名字时用 [fallback],没给就用分类名(画风 / 角色 / 场景…)。
+  /// 灵感库条目各自成一格(见 [withEntrySections]);分区关闭时直接去重追加到主提示词。
+  /// 格子名是条目名,条目没名字时用 [fallback],没给就用分类名(画风 / 角色 / 场景…)。
   ///
   /// 正向已全在提示词里没另建格子的、同名同词的格子只是重新打开的,条目负面里
   /// 整张卡还没有的词接到主体负面。
   void addEntrySections(Iterable<TagEntry> entries, {String? fallback}) {
+    if (!_sectionsEnabled) {
+      final posDraft = pickEditorText(state.promptRaw, state.prompt);
+      final nextPosDraft = appendTagPositives(posDraft, entries);
+      final pos = nextPosDraft == posDraft ? null : outputOf(nextPosDraft);
+      final negDraft = pickEditorText(
+        state.negativePromptRaw,
+        state.negativePrompt,
+      ).trim();
+      final nextNegDraft = appendTagNegatives(
+        negDraft,
+        entries,
+        present: state.negativePrompt,
+      );
+      final neg = nextNegDraft == negDraft ? null : outputOf(nextNegDraft);
+      setPrompts(
+        positive: pos,
+        positiveRaw: pos == null ? null : draftOf(nextPosDraft, pos),
+        negative: neg,
+        negativeRaw: neg == null ? null : draftOf(nextNegDraft, neg),
+      );
+      return;
+    }
     final named = [
       for (final e in entries)
         e.name.trim().isNotEmpty
@@ -994,6 +1078,7 @@ class GenerateNotifier extends Notifier<GenerateState> {
 
   /// 卡头「+」:在最后加一格「分区 N」。还没分区时连主体一起建出来。
   void addSection() {
+    if (!_sectionsEnabled) return;
     final list = state.sections.isEmpty ? const [PromptSection.main()] : _rows;
     state = state.copyWith(
       sections: [

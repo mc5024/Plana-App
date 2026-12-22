@@ -12,6 +12,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/store/gen_settings.dart' show promptSectionsEnabledProvider;
 import '../../../core/ui/setting_row.dart';
 import '../../generate/prompt_sections.dart' show SectionImport;
 import '../../generate/widgets/common.dart' show dropFocusSoon, hintSnack;
@@ -50,6 +51,7 @@ class _SettingsSheet extends ConsumerWidget {
     final n = ref.read(assistantSettingsProvider.notifier);
     final caps = ref.watch(assistantCapabilitiesProvider);
     final tools = ref.watch(toolSettingsProvider).value;
+    final sectionsEnabled = ref.watch(promptSectionsEnabledProvider);
     return SettingSheet(
       title: context.l10n.assistantSettings,
       children: [
@@ -90,16 +92,17 @@ class _SettingsSheet extends ConsumerWidget {
             value: s.noDraw,
             onChanged: (v) => n.patch((o) => o.copyWith(noDraw: v)),
           ),
-          SettingChoiceRow<SectionImport>(
-            icon: Icons.splitscreen_outlined,
-            title: context.l10n.importMode,
-            desc: context.l10n.importModeDesc,
-            enabled: !s.noDraw,
-            value: s.importTo,
-            options: SectionImport.values,
-            labelOf: sectionImportLabel,
-            onChanged: (v) => n.patch((o) => o.copyWith(importTo: v)),
-          ),
+          if (sectionsEnabled)
+            SettingChoiceRow<SectionImport>(
+              icon: Icons.splitscreen_outlined,
+              title: context.l10n.importMode,
+              desc: context.l10n.importModeDesc,
+              enabled: !s.noDraw,
+              value: s.importTo,
+              options: SectionImport.values,
+              labelOf: sectionImportLabel,
+              onChanged: (v) => n.patch((o) => o.copyWith(importTo: v)),
+            ),
           settingSection(context, context.l10n.settingAuto),
           // 纯文本格式开着时这两项不会发生,淡显
           SettingRow(

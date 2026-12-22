@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/store/gen_settings.dart' show promptSectionsEnabledProvider;
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/util/nai_tokenizer.dart';
@@ -72,12 +73,18 @@ class _PromptCardState extends ConsumerState<PromptCard> {
     );
     final notifier = ref.read(generateProvider.notifier);
     final scheme = context.scheme;
-    final sections = withMainRow(rawSections, prompt);
-    // 切了画布就退出多选:勾的是那张画布的格子
+    final sectionsEnabled = ref.watch(promptSectionsEnabledProvider);
+    final sections = sectionsEnabled
+        ? withMainRow(rawSections, prompt)
+        : const <PromptSection>[];
+    // 切了画布或关闭分区就退出多选:勾的是那张画布的格子
     ref.listen(
       canvasWorkspaceProvider.select((w) => w.activeId),
       (_, _) => _exitSelect(),
     );
+    ref.listen(promptSectionsEnabledProvider, (_, on) {
+      if (!on) _exitSelect();
+    });
     final selecting = _selecting && sections.isNotEmpty;
     // web totalTokenCount 口径:主串 + 启用分区 + 启用角色串 + 激活预设(都实际
     // 参与生成)。角色串取 countedCharactersProvider —— 模块不可见(anima 等)
@@ -182,13 +189,15 @@ class _PromptCardState extends ConsumerState<PromptCard> {
                           color: scheme.onSurfaceVariant,
                           onTap: () => _importFromLibrary(context, ref),
                         ),
-                        const SizedBox(width: 6),
-                        RoundIconBtn(
-                          Icons.add,
-                          size: actionSize,
-                          tooltip: context.l10n.addSection,
-                          onTap: notifier.addSection,
-                        ),
+                        if (sectionsEnabled) ...[
+                          const SizedBox(width: 6),
+                          RoundIconBtn(
+                            Icons.add,
+                            size: actionSize,
+                            tooltip: context.l10n.addSection,
+                            onTap: notifier.addSection,
+                          ),
+                        ],
                       ],
                     ),
             ),

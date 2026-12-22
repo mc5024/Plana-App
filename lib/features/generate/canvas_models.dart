@@ -1,4 +1,5 @@
 import 'models.dart';
+import 'prompt_sections.dart' show flattenSectionsValues;
 
 /// 画布名的长度上限(改名框与「· 副本」后缀共用)。
 const kCanvasNameMax = 32;
@@ -205,6 +206,25 @@ class CanvasPrompts {
     img2img: img2img,
     inpaint: inpaint,
   );
+
+  /// 把全部分区合并为主提示词并清空分区列表。
+  CanvasPrompts flattenSections() {
+    if (sections.isEmpty) return this;
+    final flat = flattenSectionsValues(
+      prompt: prompt,
+      promptRaw: promptRaw,
+      negativePrompt: negativePrompt,
+      negativePromptRaw: negativePromptRaw,
+      sections: sections,
+    );
+    return copyWith(
+      prompt: flat.prompt,
+      promptRaw: flat.promptRaw,
+      negativePrompt: flat.negativePrompt,
+      negativePromptRaw: flat.negativePromptRaw,
+      sections: const [],
+    );
+  }
 
   /// 在挂着的和收起来的每一份 LoRA 列表上做 [change](返回 null = 这份里没有
   /// 要改的);一份都没改到返回 null。
