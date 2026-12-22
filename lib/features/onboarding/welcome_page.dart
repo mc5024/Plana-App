@@ -19,8 +19,8 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_settings.dart';
 import '../../core/ui/expand_body.dart';
 import '../../core/ui/theme_swatches.dart';
+import '../generate/widgets/common.dart' show hintSnack;
 import '../profile/bot_auth_panel.dart';
-import '../profile/widgets/credential_login_sheet.dart';
 import '../profile/widgets/token_status.dart';
 import '../shell/float_theme_intro.dart';
 import '../../core/util/haptics.dart';
@@ -627,18 +627,6 @@ class _AccessStepState extends ConsumerState<_AccessStep> {
     if (mounted) Haptics.selection();
   }
 
-  /// 邮箱密码登录:sheet 里已换 JWT 并落盘,这里回填输入框(触发档位
-  /// 查询)+ 把接入方式定为直连,与手动保存令牌走完同样的收尾。
-  ///
-  /// 只在官方那一路露出:登录走的是 NAI 官方账号体系,中转站不发这种账号。
-  Future<void> _credentialLogin() async {
-    final jwt = await showCredentialLoginSheet(context);
-    if (jwt == null || !mounted) return;
-    _tokenCtrl.text = jwt;
-    _tokenCtrl.selection = TextSelection.collapsed(offset: jwt.length);
-    await ref.read(authModeProvider.notifier).set(AuthMode.token);
-  }
-
   @override
   Widget build(BuildContext context) {
     final keys = ref.watch(naiKeysStoreProvider).value ?? const <NaiKey>[];
@@ -884,21 +872,31 @@ class _AccessStepState extends ConsumerState<_AccessStep> {
           ),
         ],
       ),
-      // 邮箱登录只在官方那一路露出:中转站不发 NAI 账号,
-      // 摆在第三方下面等于给一条走不通的路。
-      if (!third)
+      if (!third) ...[
+        const SizedBox(height: 2),
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
-            onPressed: _credentialLogin,
+            onPressed: () =>
+                hintSnack(context, context.l10n.emailLoginCaptchaUnavailable),
             style: TextButton.styleFrom(
               visualDensity: VisualDensity.compact,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               padding: const EdgeInsets.symmetric(horizontal: 4),
+              foregroundColor: scheme.onSurface.withValues(alpha: .38),
             ),
             icon: const Icon(Icons.mail_outline, size: 15),
             label: Text(context.l10n.noTokenUseLogin),
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.only(left: 4),
+          child: Text(
+            context.l10n.emailLoginCaptchaUnavailable,
+            style: context.texts.labelSmall!.copyWith(color: scheme.outline),
+          ),
+        ),
+      ],
     ],
   );
 }

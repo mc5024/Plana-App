@@ -2988,6 +2988,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get emailLogin => 'Email Login';
 
   @override
+  String get emailLoginCaptchaUnavailable =>
+      'Temporarily unavailable because the official site added human verification';
+
+  @override
   String get thirdParty => 'Third-party';
 
   @override

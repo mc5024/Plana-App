@@ -11,6 +11,7 @@ import '../../../core/net/nai_endpoint.dart';
 import '../../../core/net/nai_proxy.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/util/haptics.dart';
+import '../../generate/widgets/common.dart' show hintSnack;
 import 'token_status.dart';
 import '../../../l10n/l10n.dart';
 
@@ -214,6 +215,10 @@ class _TokenAddSheetState extends ConsumerState<_TokenAddSheet> {
   /// 弹层就跟着「落下去再弹上来」—— 看着像整个弹窗重开了一次。
   /// 三边首个输入框都带 autofocus,焦点直接过户,键盘全程不动。
   void _switchMode(_AddMode m) {
+    if (m == _AddMode.login) {
+      hintSnack(context, context.l10n.emailLoginCaptchaUnavailable);
+      return;
+    }
     if (m == _mode) return;
     setState(() {
       _mode = m;
@@ -271,7 +276,13 @@ class _TokenAddSheetState extends ConsumerState<_TokenAddSheet> {
                   ),
                   ButtonSegment(
                     value: _AddMode.login,
-                    label: Text(context.l10n.emailLogin),
+                    label: Text(
+                      context.l10n.emailLogin,
+                      style: TextStyle(
+                        color: scheme.onSurface.withValues(alpha: .38),
+                      ),
+                    ),
+                    tooltip: context.l10n.emailLoginCaptchaUnavailable,
                   ),
                   ButtonSegment(
                     value: _AddMode.third,

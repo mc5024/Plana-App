@@ -4942,6 +4942,12 @@ abstract class AppLocalizations {
   /// **'邮箱登录'**
   String get emailLogin;
 
+  /// No description provided for @emailLoginCaptchaUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'由于官网新增了人机验证，该功能暂时无法使用'**
+  String get emailLoginCaptchaUnavailable;
+
   /// No description provided for @thirdParty.
   ///
   /// In zh, this message translates to:

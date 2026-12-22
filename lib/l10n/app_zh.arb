@@ -991,6 +991,7 @@
   "urlNeedsHttp": "请填 http:// 或 https:// 开头的接口地址",
   "pasteToken": "粘贴令牌",
   "emailLogin": "邮箱登录",
+  "emailLoginCaptchaUnavailable": "由于官网新增了人机验证，该功能暂时无法使用",
   "thirdParty": "第三方",
   "thirdPartyApi": "第三方接口",
   "loginAndAdd": "登录并添加",

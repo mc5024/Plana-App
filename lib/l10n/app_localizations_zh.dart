@@ -2755,6 +2755,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get emailLogin => '邮箱登录';
 
   @override
+  String get emailLoginCaptchaUnavailable => '由于官网新增了人机验证，该功能暂时无法使用';
+
+  @override
   String get thirdParty => '第三方';
 
   @override

@@ -830,6 +830,7 @@
   "urlNeedsHttp": "Enter an API URL starting with http:// or https://",
   "pasteToken": "Paste Token",
   "emailLogin": "Email Login",
+  "emailLoginCaptchaUnavailable": "Temporarily unavailable because the official site added human verification",
   "thirdParty": "Third-party",
   "thirdPartyApi": "Third-party API",
   "loginAndAdd": "Log In & Add",
