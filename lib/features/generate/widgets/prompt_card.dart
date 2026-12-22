@@ -26,7 +26,7 @@ import '../../../l10n/l10n.dart';
 import '../display_names.dart';
 
 /// 提示词卡:头部 token 进度条 + 正文 + 负面单行(带 +N 溢出与独立计数)。
-/// 常驻展开。卡头按钮与角色卡同序:清空正向(可撤销)/ 灵感库 / 添加分区。
+/// 常驻展开。卡头按钮与角色卡同序:清空提示词(可撤销)/ 灵感库 / 添加分区。
 ///
 /// 没分区时正文是两行段落预览;分了区就一格一行,操作照角色卡:点行编辑这一格、
 /// 点名字改名、⏻ 停用、删除(可撤销)。
@@ -117,6 +117,8 @@ class _PromptCardState extends ConsumerState<PromptCard> {
     final barColor = over ? scheme.error : scheme.primary;
     // 窄屏只收紧公共圆形按钮尺寸,与角色卡头同一口径。
     final actionSize = MediaQuery.sizeOf(context).width < 350 ? 32.0 : 36.0;
+    final hasPositive = prompt.trim().isNotEmpty || sections.isNotEmpty;
+    final hasNegative = negativePrompt.trim().isNotEmpty;
 
     return Lifted(
       radius: BorderRadius.circular(16),
@@ -168,16 +170,19 @@ class _PromptCardState extends ConsumerState<PromptCard> {
                             ).copyWith(color: scheme.outline),
                           ),
                         ),
-                        if (prompt.trim().isNotEmpty ||
-                            sections.isNotEmpty) ...[
+                        if (hasPositive || hasNegative) ...[
                           RoundIconBtn(
                             Icons.delete_sweep_outlined,
                             size: actionSize,
-                            tooltip: sections.isEmpty
+                            tooltip: sections.isNotEmpty
+                                ? context.l10n.clearPromptAndSections
+                                : hasPositive
                                 ? context.l10n.clearPositivePrompt
-                                : context.l10n.clearPromptAndSections,
-                            color: scheme.onSurfaceVariant,
-                            onTap: () => _clearPositive(context, ref),
+                                : context.l10n.clearNegativePrompt,
+                            color: hasPositive
+                                ? scheme.onSurfaceVariant
+                                : scheme.error,
+                            onTap: () => _clear(context, ref),
                           ),
                           const SizedBox(width: 6),
                         ],
@@ -464,12 +469,23 @@ class _PromptCardState extends ConsumerState<PromptCard> {
     Navigator.of(context).push(sharedAxisRoute(EditorPage(positive: positive)));
   }
 
-  /// 清空:主体的正向清空,分区整列清掉,主体的负面留着。撤销条挂几秒,
-  /// 期间切了画布也要还给清空的那张。
+  /// 两段式清空:有正向或分区时先清正向与分区(保留主体负面),
+  /// 再次点击(或仅有负面时)清空主体负面。两步各自可撤销,切画布后也还给原画布。
+  void _clear(BuildContext context, WidgetRef ref) {
+    final s = ref.read(generateProvider);
+    final sectionsEnabled = ref.read(promptSectionsEnabledProvider);
+    final sections = sectionsEnabled ? s.sections : const <PromptSection>[];
+    if (s.prompt.trim().isNotEmpty || sections.isNotEmpty) {
+      _clearPositive(context, ref);
+    } else if (s.negativePrompt.trim().isNotEmpty) {
+      _clearNegative(context, ref);
+    }
+  }
+
   void _clearPositive(BuildContext context, WidgetRef ref) {
     final s = ref.read(generateProvider);
     final old = (prompt: s.prompt, raw: s.promptRaw, sections: s.sections);
-    if (old.prompt.isEmpty && old.sections.isEmpty) return;
+    if (old.prompt.isEmpty && old.raw.isEmpty && old.sections.isEmpty) return;
     final canvases = ref.read(canvasWorkspaceProvider.notifier);
     final canvasId = ref.read(canvasWorkspaceProvider).activeId;
     ref.read(generateProvider.notifier).clearPositive();
@@ -494,6 +510,28 @@ class _PromptCardState extends ConsumerState<PromptCard> {
                   for (final x in p.sections)
                     if (!x.isMain && !oldIds.contains(x.id)) x,
                 ]),
+        ),
+      ),
+    );
+  }
+
+  void _clearNegative(BuildContext context, WidgetRef ref) {
+    final s = ref.read(generateProvider);
+    final old = (neg: s.negativePrompt, negRaw: s.negativePromptRaw);
+    if (old.neg.isEmpty && old.negRaw.isEmpty) return;
+    final canvases = ref.read(canvasWorkspaceProvider.notifier);
+    final canvasId = ref.read(canvasWorkspaceProvider).activeId;
+    ref.read(generateProvider.notifier).clearNegative();
+    hintSnack(
+      context,
+      context.l10n.clearedNegativePrompt,
+      icon: Icons.delete_sweep_outlined,
+      actionLabel: context.l10n.undo,
+      onAction: () => canvases.updatePrompts(
+        canvasId,
+        (p) => p.copyWith(
+          negativePrompt: old.neg,
+          negativePromptRaw: old.negRaw,
         ),
       ),
     );

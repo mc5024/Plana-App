@@ -94,7 +94,13 @@ Future<GenerateNotifier> _pumpCard(
       container: c,
       child: MaterialApp(
         theme: AppTheme.light(),
-        home: const Scaffold(body: SingleChildScrollView(child: PromptCard())),
+        home: const Scaffold(
+          body: SingleChildScrollView(
+            // 留出顶栏高度,避免顶部提示条(_TopToast)盖住卡头按钮
+            padding: EdgeInsets.only(top: 100),
+            child: PromptCard(),
+          ),
+        ),
       ),
     ),
   );
@@ -180,26 +186,88 @@ void main() {
     await _settleTimers(tester);
   });
 
-  testWidgets('清空连分区一起清掉,撤销整组放回;清完没东西可清就不显示清空', (tester) async {
+  testWidgets('两段式清空:先清正向与分区,再点清负面,每步各自可撤销', (tester) async {
     final gen = await _pumpCard(tester);
-    await tester.tap(find.byTooltip('清空提示词和分区'));
+    gen.setPrompts(
+      negative: 'lowres, bad anatomy',
+      negativeRaw: 'lowres, bad anatomy, ~blurry~',
+    );
     await tester.pumpAndSettle();
-    expect(gen.state.sections, isEmpty);
-    expect(gen.state.prompt, isEmpty);
-    expect(gen.state.negativePrompt, 'lowres, bad anatomy'); // 负面留着
-    expect(find.text('已清空提示词和分区'), findsOneWidget);
-    // 主提示词空了、也没分区:清空按钮收起来(提示条上那枚同款图标不算)
     final clearBtn = find.descendant(
       of: find.byType(PromptCard),
       matching: find.byIcon(Icons.delete_sweep_outlined),
     );
-    expect(clearBtn, findsNothing);
 
+    // 第一段:清空正向与分区,保留主体负面,按钮仍在且切为清空负面
+    await tester.tap(find.byTooltip('清空提示词和分区'));
+    await tester.pumpAndSettle();
+    expect(gen.state.sections, isEmpty);
+    expect(gen.state.prompt, isEmpty);
+    expect(gen.state.negativePrompt, 'lowres, bad anatomy');
+    expect(gen.state.negativePromptRaw, 'lowres, bad anatomy, ~blurry~');
+    expect(find.text('已清空提示词和分区'), findsOneWidget);
+    expect(clearBtn, findsOneWidget);
+    expect(find.byTooltip('清空负面提示词'), findsOneWidget);
+
+    // 撤销第一段:正向和分区放回
     await tester.tap(find.text('撤销'));
     await tester.pumpAndSettle();
     expect([for (final s in gen.state.sections) s.name], ['主体', 'A12', '分区 1']);
     expect(gen.state.prompt, startsWith('1girl, solo'));
+    expect(find.byTooltip('清空提示词和分区'), findsOneWidget);
+
+    // 连续两段清空:第一段清正向与分区,第二段清负面后按钮收起
+    await tester.tap(find.byTooltip('清空提示词和分区'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('清空负面提示词'));
+    await tester.pumpAndSettle();
+    expect(gen.state.negativePrompt, isEmpty);
+    expect(gen.state.negativePromptRaw, isEmpty);
+    expect(find.text('已清空负面提示词'), findsOneWidget);
+    expect(clearBtn, findsNothing);
+
+    // 撤销第二段:仅恢复负面,正向保持为空
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(gen.state.prompt, isEmpty);
+    expect(gen.state.sections, isEmpty);
+    expect(gen.state.negativePrompt, 'lowres, bad anatomy');
+    expect(gen.state.negativePromptRaw, 'lowres, bad anatomy, ~blurry~');
     expect(clearBtn, findsOneWidget);
+    expect(find.byTooltip('清空负面提示词'), findsOneWidget);
+    await _settleTimers(tester);
+  });
+
+  testWidgets('无分区时两段式清空:先清正向提示词,再清负面提示词', (tester) async {
+    final gen = await _pumpCard(tester);
+    gen.clearPositive();
+    gen.setPrompts(
+      positive: '1girl, smile',
+      negative: 'lowres, bad hands',
+      negativeRaw: 'lowres, bad hands, ~blurry~',
+    );
+    await tester.pumpAndSettle();
+
+    final clearBtn = find.descendant(
+      of: find.byType(PromptCard),
+      matching: find.byIcon(Icons.delete_sweep_outlined),
+    );
+    expect(find.byTooltip('清空正向提示词'), findsOneWidget);
+
+    await tester.tap(clearBtn);
+    await tester.pumpAndSettle();
+    expect(gen.state.prompt, isEmpty);
+    expect(gen.state.negativePrompt, 'lowres, bad hands');
+    expect(find.text('已清空正向提示词'), findsOneWidget);
+    expect(clearBtn, findsOneWidget);
+    expect(find.byTooltip('清空负面提示词'), findsOneWidget);
+
+    await tester.tap(clearBtn);
+    await tester.pumpAndSettle();
+    expect(gen.state.negativePrompt, isEmpty);
+    expect(gen.state.negativePromptRaw, isEmpty);
+    expect(find.text('已清空负面提示词'), findsOneWidget);
+    expect(clearBtn, findsNothing);
     await _settleTimers(tester);
   });
 
@@ -213,6 +281,9 @@ void main() {
     await tester.tap(find.byTooltip('清空提示词和分区'));
     await tester.pumpAndSettle();
     expect(gen.state.sections, isEmpty);
+    await tester.tap(find.byTooltip('清空负面提示词'));
+    await tester.pumpAndSettle();
+    expect(gen.state.negativePrompt, isEmpty);
     expect(gap('添加分区'), closeTo(13, .01));
     await _settleTimers(tester);
   });

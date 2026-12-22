@@ -327,10 +327,19 @@ void main() {
     expect(st().prompt, 'artist:wlop, 2girls');
     expect(st().negativePrompt, 'bad anatomy');
     gen.addEntrySections([_watercolor]);
+    gen.setPrompts(
+      negative: 'bad anatomy',
+      negativeRaw: 'bad anatomy, ~blurry~',
+    );
     gen.clearPositive();
     expect(st().prompt, isEmpty);
+    expect(st().promptRaw, isEmpty);
     expect(st().sections, isEmpty); // 卡片回到没分区的样子
-    expect(st().negativePrompt, 'bad anatomy'); // 主体的负面留着
+    expect(st().negativePrompt, 'bad anatomy'); // 第一段保留主体负面
+    expect(st().negativePromptRaw, 'bad anatomy, ~blurry~');
+    gen.clearNegative();
+    expect(st().negativePrompt, isEmpty); // 第二段清空主体负面与草稿
+    expect(st().negativePromptRaw, isEmpty);
   });
 
   test('读图导入新建分区:正负向原样成一格接在最后,原有的不动', () {

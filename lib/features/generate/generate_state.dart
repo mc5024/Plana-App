@@ -1117,11 +1117,27 @@ class GenerateNotifier extends Notifier<GenerateState> {
     return (section: list[i], index: i, main: main);
   }
 
-  /// 卡头「清空」:主体的正向清空,分区整列清掉(各格的负面跟着走),
-  /// 卡片回到没分区的样子;主体的负面留着。
+  /// 卡头「清空」第一段:清空主体正向及草稿,并清空全部分区(各格负面跟着走),
+  /// 回到未分区状态;主体的负面留着。
   void clearPositive() {
-    setPrompts(positive: '');
-    if (state.sections.isNotEmpty) state = state.copyWith(sections: const []);
+    if (state.prompt.isEmpty &&
+        state.promptRaw.isEmpty &&
+        state.sections.isEmpty) {
+      return;
+    }
+    state = state.copyWith(
+      prompt: '',
+      promptRaw: '',
+      sections: state.sections.isEmpty ? null : const [],
+    );
+  }
+
+  /// 卡头「清空」第二段:清空主体负面提示词及草稿。
+  void clearNegative() {
+    if (state.negativePrompt.isEmpty && state.negativePromptRaw.isEmpty) {
+      return;
+    }
+    state = state.copyWith(negativePrompt: '', negativePromptRaw: '');
   }
 
   // ---- 参数 ----

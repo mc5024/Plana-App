@@ -625,6 +625,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get clearPositivePrompt => 'Clear Prompt';
 
   @override
+  String get clearNegativePrompt => 'Clear Undesired Content';
+
+  @override
   String get clearPromptAndSections => 'Clear Prompt and Sections';
 
   @override
@@ -679,6 +682,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get clearedPositivePrompt => 'Prompt cleared';
+
+  @override
+  String get clearedNegativePrompt => 'Undesired content cleared';
 
   @override
   String get clearedPromptAndSections => 'Prompt and sections cleared';

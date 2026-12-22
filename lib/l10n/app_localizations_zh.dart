@@ -598,6 +598,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get clearPositivePrompt => '清空正向提示词';
 
   @override
+  String get clearNegativePrompt => '清空负面提示词';
+
+  @override
   String get clearPromptAndSections => '清空提示词和分区';
 
   @override
@@ -646,6 +649,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get clearedPositivePrompt => '已清空正向提示词';
+
+  @override
+  String get clearedNegativePrompt => '已清空负面提示词';
 
   @override
   String get clearedPromptAndSections => '已清空提示词和分区';

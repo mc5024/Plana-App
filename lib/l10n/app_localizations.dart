@@ -1186,6 +1186,12 @@ abstract class AppLocalizations {
   /// **'清空正向提示词'**
   String get clearPositivePrompt;
 
+  /// No description provided for @clearNegativePrompt.
+  ///
+  /// In zh, this message translates to:
+  /// **'清空负面提示词'**
+  String get clearNegativePrompt;
+
   /// No description provided for @clearPromptAndSections.
   ///
   /// In zh, this message translates to:
@@ -1269,6 +1275,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'已清空正向提示词'**
   String get clearedPositivePrompt;
+
+  /// No description provided for @clearedNegativePrompt.
+  ///
+  /// In zh, this message translates to:
+  /// **'已清空负面提示词'**
+  String get clearedNegativePrompt;
 
   /// No description provided for @clearedPromptAndSections.
   ///
