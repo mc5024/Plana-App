@@ -54,7 +54,7 @@ class GenJob {
     this.pasteUnder,
     this.pasteAt,
     this.pasteSize,
-    this.galleryTarget = const GallerySaveTarget.staging(),
+    this.galleryTarget = const GallerySaveTarget.all(),
   });
 
   final String id;

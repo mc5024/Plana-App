@@ -14,6 +14,7 @@ import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../core/store/app_stores.dart';
@@ -392,8 +393,11 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   /// 正看着回收站。
   bool get _inTrash => !_albumHome && _activeAlbumId == trashId;
 
-  /// 正看着暂存相册。
+  /// 正看着暂存。
   bool get _inStaged => !_albumHome && _activeAlbumId == stagingId;
+
+  /// 正看着已保存相册。
+  bool get _inSaved => !_albumHome && _activeAlbumId == savedId;
 
   void _openAlbum(String? id) {
     _pendingAlbumId = id;
@@ -563,11 +567,15 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   Future<void> _albumLongPress(
     String? id,
     Rect from, {
-    required bool isBrowse,
+    required bool isSave,
   }) async {
     Haptics.medium();
     final own =
-        id != null && id != stagingId && id != favoritesId && id != trashId;
+        id != null &&
+        id != stagingId &&
+        id != savedId &&
+        id != favoritesId &&
+        id != trashId;
     final trashed = ref.read(galleryProvider).trash.isNotEmpty;
     final nav = Navigator.of(context);
     final box = nav.overlay?.context.findRenderObject() as RenderBox?;
@@ -578,9 +586,12 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
         actions: [
           if (id == trashId && trashed)
             (icon: Icons.restore, label: '全部恢复', value: 'restore'),
-          if ((own || id == null || id == stagingId || id == favoritesId) &&
-              !isBrowse)
-            (icon: Icons.visibility_outlined, label: '设为浏览相册', value: 'browse'),
+          if ((own || id == null || id == stagingId) && !isSave)
+            (
+              icon: Icons.move_to_inbox_outlined,
+              label: '设为保存相册',
+              value: 'save',
+            ),
           if (own)
             (
               icon: Icons.drive_file_move_outline,
@@ -631,8 +642,8 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
           context.l10n.deletedForeverN(trash.length),
           icon: Icons.delete_forever_outlined,
         );
-      } else if (action == 'browse') {
-        _setBrowseAlbum(id);
+      } else if (action == 'save') {
+        _setSaveAlbum(id);
       } else if (action == 'group' && id != null) {
         await _moveAlbumsToGroup(
           {id},
@@ -735,13 +746,13 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
     }
   }
 
-  void _setBrowseAlbum(String? id) {
+  void _setSaveAlbum(String? id) {
     try {
-      ref.read(albumsProvider.notifier).browse(id);
+      ref.read(albumsProvider.notifier).setSave(id);
       if (mounted) {
         hintSnack(
           context,
-          context.l10n.browsingAlbum(ref.read(albumsProvider).name(id)),
+          context.l10n.newImagesSaveTo(ref.read(albumsProvider).name(id)),
         );
       }
     } catch (e) {
@@ -880,12 +891,10 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
 
   @override
   void dispose() {
-    // 回收站、暂存不记:下次打开回到相册首页。挑图不记
+    // 回收站不记:下次打开回到相册首页。挑图不记
     if (!_picking) {
-      _resumeAllAlbum = !_albumHome && !_inTrash && !_inStaged;
-      _resumeAlbumId = _albumHome || _inTrash || _inStaged
-          ? null
-          : _activeAlbumId;
+      _resumeAllAlbum = !_albumHome && !_inTrash;
+      _resumeAlbumId = _albumHome || _inTrash ? null : _activeAlbumId;
     }
     _remember();
     _saveDone.dispose();
@@ -952,6 +961,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
       tags,
       _inTrash,
       _inStaged,
+      _inSaved,
       _albumHome,
       _activeAlbumId,
       _picking,
@@ -974,11 +984,16 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
 
     final inTrash = _inTrash;
     final inStaged = _inStaged;
+    final inSaved = _inSaved;
     final results = state.results;
     final trashed = [for (final t in state.trash) t.image];
     final stagedItems = [
       for (final r in results)
         if (r.staged) r,
+    ];
+    final savedItems = [
+      for (final r in results)
+        if (r.saved) r,
     ];
     final keptItems = [
       for (final r in results)
@@ -990,6 +1005,8 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
         ? trashed
         : inStaged
         ? stagedItems
+        : inSaved
+        ? savedItems
         : _activeAlbumId == null
         ? keptItems
         : keptItems
@@ -1154,6 +1171,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
       albumResults: albumResults,
       filtered: filtered,
       stagedItems: stagedItems,
+      savedCount: savedItems.length,
       keptCount: keptItems.length,
       visible: visible,
       deletedAt: deletedAt,
@@ -1495,7 +1513,8 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                     context,
                     stack: s,
                     onOpenCanvas: _selectAndClose,
-                    targetAlbumId: _inStaged || _activeAlbumId == favoritesId
+                    targetAlbumId:
+                        _inStaged || _inSaved || _activeAlbumId == favoritesId
                         ? null
                         : _activeAlbumId,
                   );
@@ -1573,7 +1592,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   Widget _buildPosterCard(
     GalleryGroup g, {
     required AlbumsData albumData,
-    required String? browseAlbum,
+    required String? saveAlbum,
     required bool sorting,
   }) {
     final albumId = g.key;
@@ -1586,7 +1605,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
       picked: _pickedAlbums.contains(albumId),
       onLongPress: !_picking && !_selecting && !sorting && !_pinching
           ? (from) =>
-                _albumLongPress(albumId, from, isBrowse: browseAlbum == albumId)
+                _albumLongPress(albumId, from, isSave: saveAlbum == albumId)
           : null,
       onTap: sorting
           ? () {}
@@ -1616,7 +1635,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   Widget _posterGridSliver(
     List<GalleryGroup> items, {
     required AlbumsData albumData,
-    required String? browseAlbum,
+    required String? saveAlbum,
     required bool sorting,
   }) {
     return SliverPadding(
@@ -1635,7 +1654,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
           (_, i) => _buildPosterCard(
             items[i],
             albumData: albumData,
-            browseAlbum: browseAlbum,
+            saveAlbum: saveAlbum,
             sorting: sorting,
           ),
           childCount: items.length,
@@ -1653,7 +1672,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
     List<GalleryGroup> items, {
     required String? groupId,
     required AlbumsData albumData,
-    required String? browseAlbum,
+    required String? saveAlbum,
   }) => SliverToBoxAdapter(
     child: Padding(
       padding: const EdgeInsets.only(top: 2, bottom: 10),
@@ -1673,7 +1692,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
             child: _buildPosterCard(
               items[i],
               albumData: albumData,
-              browseAlbum: browseAlbum,
+              saveAlbum: saveAlbum,
               sorting: false,
             ),
           ),
@@ -3174,9 +3193,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
       ref.read(galleryProvider).results.where((e) => e.id == id).firstOrNull;
 
   /// 导入:这张送进导入面板(解析内嵌元数据 / 用作参考),与画布侧栏同一个面板。
-  ///
-  /// 先关网格弹层再推面板 —— 面板是整页的,压在弹层上会留一层退不掉的夹心:
-  /// 从面板返回时人会以为回到了画布,实际还在弹层里。
+  /// 留在当前相册页上推入面板:点返回回到原相册页,实际完成导入/用作并切去创作页时再关闭相册页。
   Future<void> _importOne(String id) async {
     final r = ref
         .read(galleryProvider)
@@ -3196,19 +3213,20 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
       return;
     }
     if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
-    final nav = Navigator.of(context);
-    nav.pop();
-    unawaited(
-      nav.push(
-        sharedAxisRoute(
-          ImportImagePanel(
-            bytes: bytes,
-            fileName: 'plana_${r.seed}.png',
-            displayName: 'plana_${r.seed}',
-          ),
+    final imported = await Navigator.of(context).push<bool>(
+      sharedAxisRoute<bool>(
+        ImportImagePanel(
+          bytes: bytes,
+          fileName: 'plana_${r.seed}.png',
+          displayName: 'plana_${r.seed}',
         ),
       ),
     );
+    if (imported == true &&
+        mounted &&
+        (ModalRoute.of(context)?.isCurrent ?? false)) {
+      Navigator.of(context).pop();
+    }
   }
 
   /// 分享:按保存设置处理后落进缓存,交给系统分享面板(管线见
@@ -3393,7 +3411,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
     final container = ProviderScope.containerOf(context, listen: false);
     setState(() => _organizing = true);
     try {
-      final source = _albumHome || _inStaged ? null : _activeAlbumId;
+      final source = _albumHome || _inStaged || _inSaved ? null : _activeAlbumId;
       final pick = await showAlbumMovePicker(
         context,
         sourceAlbum: source,
@@ -3697,14 +3715,17 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                       ),
               ),
               _topButton(scheme, hasList: filtered.isNotEmpty),
-              if (!_picking && filtered.length > 1) ...[
+              if (!_picking &&
+                  (filtered.length > 1 ||
+                      (_inStaged && filtered.isNotEmpty))) ...[
                 IconButton(
                   style: iconStyle,
                   onPressed: () => showGalleryCullPage(
                     context,
                     imageIds: [for (final r in filtered) r.id],
                     title: title,
-                    targetAlbumId: _activeAlbumId == favoritesId
+                    targetAlbumId:
+                        _inStaged || _inSaved || _activeAlbumId == favoritesId
                         ? null
                         : _activeAlbumId,
                   ),
@@ -3744,15 +3765,17 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
   Widget build(BuildContext context) {
     final state = ref.watch(galleryProvider);
     final albumData = ref.watch(albumsProvider);
-    final browseAlbum = ref.watch(galleryBrowseAlbumProvider);
+    final saveAlbum = ref.watch(gallerySaveTargetProvider).albumId;
     if (_activeAlbumId != trashId &&
         _activeAlbumId != stagingId &&
+        _activeAlbumId != savedId &&
         !albumData.exists(_activeAlbumId)) {
       _activeAlbumId = null;
       _albumHome = true;
     }
     final inTrash = _inTrash;
     final inStaged = _inStaged;
+    final inSaved = _inSaved;
     final results = state.results;
     final search = ref.watch(gallerySearchProvider);
     final now = DateTime.now();
@@ -3846,17 +3869,18 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
     final canAct = _picked.isNotEmpty && !_busy;
     final showPickBar = _picking && _multiPick;
     final showFloatingBar = !_picking && _selecting;
+    final showBackToGallery = !_albumHome && !_picking && !_selecting;
     final groupCount = albumSections.where((s) => s.group != null).length;
     final sorting = _albumHome && _sortOrder != null;
     final dimFixed = sorting || (_selecting && !_picking);
     final fixedAlbumCount =
-        2 + (_picking ? 0 : 1) + (!_picking || stagedItems.isNotEmpty ? 1 : 0);
+        3 + (_picking ? 0 : 1) + (!_picking || stagedItems.isNotEmpty ? 1 : 0);
     final activeTitle = albumData.name(_activeAlbumId);
     final activeSubtitle = filtering
         ? context.l10n.filteredOfTotal(filtered.length, albumResults.length)
         : context.l10n.imagesN(albumResults.length);
     final albumCover = !_albumHome && !inTrash
-        ? (inStaged
+        ? (inStaged || inSaved
               ? albumResults.firstOrNull
               : albumCoverOf(albumData, _activeAlbumId, albumResults))
         : null;
@@ -4079,7 +4103,9 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                     ),
                                     if (!_picking &&
                                         !inTrash &&
-                                        filtered.length > 1 &&
+                                        (filtered.length > 1 ||
+                                            (inStaged &&
+                                                filtered.isNotEmpty)) &&
                                         open == null)
                                       IconButton(
                                         onPressed: () => showGalleryCullPage(
@@ -4090,6 +4116,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                           title: activeTitle,
                                           targetAlbumId:
                                               inStaged ||
+                                                  inSaved ||
                                                   _activeAlbumId == favoritesId
                                               ? null
                                               : _activeAlbumId,
@@ -4195,6 +4222,8 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                         ? Icons.delete_outline
                                         : inStaged
                                         ? Icons.inbox_outlined
+                                        : inSaved
+                                        ? Icons.download_done
                                         : Icons.image_outlined,
                                     size: 40,
                                     color: scheme.outline,
@@ -4207,6 +4236,8 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                         ? context.l10n.trashEmpty
                                         : inStaged
                                         ? context.l10n.stagingEmpty
+                                        : inSaved
+                                        ? context.l10n.savedAlbumEmpty
                                         : _activeAlbumId == null
                                         ? context.l10n.galleryEmpty
                                         : context.l10n.albumNoImages,
@@ -4229,6 +4260,9 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                       : showFloatingBar
                                       ? MediaQuery.paddingOf(context).bottom +
                                             80
+                                      : showBackToGallery
+                                      ? MediaQuery.paddingOf(context).bottom +
+                                            96
                                       : 8 +
                                             MediaQuery.paddingOf(
                                               context,
@@ -4254,7 +4288,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                           14,
                                           4,
                                           14,
-                                          10,
+                                          8,
                                         ),
                                         sliver: SliverToBoxAdapter(
                                           child: AnimatedOpacity(
@@ -4271,11 +4305,11 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                                   !_picking &&
                                                       !dimFixed &&
                                                       !_pinching &&
-                                                      browseAlbum != null
+                                                      saveAlbum != null
                                                   ? (from) => _albumLongPress(
                                                       null,
                                                       from,
-                                                      isBrowse: false,
+                                                      isSave: false,
                                                     )
                                                   : null,
                                             ),
@@ -4287,7 +4321,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                           14,
                                           0,
                                           14,
-                                          12,
+                                          6,
                                         ),
                                         sliver: SliverToBoxAdapter(
                                           child: AnimatedOpacity(
@@ -4300,17 +4334,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                                   ? null
                                                   : () =>
                                                         _openAlbum(favoritesId),
-                                              onLongPressFavorites:
-                                                  !_picking &&
-                                                      !dimFixed &&
-                                                      !_pinching &&
-                                                      browseAlbum != favoritesId
-                                                  ? (from) => _albumLongPress(
-                                                      favoritesId,
-                                                      from,
-                                                      isBrowse: false,
-                                                    )
-                                                  : null,
+                                              onLongPressFavorites: null,
                                               trashLabel: _picking
                                                   ? null
                                                   : trashName,
@@ -4326,62 +4350,71 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                                   ? (from) => _albumLongPress(
                                                       trashId,
                                                       from,
-                                                      isBrowse: false,
+                                                      isSave: false,
                                                     )
                                                   : null,
                                             ),
                                           ),
                                         ),
                                       ),
-                                      if (!_picking || stagedItems.isNotEmpty)
-                                        SliverPadding(
-                                          padding: const EdgeInsets.fromLTRB(
-                                            14,
-                                            0,
-                                            14,
-                                            12,
-                                          ),
-                                          sliver: SliverToBoxAdapter(
-                                            child: AnimatedOpacity(
-                                              duration: Motion.fast,
-                                              opacity: dimFixed ? .38 : 1,
-                                              child: StagingInboxBanner(
-                                                count: stagedItems.length,
-                                                enabled: !dimFixed,
-                                                onOpenList: () =>
-                                                    _openAlbum(stagingId),
-                                                onStartCull: _picking
-                                                    ? null
-                                                    : () => showGalleryCullPage(
-                                                        context,
-                                                        imageIds: [
-                                                          for (final r
-                                                              in stagedItems)
-                                                            r.id,
-                                                        ],
-                                                        title: stagingName,
-                                                      ),
-                                                onLongPress:
-                                                    !_picking &&
-                                                        !dimFixed &&
-                                                        !_pinching &&
-                                                        browseAlbum != stagingId
-                                                    ? (from) => _albumLongPress(
-                                                        stagingId,
-                                                        from,
-                                                        isBrowse: false,
-                                                      )
-                                                    : null,
-                                              ),
+                                      SliverPadding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          14,
+                                          0,
+                                          14,
+                                          10,
+                                        ),
+                                        sliver: SliverToBoxAdapter(
+                                          child: AnimatedOpacity(
+                                            duration: Motion.fast,
+                                            opacity: dimFixed ? .38 : 1,
+                                            child: StagingSavedRow(
+                                              stagingLabel:
+                                                  !_picking ||
+                                                      stagedItems.isNotEmpty
+                                                  ? stagingName
+                                                  : null,
+                                              stagingCount: stagedItems.length,
+                                              onTapStaging: dimFixed
+                                                  ? null
+                                                  : () => _openAlbum(stagingId),
+                                              onStartCull: _picking
+                                                  ? null
+                                                  : () => showGalleryCullPage(
+                                                      context,
+                                                      imageIds: [
+                                                        for (final r
+                                                            in stagedItems)
+                                                          r.id,
+                                                      ],
+                                                      title: stagingName,
+                                                    ),
+                                              onLongPressStaging:
+                                                  !_picking &&
+                                                      !dimFixed &&
+                                                      !_pinching &&
+                                                      saveAlbum != stagingId
+                                                  ? (from) => _albumLongPress(
+                                                      stagingId,
+                                                      from,
+                                                      isSave: false,
+                                                    )
+                                                  : null,
+                                              savedLabel: savedName,
+                                              savedCount: d.savedCount,
+                                              onTapSaved: dimFixed
+                                                  ? null
+                                                  : () => _openAlbum(savedId),
                                             ),
                                           ),
                                         ),
+                                      ),
                                       if (!hasAlbumGroups) ...[
                                         if (userAlbums.isNotEmpty)
                                           _posterGridSliver(
                                             userAlbums,
                                             albumData: albumData,
-                                            browseAlbum: browseAlbum,
+                                            saveAlbum: saveAlbum,
                                             sorting: sorting,
                                           ),
                                       ] else
@@ -4455,13 +4488,13 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                                 groupId:
                                                     albumSections[idx].groupId,
                                                 albumData: albumData,
-                                                browseAlbum: browseAlbum,
+                                                saveAlbum: saveAlbum,
                                               )
                                             else
                                               _posterGridSliver(
                                                 albumSections[idx].albums,
                                                 albumData: albumData,
-                                                browseAlbum: browseAlbum,
+                                                saveAlbum: saveAlbum,
                                                 sorting: sorting,
                                               ),
                                         ],
@@ -4549,7 +4582,7 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                           ),
                                         ],
                                     ],
-                                    // 底部留白:多选浮栏态多留出浮动胶囊高度,保证最后一行可完整滚出
+                                    // 底部留白:多选浮栏或右下角返回按钮态多留出高度,保证最后一行可完整滚出
                                     SliverToBoxAdapter(
                                       child: SizedBox(
                                         height: showPickBar
@@ -4559,6 +4592,11 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                                                     context,
                                                   ).bottom +
                                                   88
+                                            : showBackToGallery
+                                            ? MediaQuery.paddingOf(
+                                                    context,
+                                                  ).bottom +
+                                                  100
                                             : 10 +
                                                   MediaQuery.paddingOf(
                                                     context,
@@ -4624,6 +4662,103 @@ class _GalleryGridSheetState extends ConsumerState<_GalleryGridSheet>
                           ),
                         ),
                       ),
+              ),
+            ),
+            // 相册内页右下角快捷「返回图库」胶囊:跳过相册首页直返图库主页
+            Positioned(
+              right: 18,
+              bottom: MediaQuery.paddingOf(context).bottom + 36,
+              child: IgnorePointer(
+                ignoring: !showBackToGallery,
+                child: AnimatedSwitcher(
+                  duration: Motion.medium,
+                  reverseDuration: Motion.fast,
+                  switchInCurve: Motion.emphasized,
+                  switchOutCurve: Curves.easeIn,
+                  transitionBuilder: (child, anim) => FadeTransition(
+                    opacity: anim,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.28),
+                        end: Offset.zero,
+                      ).animate(anim),
+                      child: child,
+                    ),
+                  ),
+                  child: !showBackToGallery
+                      ? const SizedBox.shrink()
+                      : DecoratedBox(
+                          key: const ValueKey('back-to-gallery-btn'),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(999),
+                            boxShadow: [
+                              BoxShadow(
+                                color: scheme.primary.withValues(
+                                  alpha:
+                                      Theme.of(context).brightness ==
+                                          Brightness.dark
+                                      ? .24
+                                      : .30,
+                                ),
+                                blurRadius: 16,
+                                offset: const Offset(0, 6),
+                              ),
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: .14),
+                                blurRadius: 6,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: Material(
+                            color: scheme.primary,
+                            shape: const StadiumBorder(),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: _busy
+                                  ? null
+                                  : () => Navigator.of(context).pop(),
+                              child: SizedBox(
+                                height: 44,
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    0,
+                                    18,
+                                    0,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        context.skin.float
+                                            ? Symbols.photo_library_rounded
+                                            : Icons.photo_library_outlined,
+                                        fill: context.skin.float ? 1 : null,
+                                        weight: context.skin.float ? 500 : null,
+                                        size: context.skin.float ? 19 : 18,
+                                        color: scheme.onPrimary,
+                                      ),
+                                      const SizedBox(width: 7),
+                                      Text(
+                                        context.l10n.backToGallery,
+                                        maxLines: 1,
+                                        style: context.texts.labelLarge!
+                                            .copyWith(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600,
+                                              letterSpacing: 0.1,
+                                              color: scheme.onPrimary,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                ),
               ),
             ),
           ],
@@ -5551,7 +5686,7 @@ class _LiftedThumb extends ConsumerWidget {
 /// 浮起菜单的项名按界面语言显示(菜单表是 const,存的是中文原文)。
 String _liftLabel(AppLocalizations l, String label) => switch (label) {
   '全部恢复' => l.restoreAll,
-  '设为浏览相册' => l.setAsBrowseAlbum,
+  '设为保存相册' => l.setAsSaveAlbum,
   '移至分组' => l.moveToGroup,
   '重命名' => l.rename,
   '排序' => l.reorderAlbums,
@@ -5662,6 +5797,7 @@ typedef _GridView = ({
   List<ResultImage> albumResults,
   List<ResultImage> filtered,
   List<ResultImage> stagedItems,
+  int savedCount,
   int keptCount,
   Set<String> visible,
   Map<String, int> deletedAt,

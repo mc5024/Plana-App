@@ -13,29 +13,43 @@ final albumsProvider = NotifierProvider<AlbumsNotifier, AlbumsData>(
   AlbumsNotifier.new,
 );
 
-/// 记下的浏览相册 id → 实际生效的那本:空、暂存、回收站或已删除一律落回「暂存相册」;
-/// [allPhotosBrowseKey] 代表显式选择了「全部相册」(null);支持收藏与用户相册。
+/// 记下的浏览相册 id → 实际生效的那本:空、回收站或已删除一律落回「全部相册」(null);
+/// 支持「暂存」、「已保存」、「收藏」与用户相册。
 String? _browseScopeOf(AlbumsData albums, String raw) {
-  if (raw.isEmpty || raw == stagingId) return stagingId;
-  if (raw == allPhotosBrowseKey) return null;
-  if (raw == trashId || !albums.exists(raw)) {
-    return stagingId;
+  if (raw.isEmpty || raw == '__all__') return null;
+  if (raw == stagingId || raw == savedId) return raw;
+  if (raw == trashId || !albums.exists(raw)) return null;
+  return raw;
+}
+
+/// 记下的保存相册 id → 实际生效的那本:空、「已保存」、「收藏」、回收站或已删除一律落回「全部相册」(null);
+/// 支持「暂存」与用户相册。
+String? _saveScopeOf(AlbumsData albums, String raw) {
+  if (raw.isEmpty || raw == '__all__') return null;
+  if (raw == stagingId) return stagingId;
+  if (raw == savedId ||
+      raw == favoritesId ||
+      raw == trashId ||
+      !albums.exists(raw)) {
+    return null;
   }
   return raw;
 }
 
-String _browsePrefOf(String? id) => switch (id) {
-  null => allPhotosBrowseKey,
-  stagingId => stagingId,
-  _ => id,
-};
+/// 新图保存目标:默认「全部相册」,支持「暂存相册」与用户相册。
+final gallerySaveTargetProvider = Provider<GallerySaveTarget>((ref) {
+  final id = _saveScopeOf(
+    ref.watch(albumsProvider),
+    ref.watch(uiPrefsProvider.select((p) => p.gallerySaveAlbum)),
+  );
+  return switch (id) {
+    null => const GallerySaveTarget.all(),
+    stagingId => const GallerySaveTarget.staging(),
+    _ => GallerySaveTarget.album(id),
+  };
+});
 
-/// 新图保存目标固定为「暂存相册」。
-final gallerySaveTargetProvider = Provider<GallerySaveTarget>(
-  (_) => const GallerySaveTarget.staging(),
-);
-
-/// 图库页(画布与底部胶片条)当前浏览的相册范围:默认为「暂存相册」。
+/// 图库页(画布与底部胶片条)当前浏览的相册范围:默认为「全部相册」。
 final galleryBrowseAlbumProvider = Provider<String?>(
   (ref) => _browseScopeOf(
     ref.watch(albumsProvider),
@@ -53,80 +67,33 @@ ResultImage? albumCoverOf(
   return items.where((r) => r.id == pinned).firstOrNull ?? items.firstOrNull;
 }
 
-/// 当前浏览会话内新生成的暂存图 id 集合(仅内存态,切换浏览相册或清空图库时归零)。
-/// 浏览非暂存相册时,底部胶片条左侧仅展示该集合中的新暂存图,不摊开历史旧暂存。
-final gallerySessionStagedProvider =
-    NotifierProvider<GallerySessionStagedNotifier, Set<String>>(
-      GallerySessionStagedNotifier.new,
-    );
-
-class GallerySessionStagedNotifier extends Notifier<Set<String>> {
-  @override
-  Set<String> build() => const {};
-
-  void add(String id) {
-    if (state.contains(id)) return;
-    state = {...state, id};
-  }
-
-  void remove(String id) {
-    if (!state.contains(id)) return;
-    state = {...state}..remove(id);
-  }
-
-  void clear() {
-    if (state.isEmpty) return;
-    state = const {};
-  }
-}
-
-/// 暂存图上滑 / 一键存入的默认目标相册:
-/// 当前浏览「暂存相册」或「全部相册」时默认存入「全部相册」(null);浏览具体相册(含收藏)时存入该相册。
-String? defaultStoreTargetOf(AlbumsData albums, String? browseScope) {
-  if (browseScope != null &&
-      browseScope != stagingId &&
-      albums.exists(browseScope)) {
-    return browseScope;
-  }
-  return null;
-}
-
 /// 某个浏览范围在图库页展示的图片集合:
-/// - `stagingId`: 全部暂存图 (`stagedCount == images.length`)
-/// - `null`(全部相册) / `favoritesId` / 用户相册: 仅把本次浏览会话内新生成的暂存图
-///   ([sessionStaged]) 放在头部,与目标相册内的非暂存图由托底和竖条视觉隔开。
-({List<ResultImage> images, int stagedCount}) galleryViewImagesOf(
+/// - `stagingId`: 全部暂存图
+/// - `savedId`: 已保存到手机相册的图
+/// - `null`(全部相册): 全部非暂存图
+/// - `favoritesId` / 用户相册: 该相册内的非暂存图
+List<ResultImage> galleryViewImagesOf(
   AlbumsData albums,
   String? scope,
-  List<ResultImage> results, {
-  Set<String> sessionStaged = const {},
-}) {
-  if (scope == stagingId) {
-    final staged = [
-      for (final r in results)
-        if (r.staged) r,
-    ];
-    return (images: staged, stagedCount: staged.length);
-  }
-  final staged = sessionStaged.isEmpty
-      ? const <ResultImage>[]
-      : [
-          for (final r in results)
-            if (r.staged && sessionStaged.contains(r.id)) r,
-        ];
-  final rest = switch (scope) {
-    null => [
-      for (final r in results)
-        if (!r.staged) r,
-    ],
-    _ => [
-      for (final r in results)
-        if (!r.staged && albums.contains(scope, r.id)) r,
-    ],
-  };
-  if (staged.isEmpty) return (images: rest, stagedCount: 0);
-  return (images: [...staged, ...rest], stagedCount: staged.length);
-}
+  List<ResultImage> results,
+) => switch (scope) {
+  stagingId => [
+    for (final r in results)
+      if (r.staged) r,
+  ],
+  savedId => [
+    for (final r in results)
+      if (r.saved) r,
+  ],
+  null => [
+    for (final r in results)
+      if (!r.staged) r,
+  ],
+  _ => [
+    for (final r in results)
+      if (!r.staged && albums.contains(scope, r.id)) r,
+  ],
+};
 
 /// 全量结果留在 galleryProvider；这里按当前浏览相册派生图库页显示集合。
 /// 用单层 Notifier 直接订阅底层状态(并缓存范围列表对象,换选中时不重建列表,
@@ -140,9 +107,7 @@ class GalleryViewNotifier extends Notifier<GalleryState> {
   List<ResultImage>? _lastResults;
   String? _lastScope;
   AlbumsData? _lastAlbums;
-  Set<String>? _lastSessionStaged;
   List<ResultImage> _lastImages = const [];
-  int _lastStagedCount = 0;
   bool _hasCache = false;
 
   @override
@@ -151,49 +116,31 @@ class GalleryViewNotifier extends Notifier<GalleryState> {
     final albums = ref.watch(albumsProvider);
     final raw = ref.watch(uiPrefsProvider.select((p) => p.galleryBrowseAlbum));
     final scope = _browseScopeOf(albums, raw);
-    final sessionStaged = scope == stagingId
-        ? const <String>{}
-        : ref.watch(gallerySessionStagedProvider);
     if (!_hasCache ||
         !identical(_lastResults, gallery.results) ||
         _lastScope != scope ||
-        (scope != stagingId && !identical(_lastSessionStaged, sessionStaged)) ||
         (scope != null &&
             scope != stagingId &&
+            scope != savedId &&
             !identical(_lastAlbums, albums))) {
       _hasCache = true;
       _lastResults = gallery.results;
       _lastScope = scope;
       _lastAlbums = albums;
-      _lastSessionStaged = sessionStaged;
-      final view = galleryViewImagesOf(
-        albums,
-        scope,
-        gallery.results,
-        sessionStaged: sessionStaged,
-      );
-      _lastImages = view.images;
-      _lastStagedCount = view.stagedCount;
+      _lastImages = galleryViewImagesOf(albums, scope, gallery.results);
     }
     final images = _lastImages;
     final id = images.any((r) => r.id == gallery.selectedId)
         ? gallery.selectedId
         : images.firstOrNull?.id;
-    return GalleryState(
-      results: images,
-      selectedId: id,
-      stagedCount: _lastStagedCount,
-    );
+    return GalleryState(results: images, selectedId: id);
   }
 }
 
 class GalleryResultPreview {
-  const GalleryResultPreview(this.imageId, this.target, {this.fromSave = true});
+  const GalleryResultPreview(this.imageId, this.target);
   final String imageId;
   final GallerySaveTarget target;
-
-  /// true = 新图入暂存相册(不在当前浏览相册内)触发的临时预览;false = 从相册页点图查看。
-  final bool fromSave;
 }
 
 /// 后台结果的轻提示；点击查看后切到目标相册并选中该图。
@@ -205,8 +152,8 @@ final gallerySavedNoticeProvider =
 class GalleryResultPreviewNotifier extends Notifier<GalleryResultPreview?> {
   @override
   GalleryResultPreview? build() => null;
-  void show(String id, GallerySaveTarget target, {bool fromSave = true}) =>
-      state = GalleryResultPreview(id, target, fromSave: fromSave);
+  void show(String id, GallerySaveTarget target) =>
+      state = GalleryResultPreview(id, target);
   void clear() => state = null;
 }
 
@@ -233,6 +180,7 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
     }
     if (name == allPhotosName ||
         name == stagingName ||
+        name == savedName ||
         name == favoritesName ||
         name == trashName ||
         state.albums.any((a) => a.id != except && a.name == name)) {
@@ -246,6 +194,7 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
     }
     if (name == allPhotosName ||
         name == stagingName ||
+        name == savedName ||
         name == favoritesName ||
         name == trashName ||
         name == l10nNow.ungroupedAlbums ||
@@ -403,63 +352,77 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
     if (id == favoritesId) {
       throw StateError(l10nNow.cantDeleteFav(favoritesName));
     }
-    final wasBrowse = ref.read(uiPrefsProvider).galleryBrowseAlbum == id;
+    final prefs = ref.read(uiPrefsProvider);
+    final wasBrowse = prefs.galleryBrowseAlbum == id;
+    final wasSave = prefs.gallerySaveAlbum == id;
     await _edit((d) => d.deleteAlbum(id));
     if (!ref.mounted) return;
-    if (wasBrowse) browse(stagingId, keepGeneration: true);
+    if (wasBrowse) browse(null, keepGeneration: true);
+    if (wasSave) {
+      ref
+          .read(uiPrefsProvider.notifier)
+          .patch((p) => p.copyWith(gallerySaveAlbum: ''));
+    }
     _lastSelected.remove(id);
   }
 
   Future<void> reorder(List<String> order) => _edit((d) => d.reorder(order));
 
-  Iterable<ResultImage> _albumOwnImages(
-    String? scope,
-    List<ResultImage> results,
-  ) => switch (scope) {
-    null => results.where((r) => !r.staged),
-    stagingId => results.where((r) => r.staged),
-    _ => results.where((r) => !r.staged && state.contains(scope, r.id)),
-  };
-
-  /// 切换图库页浏览相册:支持 `stagingId`、null(全部相册)、`favoritesId` 及用户相册。
-  void browse(String? id, {bool keepGeneration = true}) {
-    if (id == trashId || (id != stagingId && !state.exists(id))) {
+  /// 切换图库页浏览相册:支持 null(全部相册)、`stagingId`、`savedId`、`favoritesId` 及用户相册。
+  /// [alsoSave] 为 true 时同步更新新图保存相册(不允许收藏或已保存)。
+  void browse(
+    String? id, {
+    bool alsoSave = false,
+    bool keepGeneration = false,
+  }) {
+    if (alsoSave && (id == favoritesId || id == savedId)) {
+      throw StateError(l10nNow.cantSaveFav(state.name(id)));
+    }
+    if (id == trashId ||
+        (id != stagingId && id != savedId && !state.exists(id))) {
       throw StateError(l10nNow.albumDeleted);
     }
-    final raw = ref.read(uiPrefsProvider).galleryBrowseAlbum;
-    final old = _browseScopeOf(state, raw);
-    final pref = _browsePrefOf(id);
-    if (old == id && raw == pref) {
+    final prefs = ref.read(uiPrefsProvider);
+    final old = _browseScopeOf(state, prefs.galleryBrowseAlbum);
+    final pref = id ?? '';
+    final sameSave = !alsoSave || prefs.gallerySaveAlbum == pref;
+    if (old == id && prefs.galleryBrowseAlbum == pref && sameSave) {
       if (!keepGeneration) ref.read(generationProvider.notifier).select(null);
       return;
     }
     final all = ref.read(galleryProvider);
-    final oldView = galleryViewImagesOf(
-      state,
-      old,
-      all.results,
-      sessionStaged: ref.read(gallerySessionStagedProvider),
-    ).images;
-    final selected = oldView.any((r) => r.id == all.selectedId)
+    final oldImages = galleryViewImagesOf(state, old, all.results);
+    final selected = oldImages.any((r) => r.id == all.selectedId)
         ? all.selectedId
-        : oldView.firstOrNull?.id;
-    final oldOwn = _albumOwnImages(old, all.results);
-    if (selected != null && oldOwn.any((r) => r.id == selected)) {
-      _lastSelected[_browsePrefOf(old)] = selected;
-    }
-    final newOwn = _albumOwnImages(id, all.results);
-    final inNewOwn = selected != null && newOwn.any((r) => r.id == selected);
-    final candidate = inNewOwn ? selected : _lastSelected[pref];
-    final next = newOwn.any((r) => r.id == candidate)
+        : oldImages.firstOrNull?.id;
+    if (selected != null) _lastSelected[old ?? ''] = selected;
+    final newImages = galleryViewImagesOf(state, id, all.results);
+    final inNew = selected != null && newImages.any((r) => r.id == selected);
+    final candidate = inNew ? selected : _lastSelected[pref];
+    final next = newImages.any((r) => r.id == candidate)
         ? candidate
-        : newOwn.firstOrNull?.id;
+        : newImages.firstOrNull?.id;
     if (!keepGeneration) ref.read(generationProvider.notifier).select(null);
-    // 切换浏览相册后归零本次会话暂存列表,新相册干净呈现自身图片
-    ref.read(gallerySessionStagedProvider.notifier).clear();
     ref
         .read(uiPrefsProvider.notifier)
-        .patch((p) => p.copyWith(galleryBrowseAlbum: pref));
+        .patch(
+          (p) => p.copyWith(
+            galleryBrowseAlbum: pref,
+            gallerySaveAlbum: alsoSave ? pref : null,
+          ),
+        );
     ref.read(galleryProvider.notifier).select(next);
+  }
+
+  /// 设置新图保存相册(支持全部相册、暂存与用户相册,不支持收藏和已保存),同时切图库浏览到该相册。
+  void setSave(String? id) {
+    if (id == favoritesId || id == savedId) {
+      throw StateError(l10nNow.cantSaveFav(state.name(id)));
+    }
+    if (id == trashId || (id != stagingId && !state.exists(id))) {
+      throw StateError(l10nNow.albumDeleted);
+    }
+    browse(id, alsoSave: true, keepGeneration: true);
   }
 
   /// 长按图片「设为封面」:只记下是哪一张(key 只是编号,不另存裁剪图),
@@ -493,6 +456,7 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
     );
     if (scope != null &&
         scope != stagingId &&
+        scope != savedId &&
         sources != null &&
         sources.contains(scope) &&
         !targets.contains(scope)) {
@@ -552,12 +516,12 @@ class AlbumsNotifier extends Notifier<AlbumsData> {
     await _edit((_) => AlbumsData(), reset: true);
     if (!ref.mounted) return;
     _lastSelected.clear();
-    ref.read(gallerySessionStagedProvider.notifier).clear();
     ref
         .read(uiPrefsProvider.notifier)
         .patch(
           (p) => p.copyWith(
-            galleryBrowseAlbum: stagingId,
+            galleryBrowseAlbum: '',
+            gallerySaveAlbum: '',
             collapsedAlbumGroups: const {},
             expandedAlbumGroups: const {},
           ),

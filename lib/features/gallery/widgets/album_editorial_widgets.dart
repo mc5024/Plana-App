@@ -249,7 +249,7 @@ class QuickFixedRow extends StatelessWidget {
           ),
         ),
         if (trashLabel != null) ...[
-          const SizedBox(width: 10),
+          const SizedBox(width: 6),
           Expanded(
             child: _QuickPill(
               icon: Icons.delete_outline,
@@ -273,7 +273,8 @@ class _QuickPill extends StatelessWidget {
     required this.iconBg,
     required this.iconColor,
     required this.label,
-    required this.count,
+    this.count,
+    this.trailing,
     required this.onTap,
     this.onLongPress,
   });
@@ -282,14 +283,15 @@ class _QuickPill extends StatelessWidget {
   final Color iconBg;
   final Color iconColor;
   final String label;
-  final int count;
+  final int? count;
+  final Widget? trailing;
   final VoidCallback? onTap;
   final void Function(Rect from)? onLongPress;
 
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
-    final radius = BorderRadius.circular(15);
+    final radius = BorderRadius.circular(16);
 
     void fireLongPress() {
       final cb = onLongPress;
@@ -309,19 +311,19 @@ class _QuickPill extends StatelessWidget {
           onTap: onTap,
           onLongPress: onLongPress == null ? null : fireLongPress,
           child: SizedBox(
-            height: 48,
+            height: 52,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: EdgeInsets.fromLTRB(12, 0, trailing != null ? 9 : 12, 0),
               child: Row(
                 children: [
                   Container(
-                    width: 28,
-                    height: 28,
+                    width: 30,
+                    height: 30,
                     decoration: BoxDecoration(
                       color: iconBg,
-                      borderRadius: BorderRadius.circular(9),
+                      borderRadius: BorderRadius.circular(10),
                     ),
-                    child: Icon(icon, size: 16, color: iconColor),
+                    child: Icon(icon, size: 17, color: iconColor),
                   ),
                   const SizedBox(width: 9),
                   Expanded(
@@ -334,14 +336,19 @@ class _QuickPill extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    context.l10n.imagesN(count),
-                    style: context.texts.bodySmall!.copyWith(
-                      color: scheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
+                  if (trailing != null) ...[
+                    const SizedBox(width: 4),
+                    trailing!,
+                  ] else if (count != null) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      context.l10n.imagesN(count!),
+                      style: context.texts.bodySmall!.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -352,108 +359,74 @@ class _QuickPill extends StatelessWidget {
   }
 }
 
-/// 暂存相册入口条:常驻相册首页,点主体看暂存相册,有图时右侧一键全屏快筛,长按可设为浏览相册。
-class StagingInboxBanner extends StatelessWidget {
-  const StagingInboxBanner({
+/// 相册首页第二排双快捷药丸(暂存 + 已保存);暂存有图时以「快筛」按钮替代张数显示。
+class StagingSavedRow extends StatelessWidget {
+  const StagingSavedRow({
     super.key,
-    required this.count,
-    required this.onOpenList,
+    this.stagingLabel,
+    this.stagingCount = 0,
+    this.onTapStaging,
     this.onStartCull,
-    this.onLongPress,
-    this.enabled = true,
+    this.onLongPressStaging,
+    required this.savedLabel,
+    required this.savedCount,
+    required this.onTapSaved,
   });
 
-  final int count;
-  final VoidCallback? onOpenList;
+  final String? stagingLabel;
+  final int stagingCount;
+  final VoidCallback? onTapStaging;
   final VoidCallback? onStartCull;
-  final void Function(Rect from)? onLongPress;
-  final bool enabled;
+  final void Function(Rect from)? onLongPressStaging;
+
+  final String savedLabel;
+  final int savedCount;
+  final VoidCallback? onTapSaved;
 
   @override
   Widget build(BuildContext context) {
     final scheme = context.scheme;
-    final l = context.l10n;
-    final radius = BorderRadius.circular(16);
-
-    void fireLongPress() {
-      final cb = onLongPress;
-      if (cb == null) return;
-      final box = context.findRenderObject() as RenderBox?;
-      if (box == null || !box.hasSize) return;
-      cb(box.localToGlobal(Offset.zero) & box.size);
-    }
-
-    return Lifted(
-      radius: radius,
-      child: Material(
-        color: context.raisedFill(scheme.surfaceContainerLow),
-        borderRadius: radius,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: enabled ? onOpenList : null,
-          onLongPress: !enabled || onLongPress == null ? null : fireLongPress,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(13, 9, 10, 9),
-            child: Row(
-              children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: scheme.primary.withValues(alpha: .14),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(
-                    Icons.inbox_outlined,
-                    size: 18,
-                    color: scheme.primary,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          l.stagingAlbumName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.texts.bodyMedium!.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
+    final showCull = stagingCount > 0 && onStartCull != null;
+    return Row(
+      children: [
+        if (stagingLabel != null) ...[
+          Expanded(
+            child: _QuickPill(
+              icon: Icons.inbox_outlined,
+              iconBg: scheme.primary.withValues(alpha: .12),
+              iconColor: scheme.primary,
+              label: stagingLabel!,
+              count: showCull ? null : stagingCount,
+              trailing: showCull
+                  ? IconButton.filledTonal(
+                      style: IconButton.styleFrom(
+                        fixedSize: const Size(34, 34),
+                        minimumSize: const Size(34, 34),
+                        padding: EdgeInsets.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
-                      const SizedBox(width: 7),
-                      Text(
-                        l.imagesN(count),
-                        style: context.texts.bodySmall!.copyWith(
-                          color: count > 0
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (count > 0 && onStartCull != null) ...[
-                  const SizedBox(width: 6),
-                  FilledButton.tonalIcon(
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(0, 34),
-                      padding: const EdgeInsets.symmetric(horizontal: 11),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    onPressed: enabled ? onStartCull : null,
-                    icon: const Icon(Icons.swipe_outlined, size: 16),
-                    label: Text(l.quickCull),
-                  ),
-                ],
-              ],
+                      tooltip: context.l10n.quickCull,
+                      onPressed: onTapStaging == null ? null : onStartCull,
+                      icon: const Icon(Icons.swipe_outlined, size: 18),
+                    )
+                  : null,
+              onTap: onTapStaging,
+              onLongPress: onLongPressStaging,
             ),
           ),
+          const SizedBox(width: 6),
+        ],
+        Expanded(
+          child: _QuickPill(
+            icon: Icons.download_done,
+            iconBg: FixedSemantic.ok.withValues(alpha: .14),
+            iconColor: FixedSemantic.ok,
+            label: savedLabel,
+            count: savedCount,
+            onTap: onTapSaved,
+          ),
         ),
-      ),
+      ],
     );
   }
 }

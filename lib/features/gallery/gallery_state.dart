@@ -80,7 +80,6 @@ class GalleryState {
     required this.results,
     required this.selectedId,
     this.trash = const [],
-    this.stagedCount = 0,
   });
 
   final List<ResultImage> results;
@@ -88,9 +87,6 @@ class GalleryState {
 
   /// 回收站,新删的在前。只有 galleryProvider 带着,浏览集合里是空的。
   final List<TrashedImage> trash;
-
-  /// 视图列表前部属于暂存区的张数(仅 galleryViewProvider 填值,供胶片条画双区分隔)。
-  final int stagedCount;
 
   bool get isEmpty => results.isEmpty;
 
@@ -260,7 +256,7 @@ class GalleryNotifier extends Notifier<GalleryState> {
     required int width,
     required int height,
     required int seed,
-    GallerySaveTarget target = const GallerySaveTarget.staging(),
+    GallerySaveTarget target = const GallerySaveTarget.all(),
     ResultBadge badge = ResultBadge.none,
     GenerateState? input,
     String? inpaintFrom,
@@ -285,9 +281,6 @@ class GalleryNotifier extends Notifier<GalleryState> {
       select: false,
       runCap: false,
     );
-    if (isStaged) {
-      ref.read(gallerySessionStagedProvider.notifier).add(r.id);
-    }
     final store = ref.read(appStoresProvider).gallery;
     try {
       await _writes[r.id];
@@ -308,9 +301,6 @@ class GalleryNotifier extends Notifier<GalleryState> {
           trash: state.trash,
         );
         ref.read(gallerySearchProvider.notifier).removeAll([r.id]);
-        if (isStaged) {
-          ref.read(gallerySessionStagedProvider.notifier).remove(r.id);
-        }
         _persistIndex();
         store.flushIndexFireAndForget();
       }
@@ -333,11 +323,11 @@ class GalleryNotifier extends Notifier<GalleryState> {
     }
     if (!ref.mounted || !state.results.any((e) => e.id == r.id)) return r;
     final scope = ref.read(galleryBrowseAlbumProvider);
-    final sessionStaged = ref.read(gallerySessionStagedProvider);
     final inScope =
-        (r.staged && (scope == stagingId || sessionStaged.contains(r.id))) ||
+        (r.staged && scope == stagingId) ||
         (!r.staged &&
             scope != stagingId &&
+            scope != savedId &&
             ref.read(albumsProvider).contains(scope, r.id));
     if (select &&
         revision == _selectionRevision &&
@@ -383,12 +373,7 @@ class GalleryNotifier extends Notifier<GalleryState> {
     final scope = hasScopeOverride
         ? scopeOverride
         : ref.read(galleryBrowseAlbumProvider);
-    final visible = galleryViewImagesOf(
-      albums,
-      scope,
-      state.results,
-      sessionStaged: ref.read(gallerySessionStagedProvider),
-    ).images;
+    final visible = galleryViewImagesOf(albums, scope, state.results);
     final order = visible.isEmpty ? state.results : visible;
     final current = order.any((r) => r.id == state.selectedId)
         ? state.selectedId
@@ -435,12 +420,11 @@ class GalleryNotifier extends Notifier<GalleryState> {
       return;
     }
     final scope = ref.read(galleryBrowseAlbumProvider);
-    final sessionStaged = ref.read(gallerySessionStagedProvider);
     final leaving = <String>{
       for (final r in state.results)
         if (hit.contains(r.id) && r.staged != staged)
           if ((scope == stagingId && !staged) ||
-              (scope != stagingId && staged && !sessionStaged.contains(r.id)))
+              (scope != stagingId && scope != savedId && staged))
             r.id,
     };
     final adj = _adjacentSelection(leaving);

@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,8 +5,6 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../features/assistant/application/session_repository.dart';
 import '../../features/editor/data/trans_cache_store.dart';
-import '../../features/gallery/albums/album_models.dart'
-    show allPhotosBrowseKey;
 import '../../features/gallery/gallery_store.dart';
 import '../../features/gallery/albums/album_store.dart';
 import '../../features/generate/canvas_history.dart';
@@ -133,10 +130,6 @@ class AppStores {
       };
       gallery.normalizeStagedOnBoot(memberIds);
     }
-    // 存量老用户升级迁移：已有非暂存老图且未显式选过浏览相册时，默认落回「全部相册」。
-    if (!prefs.loadFailed && gallery.initialResults.any((r) => !r.staged)) {
-      _migrateLegacyBrowseAlbum(prefs);
-    }
     return AppStores._(
       blobs,
       workspace,
@@ -150,25 +143,6 @@ class AppStores {
       root,
       fallbackTemp: fallbackTemp,
     );
-  }
-
-  static void _migrateLegacyBrowseAlbum(PrefsStore prefs) {
-    const key = 'ui_prefs';
-    try {
-      final raw = prefs.get(key);
-      final Map<String, dynamic> map;
-      if (raw == null || raw.isEmpty) {
-        map = <String, dynamic>{};
-      } else {
-        final decoded = jsonDecode(raw);
-        if (decoded is! Map<String, dynamic>) return;
-        map = Map<String, dynamic>.of(decoded);
-      }
-      final existing = map['galleryBrowseAlbum'];
-      if (existing is String && existing.isNotEmpty) return;
-      map['galleryBrowseAlbum'] = allPhotosBrowseKey;
-      prefs.write(key: key, value: jsonEncode(map));
-    } catch (_) {}
   }
 
   /// 退后台/失焦即刻把防抖窗口里的挂起状态落盘(进程被杀不丢)。

@@ -3,13 +3,13 @@ import '../../../l10n/l10n.dart';
 
 String get allPhotosName => l10nNow.allAlbumsName;
 
-/// 固定的「暂存相册」:新图固定保存于此;图来自 `ResultImage.staged == true`。
+/// 固定的「暂存」相册:设为保存相册时新图保存于此;图来自 `ResultImage.staged == true`。
 const stagingId = 'staging';
 String get stagingName => l10nNow.stagingAlbumName;
 
-/// `UiPrefs.galleryBrowseAlbum` 中显式选「全部相册」的持久化标记;
-/// 空串或未设置默认落回「暂存相册」。
-const allPhotosBrowseKey = '__all__';
+/// 固定的「已保存」相册:汇总已保存到手机相册的照片(`ResultImage.saved == true`)。
+const savedId = 'saved';
+String get savedName => l10nNow.savedAlbumName;
 
 /// 固定的「收藏」相册:和用户相册一样记在 memberships 里,但不在 [AlbumsData.albums]
 /// 列表中,不能改名或删除;封面是固定的图标。
@@ -198,6 +198,7 @@ class AlbumsData {
       id == null || id == favoritesId || _albumsById.containsKey(id);
   String name(String? id) => switch (id) {
     stagingId => stagingName,
+    savedId => savedName,
     favoritesId => favoritesName,
     trashId => trashName,
     null => allPhotosName,
@@ -399,6 +400,7 @@ class AlbumsData {
             g['name'] is! String ||
             !validGalleryId(g['id'] as String) ||
             g['id'] == stagingId ||
+            g['id'] == savedId ||
             g['id'] == favoritesId ||
             g['id'] == trashId ||
             (g['name'] as String).trim().isEmpty ||
@@ -424,6 +426,7 @@ class AlbumsData {
           a['name'] is! String ||
           !validGalleryId(a['id'] as String) ||
           a['id'] == stagingId ||
+          a['id'] == savedId ||
           a['id'] == trashId ||
           (a['name'] as String).trim().isEmpty ||
           !ids.add(a['id'] as String)) {

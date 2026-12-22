@@ -97,9 +97,13 @@ void main() {
       'galleryFoldStacks': 'no',
       'galleryStageExpireDays': 'bad',
       'galleryTrashKeepDays': 'bad',
+      'galleryBrowseAlbum': '__all__',
+      'gallerySaveAlbum': '__all__',
     });
     expect(dirty.galleryFoldStacks, isTrue);
     expect(dirty.galleryStageExpireDays, 14);
     expect(dirty.galleryTrashKeepDays, 30);
+    expect(dirty.galleryBrowseAlbum, '');
+    expect(dirty.gallerySaveAlbum, '');
   });
 }

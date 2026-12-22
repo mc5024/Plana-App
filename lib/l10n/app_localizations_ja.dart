@@ -3241,6 +3241,11 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String cantSaveFav(String name) {
+    return '「$name」不能设为保存相册';
+  }
+
+  @override
   String get albumDeleted => '相册已被删除';
 
   @override
@@ -3268,6 +3273,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get unfavoritedSnack => '已取消收藏';
 
   @override
+  String get saveTo => '保存到';
+
+  @override
   String get chooseAlbum => '选择相册';
 
   @override
@@ -3283,7 +3291,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get albumName => '相册名称';
 
   @override
-  String get setAsBrowseAlbum => '设为浏览相册';
+  String get setAsSaveAlbum => '设为保存相册';
 
   @override
   String get dateLabel => '日期';
@@ -3329,7 +3337,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get hintSaveLongPress => '长按「保存」可进入下载设置';
 
   @override
-  String get hintStripSwipe => '底部胶片条里的图，向上滑可以分享、存入或删除';
+  String get hintStripSwipe => '底部胶片条里的图，向上滑可以分享、收藏或删除';
 
   @override
   String get nothingToShare => '没有可分享的图片';
@@ -3341,9 +3349,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String savedToNamed(String name) {
     return '已保存到 $name';
   }
-
-  @override
-  String get browseAlbums => '浏览相册';
 
   @override
   String get movedToTrash => '已移到回收站';
@@ -3420,21 +3425,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get releaseToShare => '松手分享';
 
   @override
-  String dropToStore(String name) {
-    return '拖到这里存入「$name」';
-  }
-
-  @override
-  String releaseToStore(String name) {
-    return '松手存入「$name」';
-  }
-
-  @override
-  String get changeAlbum => '换相册';
-
-  @override
-  String browsingNamed(String name) {
-    return '浏览：$name';
+  String saveToNamed(String name) {
+    return '保存到 $name';
   }
 
   @override
@@ -3506,8 +3498,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deleteAlbumBody => '只删除相册，图片仍保留在全部相册。';
 
   @override
-  String browsingAlbum(String name) {
-    return '图库已切换到「$name」';
+  String newImagesSaveTo(String name) {
+    return '新图将保存到「$name」';
   }
 
   @override
@@ -3701,6 +3693,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get backToAlbums => '回到相册';
+
+  @override
+  String get backToGallery => '返回图库';
 
   @override
   String nAlbums(int n) {
@@ -5911,10 +5906,16 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get stagingAlbumName => '暂存相册';
+  String get stagingAlbumName => '暂存';
 
   @override
-  String get stagingEmpty => '暂存相册还没有照片';
+  String get stagingEmpty => '暂存还没有照片';
+
+  @override
+  String get savedAlbumName => '已保存';
+
+  @override
+  String get savedAlbumEmpty => '还没有保存到手机的照片';
 
   @override
   String get stagingInbox => '待筛选暂存';
@@ -6017,53 +6018,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get neverAutoClean => '不自动清理';
-
-  @override
-  String get galleryGuideBadge => '图库使用指南';
-
-  @override
-  String get galleryGuideSkip => '跳过';
-
-  @override
-  String get galleryGuidePrev => '上一步';
-
-  @override
-  String get galleryGuideNext => '下一步';
-
-  @override
-  String get galleryGuideDone => '开始使用';
-
-  @override
-  String get galleryGuideNewTag => '新图';
-
-  @override
-  String galleryGuideDualLabel(String album) {
-    return '新图暂存  |  「$album」';
-  }
-
-  @override
-  String galleryGuideStoredBadge(String album) {
-    return '已存入「$album」';
-  }
-
-  @override
-  String get galleryGuideSample1 => '日常';
-
-  @override
-  String get galleryGuideFollowTag => '存入跟随此相册';
-
-  @override
-  String get galleryGuideStep1Title => '新图统一暂存，浏览相册随心切';
-
-  @override
-  String get galleryGuideStep1Body =>
-      '生成的图片统一存入「暂存相册」；左下角可任意切换浏览相册，新图会停在胶片条最左侧。';
-
-  @override
-  String get galleryGuideStep2Title => '上滑新图，存入当前浏览相册';
-
-  @override
-  String get galleryGuideStep2Body => '上滑胶片条里的新图即可快速保存，默认存入位置会自动跟随左下角正在浏览的相册。';
 
   @override
   String get googleAccountChanged => 'Google 账号已切换，请重试';

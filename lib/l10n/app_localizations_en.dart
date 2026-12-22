@@ -3487,6 +3487,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String cantSaveFav(String name) {
+    return '“$name” can\'t be the save album';
+  }
+
+  @override
   String get albumDeleted => 'The album has been deleted';
 
   @override
@@ -3517,6 +3522,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get unfavoritedSnack => 'Removed from Favorites';
 
   @override
+  String get saveTo => 'Save To';
+
+  @override
   String get chooseAlbum => 'Choose Album';
 
   @override
@@ -3532,7 +3540,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get albumName => 'Album name';
 
   @override
-  String get setAsBrowseAlbum => 'Browse in Gallery';
+  String get setAsSaveAlbum => 'Use as Save Album';
 
   @override
   String get dateLabel => 'Date';
@@ -3609,7 +3617,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get hintStripSwipe =>
-      'Swipe up on images in the bottom film strip to share, store, or delete';
+      'Swipe up on images in the bottom film strip to share, favorite, or delete';
 
   @override
   String get nothingToShare => 'No images to share';
@@ -3621,9 +3629,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String savedToNamed(String name) {
     return 'Saved to $name';
   }
-
-  @override
-  String get browseAlbums => 'Browse Albums';
 
   @override
   String get movedToTrash => 'Moved to Trash';
@@ -3708,21 +3713,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get releaseToShare => 'Release to share';
 
   @override
-  String dropToStore(String name) {
-    return 'Drag here to store in “$name”';
-  }
-
-  @override
-  String releaseToStore(String name) {
-    return 'Release to store in “$name”';
-  }
-
-  @override
-  String get changeAlbum => 'Change Album';
-
-  @override
-  String browsingNamed(String name) {
-    return 'Browsing: $name';
+  String saveToNamed(String name) {
+    return 'Save to $name';
   }
 
   @override
@@ -3808,8 +3800,8 @@ class AppLocalizationsEn extends AppLocalizations {
       'Only the album is deleted; its images stay in All Photos.';
 
   @override
-  String browsingAlbum(String name) {
-    return 'Gallery switched to “$name”';
+  String newImagesSaveTo(String name) {
+    return 'New images will be saved to “$name”';
   }
 
   @override
@@ -4039,6 +4031,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backToAlbums => 'Back to Albums';
+
+  @override
+  String get backToGallery => 'Back to Gallery';
 
   @override
   String nAlbums(int n) {
@@ -6438,6 +6433,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get stagingEmpty => 'No staged photos yet';
 
   @override
+  String get savedAlbumName => 'Saved';
+
+  @override
+  String get savedAlbumEmpty => 'No saved photos yet';
+
+  @override
   String get stagingInbox => 'Review inbox';
 
   @override
@@ -6550,54 +6551,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get neverAutoClean => 'Never';
-
-  @override
-  String get galleryGuideBadge => 'Gallery Guide';
-
-  @override
-  String get galleryGuideSkip => 'Skip';
-
-  @override
-  String get galleryGuidePrev => 'Back';
-
-  @override
-  String get galleryGuideNext => 'Next';
-
-  @override
-  String get galleryGuideDone => 'Get Started';
-
-  @override
-  String get galleryGuideNewTag => 'New';
-
-  @override
-  String galleryGuideDualLabel(String album) {
-    return 'New staged  |  “$album”';
-  }
-
-  @override
-  String galleryGuideStoredBadge(String album) {
-    return 'Stored in “$album”';
-  }
-
-  @override
-  String get galleryGuideSample1 => 'Daily';
-
-  @override
-  String get galleryGuideFollowTag => 'Store target';
-
-  @override
-  String get galleryGuideStep1Title => 'Staging first, browse any album';
-
-  @override
-  String get galleryGuideStep1Body =>
-      'New images land in Staging first. Browse any album—new shots stay on the left of the strip.';
-
-  @override
-  String get galleryGuideStep2Title => 'Swipe up to store in current album';
-
-  @override
-  String get galleryGuideStep2Body =>
-      'Swipe up on a new thumbnail to save it—the store target follows your current Browse Album.';
 
   @override
   String get googleAccountChanged => 'Google account changed; please retry';

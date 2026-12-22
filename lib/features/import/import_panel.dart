@@ -1165,7 +1165,7 @@ class _ImportImagePanelState extends ConsumerState<ImportImagePanel> {
       onAction: () => canvases.undoWrite(before.state, before.canvasId),
     );
     ref.read(shellIndexProvider.notifier).select(kTabCreate);
-    Navigator.of(context).pop();
+    Navigator.of(context).pop(true);
   }
 
   // ---- 用作 ----

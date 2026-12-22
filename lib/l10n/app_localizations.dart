@@ -5776,6 +5776,12 @@ abstract class AppLocalizations {
   /// **'「{name}」不能删除'**
   String cantDeleteFav(String name);
 
+  /// No description provided for @cantSaveFav.
+  ///
+  /// In zh, this message translates to:
+  /// **'「{name}」不能设为保存相册'**
+  String cantSaveFav(String name);
+
   /// No description provided for @albumDeleted.
   ///
   /// In zh, this message translates to:
@@ -5830,6 +5836,12 @@ abstract class AppLocalizations {
   /// **'已取消收藏'**
   String get unfavoritedSnack;
 
+  /// No description provided for @saveTo.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存到'**
+  String get saveTo;
+
   /// No description provided for @chooseAlbum.
   ///
   /// In zh, this message translates to:
@@ -5860,11 +5872,11 @@ abstract class AppLocalizations {
   /// **'相册名称'**
   String get albumName;
 
-  /// No description provided for @setAsBrowseAlbum.
+  /// No description provided for @setAsSaveAlbum.
   ///
   /// In zh, this message translates to:
-  /// **'设为浏览相册'**
-  String get setAsBrowseAlbum;
+  /// **'设为保存相册'**
+  String get setAsSaveAlbum;
 
   /// No description provided for @dateLabel.
   ///
@@ -5947,7 +5959,7 @@ abstract class AppLocalizations {
   /// No description provided for @hintStripSwipe.
   ///
   /// In zh, this message translates to:
-  /// **'底部胶片条里的图，向上滑可以分享、存入或删除'**
+  /// **'底部胶片条里的图，向上滑可以分享、收藏或删除'**
   String get hintStripSwipe;
 
   /// No description provided for @nothingToShare.
@@ -5967,12 +5979,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'已保存到 {name}'**
   String savedToNamed(String name);
-
-  /// No description provided for @browseAlbums.
-  ///
-  /// In zh, this message translates to:
-  /// **'浏览相册'**
-  String get browseAlbums;
 
   /// No description provided for @movedToTrash.
   ///
@@ -6118,29 +6124,11 @@ abstract class AppLocalizations {
   /// **'松手分享'**
   String get releaseToShare;
 
-  /// No description provided for @dropToStore.
+  /// No description provided for @saveToNamed.
   ///
   /// In zh, this message translates to:
-  /// **'拖到这里存入「{name}」'**
-  String dropToStore(String name);
-
-  /// No description provided for @releaseToStore.
-  ///
-  /// In zh, this message translates to:
-  /// **'松手存入「{name}」'**
-  String releaseToStore(String name);
-
-  /// No description provided for @changeAlbum.
-  ///
-  /// In zh, this message translates to:
-  /// **'换相册'**
-  String get changeAlbum;
-
-  /// No description provided for @browsingNamed.
-  ///
-  /// In zh, this message translates to:
-  /// **'浏览：{name}'**
-  String browsingNamed(String name);
+  /// **'保存到 {name}'**
+  String saveToNamed(String name);
 
   /// No description provided for @selectDate.
   ///
@@ -6262,11 +6250,11 @@ abstract class AppLocalizations {
   /// **'只删除相册，图片仍保留在全部相册。'**
   String get deleteAlbumBody;
 
-  /// No description provided for @browsingAlbum.
+  /// No description provided for @newImagesSaveTo.
   ///
   /// In zh, this message translates to:
-  /// **'图库已切换到「{name}」'**
-  String browsingAlbum(String name);
+  /// **'新图将保存到「{name}」'**
+  String newImagesSaveTo(String name);
 
   /// No description provided for @backToTop.
   ///
@@ -6555,6 +6543,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'回到相册'**
   String get backToAlbums;
+
+  /// No description provided for @backToGallery.
+  ///
+  /// In zh, this message translates to:
+  /// **'返回图库'**
+  String get backToGallery;
 
   /// No description provided for @nAlbums.
   ///
@@ -10369,14 +10363,26 @@ abstract class AppLocalizations {
   /// No description provided for @stagingAlbumName.
   ///
   /// In zh, this message translates to:
-  /// **'暂存相册'**
+  /// **'暂存'**
   String get stagingAlbumName;
 
   /// No description provided for @stagingEmpty.
   ///
   /// In zh, this message translates to:
-  /// **'暂存相册还没有照片'**
+  /// **'暂存还没有照片'**
   String get stagingEmpty;
+
+  /// No description provided for @savedAlbumName.
+  ///
+  /// In zh, this message translates to:
+  /// **'已保存'**
+  String get savedAlbumName;
+
+  /// No description provided for @savedAlbumEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有保存到手机的照片'**
+  String get savedAlbumEmpty;
 
   /// No description provided for @stagingInbox.
   ///
@@ -10545,90 +10551,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'不自动清理'**
   String get neverAutoClean;
-
-  /// No description provided for @galleryGuideBadge.
-  ///
-  /// In zh, this message translates to:
-  /// **'图库使用指南'**
-  String get galleryGuideBadge;
-
-  /// No description provided for @galleryGuideSkip.
-  ///
-  /// In zh, this message translates to:
-  /// **'跳过'**
-  String get galleryGuideSkip;
-
-  /// No description provided for @galleryGuidePrev.
-  ///
-  /// In zh, this message translates to:
-  /// **'上一步'**
-  String get galleryGuidePrev;
-
-  /// No description provided for @galleryGuideNext.
-  ///
-  /// In zh, this message translates to:
-  /// **'下一步'**
-  String get galleryGuideNext;
-
-  /// No description provided for @galleryGuideDone.
-  ///
-  /// In zh, this message translates to:
-  /// **'开始使用'**
-  String get galleryGuideDone;
-
-  /// No description provided for @galleryGuideNewTag.
-  ///
-  /// In zh, this message translates to:
-  /// **'新图'**
-  String get galleryGuideNewTag;
-
-  /// No description provided for @galleryGuideDualLabel.
-  ///
-  /// In zh, this message translates to:
-  /// **'新图暂存  |  「{album}」'**
-  String galleryGuideDualLabel(String album);
-
-  /// No description provided for @galleryGuideStoredBadge.
-  ///
-  /// In zh, this message translates to:
-  /// **'已存入「{album}」'**
-  String galleryGuideStoredBadge(String album);
-
-  /// No description provided for @galleryGuideSample1.
-  ///
-  /// In zh, this message translates to:
-  /// **'日常'**
-  String get galleryGuideSample1;
-
-  /// No description provided for @galleryGuideFollowTag.
-  ///
-  /// In zh, this message translates to:
-  /// **'存入跟随此相册'**
-  String get galleryGuideFollowTag;
-
-  /// No description provided for @galleryGuideStep1Title.
-  ///
-  /// In zh, this message translates to:
-  /// **'新图统一暂存，浏览相册随心切'**
-  String get galleryGuideStep1Title;
-
-  /// No description provided for @galleryGuideStep1Body.
-  ///
-  /// In zh, this message translates to:
-  /// **'生成的图片统一存入「暂存相册」；左下角可任意切换浏览相册，新图会停在胶片条最左侧。'**
-  String get galleryGuideStep1Body;
-
-  /// No description provided for @galleryGuideStep2Title.
-  ///
-  /// In zh, this message translates to:
-  /// **'上滑新图，存入当前浏览相册'**
-  String get galleryGuideStep2Title;
-
-  /// No description provided for @galleryGuideStep2Body.
-  ///
-  /// In zh, this message translates to:
-  /// **'上滑胶片条里的新图即可快速保存，默认存入位置会自动跟随左下角正在浏览的相册。'**
-  String get galleryGuideStep2Body;
 
   /// No description provided for @googleAccountChanged.
   ///

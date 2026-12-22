@@ -18,6 +18,8 @@ import 'package:plana_app/features/gallery/widgets/gallery_cull_page.dart';
 import 'package:plana_app/features/gallery/widgets/gallery_grid_sheet.dart';
 import 'package:plana_app/features/gallery/widgets/result_thumb.dart';
 import 'package:plana_app/features/gallery/widgets/stack_card.dart';
+import 'package:plana_app/features/import/import_panel.dart';
+import 'package:plana_app/features/shell/shell_state.dart';
 
 void main() {
   late AppStores stores;
@@ -86,21 +88,23 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    // 默认浏览与保存目标都是暂存相册,无暂存图时显示暂存空态。
-    expect(container.read(gallerySaveTargetProvider).albumId, stagingId);
-    expect(container.read(galleryBrowseAlbumProvider), stagingId);
-    expect(find.text('暂存相册还没有照片'), findsOneWidget);
+    // 默认浏览与保存目标都是全部相册。
+    expect(container.read(gallerySaveTargetProvider).albumId, isNull);
+    expect(container.read(galleryBrowseAlbumProvider), isNull);
+    expect(
+      tester.widget<FilmStrip>(find.byType(FilmStrip)).results,
+      hasLength(3),
+    );
 
     await tester.tap(find.text('历史'));
     await tester.pumpAndSettle();
     expect(find.text('旅行'), findsOneWidget);
     await tester.longPress(find.text('旅行'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('设为浏览相册'));
+    await tester.tap(find.text('设为保存相册'));
     await tester.pumpAndSettle();
     expect(container.read(galleryBrowseAlbumProvider), albumId);
-    // 保存目标固定死在暂存相册,不受浏览切换影响。
-    expect(container.read(gallerySaveTargetProvider).albumId, stagingId);
+    expect(container.read(gallerySaveTargetProvider).albumId, albumId);
 
     // 点相册卡照常进相册。
     await tester.tap(find.text('旅行'));
@@ -116,24 +120,29 @@ void main() {
       tester.widget<FilmStrip>(find.byType(FilmStrip)).results.single.id,
       'gen1',
     );
-    expect(find.text('浏览：旅行'), findsOneWidget);
-    await tester.tap(find.text('浏览：旅行'));
+    expect(find.text('保存到 旅行'), findsOneWidget);
+    await tester.tap(find.text('保存到 旅行'));
     await tester.pumpAndSettle();
-    expect(find.text('浏览相册'), findsOneWidget);
-    // 去掉额外开关选项,置顶「暂存相册」。
+    expect(find.text('保存到'), findsOneWidget);
     expect(find.byType(Switch), findsNothing);
+    // 「全部相册」在前,「暂存」紧随其后,收藏与已保存不可作为保存相册。
+    final cards = tester
+        .widgetList<GalleryStackCard>(find.byType(GalleryStackCard))
+        .map((c) => c.group.label)
+        .toList();
+    expect(cards.take(2).toList(), ['全部相册', '暂存']);
     expect(
-      tester
-          .widgetList<GalleryStackCard>(find.byType(GalleryStackCard))
-          .first
-          .group
-          .label,
-      '暂存相册',
+      find.byKey(const ValueKey('save-album-choice-$favoritesId')),
+      findsNothing,
     );
-    await tester.tap(find.byKey(const ValueKey('browse-album-choice-all')));
+    expect(
+      find.byKey(const ValueKey('save-album-choice-$savedId')),
+      findsNothing,
+    );
+    await tester.tap(find.byKey(const ValueKey('save-album-choice-all')));
     await tester.pumpAndSettle();
     expect(container.read(galleryBrowseAlbumProvider), isNull);
-    expect(container.read(gallerySaveTargetProvider).albumId, stagingId);
+    expect(container.read(gallerySaveTargetProvider).albumId, isNull);
     expect(
       tester.widget<FilmStrip>(find.byType(FilmStrip)).results,
       hasLength(3),
@@ -141,7 +150,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('长按相册卡只弹选项不放大预览，支持设浏览相册、改名和删除', (tester) async {
+  testWidgets('长按相册卡只弹选项不放大预览，支持设保存相册、改名和删除', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -159,9 +168,7 @@ void main() {
     await tester.tap(find.text('历史'));
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.more_vert), findsNothing);
-    expect(find.text('设为保存相册'), findsNothing);
-    expect(find.byIcon(Icons.move_to_inbox), findsNothing);
-    expect(find.byIcon(Icons.move_to_inbox_outlined), findsNothing);
+    expect(find.text('设为浏览相册'), findsNothing);
 
     Future<void> longPress(String name) async {
       await tester.longPress(find.text(name));
@@ -171,38 +178,40 @@ void main() {
     // 长按相册卡不再放大预览图卡片,只弹操作菜单。
     await longPress('旅行');
     expect(find.byKey(const ValueKey('lift-frame')), findsNothing);
-    expect(find.text('设为浏览相册'), findsOneWidget);
-    expect(find.text('设为保存相册'), findsNothing);
+    expect(find.text('设为保存相册'), findsOneWidget);
+    expect(find.text('设为浏览相册'), findsNothing);
     expect(find.text('重命名'), findsOneWidget);
     expect(find.text('删除相册'), findsOneWidget);
-    await tester.tap(find.text('设为浏览相册'));
+    await tester.tap(find.text('设为保存相册'));
     await tester.pumpAndSettle();
     expect(container.read(galleryBrowseAlbumProvider), albumId);
-    expect(container.read(gallerySaveTargetProvider).albumId, stagingId);
+    expect(container.read(gallerySaveTargetProvider).albumId, albumId);
     await longPress('旅行');
-    expect(find.text('设为浏览相册'), findsNothing);
+    expect(find.text('设为保存相册'), findsNothing);
     await tester.tapAt(const Offset(8, 8)); // 点遮罩收起菜单
     await tester.pumpAndSettle();
 
-    // 全部相册只有设为浏览相册,没有改名和删除。
+    // 全部相册只有设为保存相册,没有改名和删除。
     await longPress('全部相册');
     expect(find.byKey(const ValueKey('lift-frame')), findsNothing);
     expect(find.text('重命名'), findsNothing);
     expect(find.text('删除相册'), findsNothing);
-    await tester.tap(find.text('设为浏览相册'));
+    await tester.tap(find.text('设为保存相册'));
     await tester.pumpAndSettle();
     expect(container.read(galleryBrowseAlbumProvider), isNull);
+    expect(container.read(gallerySaveTargetProvider).albumId, isNull);
 
-    // 收藏和暂存相册也可以长按设为浏览相册。
-    await longPress('收藏');
-    await tester.tap(find.text('设为浏览相册'));
-    await tester.pumpAndSettle();
-    expect(container.read(galleryBrowseAlbumProvider), favoritesId);
+    // 收藏不可长按设为保存相册；暂存可以长按设为保存相册。
+    expect(
+      tester.widget<QuickFixedRow>(find.byType(QuickFixedRow)).onLongPressFavorites,
+      isNull,
+    );
 
-    await longPress('暂存相册');
-    await tester.tap(find.text('设为浏览相册'));
+    await longPress('暂存');
+    await tester.tap(find.text('设为保存相册'));
     await tester.pumpAndSettle();
     expect(container.read(galleryBrowseAlbumProvider), stagingId);
+    expect(container.read(gallerySaveTargetProvider).albumId, stagingId);
 
     await longPress('旅行');
     await tester.tap(find.text('重命名'));
@@ -369,7 +378,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('空相册页的「选择相册」切换浏览相册，保存目标保持暂存相册', (tester) async {
+  testWidgets('空相册页的「选择相册」切换浏览相册，不改保存相册', (tester) async {
     tester.view.physicalSize = const Size(369, 821);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -382,17 +391,15 @@ void main() {
     await tester.pumpWidget(app(const GalleryPage()));
     await tester.pumpAndSettle();
     expect(find.text('这个相册还没有照片'), findsOneWidget);
-    expect(find.text('浏览相册'), findsNothing);
     expect(find.text('选择相册'), findsOneWidget);
     expect(find.text('查看回收站'), findsNothing);
     expect(find.text('从全部作品添加'), findsNothing);
     expect(find.text('将新图保存到这里'), findsNothing);
     expect(find.byType(FilmStrip), findsNothing);
 
-    // 有回收站内容时附带「查看回收站」入口，仍不出现旧「浏览相册」按钮。
+    // 有回收站内容时附带「查看回收站」入口。
     container.read(galleryProvider.notifier).deleteResults(['gen0']);
     await tester.pumpAndSettle();
-    expect(find.text('浏览相册'), findsNothing);
     expect(find.text('查看回收站'), findsOneWidget);
     container.read(galleryProvider.notifier).restoreTrash(['gen0']);
     await tester.pumpAndSettle();
@@ -400,10 +407,14 @@ void main() {
 
     await tester.tap(find.text('选择相册'));
     await tester.pumpAndSettle();
-    // 打开「浏览相册」面板,置顶暂存相册,包含全部相册、收藏与用户相册。
-    expect(find.byType(GalleryStackCard), findsNWidgets(5));
+    // 打开「选择相册」面板,包含全部相册、暂存、已保存、收藏与用户相册。
+    expect(find.byType(GalleryStackCard), findsNWidgets(6));
     expect(
       find.byKey(const ValueKey('browse-album-choice-$stagingId')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('browse-album-choice-$savedId')),
       findsOneWidget,
     );
     expect(
@@ -414,7 +425,7 @@ void main() {
     await tester.tap(find.byKey(ValueKey('browse-album-choice-$albumId')));
     await tester.pumpAndSettle();
     expect(container.read(galleryBrowseAlbumProvider), albumId);
-    expect(container.read(gallerySaveTargetProvider).albumId, stagingId);
+    expect(container.read(gallerySaveTargetProvider).albumId, isNull);
     expect(
       tester.widget<FilmStrip>(find.byType(FilmStrip)).results.single.id,
       'gen1',
@@ -422,15 +433,14 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('浏览相册胶囊在画布左下角，字加粗，种子不再显示', (tester) async {
+  testWidgets('保存相册胶囊在画布左下角，字加粗，种子不再显示', (tester) async {
     tester.view.physicalSize = const Size(369, 821);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    container.read(albumsProvider.notifier).browse(null);
     await tester.pumpWidget(app(const GalleryPage()));
     await tester.pumpAndSettle();
-    final label = find.text('浏览：全部相册');
+    final label = find.text('保存到 全部相册');
     expect(tester.widget<Text>(label).style!.fontWeight, FontWeight.w700);
     expect(tester.widget<Text>(label).style!.fontSize, 13);
     final chip = tester.getRect(
@@ -509,75 +519,20 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('浏览其他相册时仅新生成暂存图与相册图视觉分隔、不含历史旧暂存，默认存入目标按相册生效', (tester) async {
+  testWidgets('胶片条上滑固定为收藏，无双区分隔条，且收藏暂存图会自动解除暂存态', (tester) async {
     tester.view.physicalSize = const Size(369, 821);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final bytes = File('assets/app_icon.png').readAsBytesSync();
+    final albums = container.read(albumsProvider.notifier);
+    albums.setSave(albumId);
     await tester.pumpWidget(app(const GalleryPage()));
     await tester.pumpAndSettle();
-    // 切换浏览相册前已有的历史暂存图,切到其他相册后不该被带进胶片条。
-    late String oldStaged;
-    await tester.runAsync(() async {
-      final r = await container
-          .read(galleryProvider.notifier)
-          .addResultToGallery(bytes: bytes, width: 64, height: 64, seed: 8);
-      oldStaged = r.id;
-    });
-    await tester.pumpAndSettle();
-    final albums = container.read(albumsProvider.notifier);
-    albums.browse(albumId);
-    await tester.runAsync(() => stores.gallery.flushIndex());
-    await tester.pumpAndSettle();
-    // 仅展示旅行相册自身图片,不含切换前的历史暂存图 oldStaged,也不画分隔条。
+
+    // 画布左下角展示「保存到 旅行」，普通图片上滑中间落点为收藏。
+    expect(find.text('保存到 旅行'), findsOneWidget);
     expect(find.byKey(const ValueKey('film-strip-divider')), findsNothing);
-    expect(tester.widget<FilmStrip>(find.byType(FilmStrip)).stagedCount, 0);
-    expect(
-      tester
-          .widget<FilmStrip>(find.byType(FilmStrip))
-          .results
-          .map((e) => e.id)
-          .toList(),
-      ['gen1'],
-    );
-    expect(
-      tester.widget<FilmStrip>(find.byType(FilmStrip)).results.map((e) => e.id),
-      isNot(contains(oldStaged)),
-    );
-
-    late String fresh;
-    await tester.runAsync(() async {
-      final r = await container
-          .read(galleryProvider.notifier)
-          .addResultToGallery(bytes: bytes, width: 64, height: 64, seed: 9);
-      fresh = r.id;
-    });
-    await tester.pumpAndSettle();
-    final strip = tester.widget<FilmStrip>(find.byType(FilmStrip));
-    expect(strip.stagedCount, 1);
-    expect(strip.results.map((e) => e.id).toList(), [fresh, 'gen1']);
-    expect(container.read(galleryBrowseAlbumProvider), albumId);
-    expect(container.read(galleryProvider).selectedId, fresh);
-    // 胶片条展示分隔条,且仅本次新生成的暂存图在左、相册图在右。
-    final divider = find.byKey(const ValueKey('film-strip-divider'));
-    expect(divider, findsOneWidget);
-    final freshThumb = find.byKey(ValueKey('r:$fresh'));
-    final albumThumb = find.byKey(const ValueKey('r:gen1'));
-    expect(
-      tester.getTopLeft(freshThumb).dx,
-      lessThan(tester.getTopLeft(divider).dx),
-    );
-    expect(
-      tester.getTopLeft(divider).dx,
-      lessThan(tester.getTopLeft(albumThumb).dx),
-    );
-
-    // 画布前缀为「浏览：」且不再显示存入按钮;正式图上滑仍保留收藏,暂存图上滑存入「旅行」。
-    expect(find.text('浏览：旅行'), findsOneWidget);
-    expect(find.text('存入'), findsNothing);
-    expect(find.text('收入'), findsNothing);
-
     final favDrag = await tester.startGesture(
       tester.getCenter(find.byKey(const ValueKey('r:gen1'))),
     );
@@ -585,23 +540,13 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('拖到这里收藏'), findsOneWidget);
+    await favDrag.moveTo(tester.getCenter(find.text('拖到这里收藏')));
+    await tester.pump();
+    expect(find.text('松手收藏'), findsOneWidget);
     await favDrag.up();
-    await tester.pumpAndSettle();
-
-    final storeDrag = await tester.startGesture(
-      tester.getCenter(find.byKey(ValueKey('r:$fresh'))),
-    );
-    await storeDrag.moveBy(const Offset(0, -40));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('拖到这里存入「旅行」'), findsOneWidget);
-    await storeDrag.moveTo(tester.getCenter(find.text('拖到这里存入「旅行」')));
-    await tester.pump();
-    expect(find.text('松手存入「旅行」'), findsOneWidget);
-    await storeDrag.up();
     for (
       var i = 0;
-      i < 50 && container.read(galleryViewProvider).stagedCount > 0;
+      i < 50 && !container.read(albumsProvider).isFavorite('gen1');
       i++
     ) {
       await tester.runAsync(
@@ -610,87 +555,58 @@ void main() {
       await tester.pump();
     }
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('film-strip-divider')), findsNothing);
-    expect(tester.widget<FilmStrip>(find.byType(FilmStrip)).stagedCount, 0);
-    expect(
-      tester
-          .widget<FilmStrip>(find.byType(FilmStrip))
-          .results
-          .map((e) => e.id)
-          .toList(),
-      [fresh, 'gen1'],
-    );
-    expect(container.read(albumsProvider).contains(albumId, fresh), isTrue);
-    expect(find.text('已存入「旅行」'), findsOneWidget);
-    expect(find.text('换相册'), findsOneWidget);
-    // 点提示条「换相册」可改存到「全部相册」(移出「旅行」)。
-    await tester.tap(find.text('换相册'));
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('move-album-choice-$stagingId')),
-      findsOneWidget,
-    );
-    await tester.tap(find.byKey(const ValueKey('move-album-choice-all')));
-    for (
-      var i = 0;
-      i < 50 && container.read(albumsProvider).contains(albumId, fresh);
-      i++
-    ) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump();
-    }
-    await tester.pumpAndSettle();
-    expect(container.read(albumsProvider).contains(albumId, fresh), isFalse);
+    expect(container.read(albumsProvider).isFavorite('gen1'), isTrue);
 
-    // 切到「全部相册」时不含历史旧暂存 oldStaged;在全部相册下新生成的图上滑默认存入「全部相册」。
-    albums.browse(null);
-    await tester.runAsync(() => stores.gallery.flushIndex());
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('film-strip-divider')), findsNothing);
-    expect(tester.widget<FilmStrip>(find.byType(FilmStrip)).stagedCount, 0);
-    expect(
-      tester.widget<FilmStrip>(find.byType(FilmStrip)).results,
-      hasLength(4),
-    );
-    late String freshAll;
+    // 切到暂存相册作为保存相册后，新生成的暂存图上滑中间落点同样固定为「收藏」，松手后加入收藏并解除暂存。
+    albums.setSave(stagingId);
+    late String stagedId;
     await tester.runAsync(() async {
       final r = await container
           .read(galleryProvider.notifier)
-          .addResultToGallery(bytes: bytes, width: 64, height: 64, seed: 10);
-      freshAll = r.id;
+          .addResultToGallery(
+            bytes: bytes,
+            width: 64,
+            height: 64,
+            seed: 9,
+            target: container.read(gallerySaveTargetProvider),
+          );
+      stagedId = r.id;
     });
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('film-strip-divider')), findsOneWidget);
-    expect(tester.widget<FilmStrip>(find.byType(FilmStrip)).stagedCount, 1);
-    expect(
-      tester.widget<FilmStrip>(find.byType(FilmStrip)).results.first.id,
-      freshAll,
+    expect(find.text('保存到 暂存'), findsOneWidget);
+    expect(find.byKey(const ValueKey('film-strip-divider')), findsNothing);
+
+    final stagedDrag = await tester.startGesture(
+      tester.getCenter(find.byKey(ValueKey('r:$stagedId'))),
     );
-    final allStoreDrag = await tester.startGesture(
-      tester.getCenter(find.byKey(ValueKey('r:$freshAll'))),
-    );
-    await allStoreDrag.moveBy(const Offset(0, -40));
+    await stagedDrag.moveBy(const Offset(0, -40));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('拖到这里存入「全部相册」'), findsOneWidget);
-    await allStoreDrag.moveTo(tester.getCenter(find.text('拖到这里存入「全部相册」')));
+    expect(find.text('拖到这里收藏'), findsOneWidget);
+    await stagedDrag.moveTo(tester.getCenter(find.text('拖到这里收藏')));
     await tester.pump();
-    expect(find.text('松手存入「全部相册」'), findsOneWidget);
-    await allStoreDrag.up();
+    expect(find.text('松手收藏'), findsOneWidget);
+    await stagedDrag.up();
+    for (
+      var i = 0;
+      i < 50 && !container.read(albumsProvider).isFavorite(stagedId);
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('film-strip-divider')), findsNothing);
+    expect(container.read(albumsProvider).isFavorite(stagedId), isTrue);
     expect(
       container
           .read(galleryProvider)
           .results
-          .firstWhere((e) => e.id == freshAll)
+          .firstWhere((e) => e.id == stagedId)
           .staged,
       isFalse,
     );
-    expect(container.read(albumsProvider).ofImage(freshAll), isEmpty);
-    expect(find.text('已存入「全部相册」'), findsOneWidget);
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
@@ -768,10 +684,11 @@ void main() {
       await albums.setFavorite('gen1', true);
       await albums.setFavorite('gen2', true);
     });
-    // 收藏可以作为浏览相册,保存目标仍固定在暂存相册。
+    // 收藏可以作为浏览相册,不能作为保存相册。
     albums.browse(favoritesId);
     expect(container.read(galleryBrowseAlbumProvider), favoritesId);
-    expect(container.read(gallerySaveTargetProvider).albumId, stagingId);
+    expect(container.read(gallerySaveTargetProvider).albumId, isNull);
+    expect(() => albums.setSave(favoritesId), throwsStateError);
     expect(container.read(galleryViewProvider).results, hasLength(2));
 
     albums.browse(albumId);
@@ -946,8 +863,8 @@ void main() {
       find.descendant(of: pill('收藏'), matching: find.text('0 张')),
       findsOneWidget,
     );
-    // 固定快捷条「收藏」支持长按设为浏览相册,但不能改名/删除。
-    expect(tester.widget<InkWell>(pill('收藏')).onLongPress, isNotNull);
+    // 固定快捷条「收藏」不可设为保存相册,也不能改名/删除,不提供长按菜单。
+    expect(tester.widget<InkWell>(pill('收藏')).onLongPress, isNull);
 
     Future<void> longPressImage(String id) async {
       await tester.longPress(
@@ -1133,23 +1050,27 @@ void main() {
                 child: const Text('历史'),
               ),
               TextButton(
-                onPressed: () => showGalleryBrowseAlbumPicker(context),
-                child: const Text('浏览目标'),
+                onPressed: () => showGallerySaveAlbumPicker(context),
+                child: const Text('保存目标'),
               ),
             ],
           ),
         ),
       ),
     );
-    await tester.tap(find.text('浏览目标'));
+    await tester.tap(find.text('保存目标'));
     await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey('browse-album-choice-all')),
+      find.byKey(const ValueKey('save-album-choice-all')),
       findsOneWidget,
     );
     expect(
-      find.byKey(const ValueKey('browse-album-choice-$favoritesId')),
+      find.byKey(const ValueKey('save-album-choice-$stagingId')),
       findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('save-album-choice-$favoritesId')),
+      findsNothing,
     );
     await tester.tapAt(const Offset(195, 20));
     await tester.pumpAndSettle();
@@ -1196,8 +1117,8 @@ void main() {
     await tester.pumpAndSettle();
     final created = container.read(albumsProvider).albums.first;
     expect(created.name, '新相册');
-    expect(container.read(gallerySaveTargetProvider).albumId, stagingId);
-    expect(container.read(galleryBrowseAlbumProvider), stagingId);
+    expect(container.read(gallerySaveTargetProvider).albumId, isNull);
+    expect(container.read(galleryBrowseAlbumProvider), isNull);
     // 新建后停留在相册首页,不再自动打开新相册。
     expect(find.byTooltip('回到相册'), findsNothing);
     expect(find.text('新相册'), findsOneWidget);
@@ -1233,8 +1154,8 @@ void main() {
                 child: const Text('历史'),
               ),
               TextButton(
-                onPressed: () => showGalleryBrowseAlbumPicker(context),
-                child: const Text('浏览目标'),
+                onPressed: () => showGallerySaveAlbumPicker(context),
+                child: const Text('保存目标'),
               ),
             ],
           ),
@@ -1299,10 +1220,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('旅行'), findsOneWidget);
 
-    // 回到主界面测「浏览相册」弹层按分组分段展示
+    // 回到主界面测「保存到」弹层按分组分段展示
     await tester.tap(find.byIcon(Icons.arrow_back));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('浏览目标'));
+    await tester.tap(find.text('保存目标'));
     await tester.pumpAndSettle();
     expect(find.text('角色合集'), findsOneWidget);
     expect(find.text('未分组'), findsOneWidget);
@@ -1310,10 +1231,10 @@ void main() {
       tester.getTopLeft(find.text('旅行')).dy,
       lessThan(tester.getTopLeft(find.text('表情包')).dy),
     );
-    await tester.tap(find.byKey(ValueKey('browse-album-choice-$other')));
+    await tester.tap(find.byKey(ValueKey('save-album-choice-$other')));
     await tester.pumpAndSettle();
     expect(container.read(galleryBrowseAlbumProvider), other);
-    expect(container.read(gallerySaveTargetProvider).albumId, stagingId);
+    expect(container.read(gallerySaveTargetProvider).albumId, other);
 
     // 重新进相册页(停在相册首页)并解散分组:相册与图片都保留
     await tester.tap(find.text('历史'));
@@ -1565,7 +1486,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('默认暂存相册与胶片条联动、画布一键收入、全屏快筛与过期自动进回收站', (tester) async {
+  testWidgets('暂存相册设为保存目标、胶片条联动、全屏快筛与过期自动进回收站', (tester) async {
     tester.view.physicalSize = const Size(369, 821);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -1588,7 +1509,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 默认保存目标就是暂存相册,新生成的 2 张图自动带 staged 标记并展示在底部胶片条。
+    // 默认保存目标为全部相册；主动切为暂存相册后，新生成的 2 张图自动带 staged 标记并展示在底部胶片条。
+    expect(container.read(gallerySaveTargetProvider).albumId, isNull);
+    container.read(albumsProvider.notifier).setSave(stagingId);
     expect(container.read(gallerySaveTargetProvider).albumId, stagingId);
     late String s1, s2;
     await tester.runAsync(() async {
@@ -1610,10 +1533,8 @@ void main() {
       )).id;
     });
     await tester.pumpAndSettle();
-    expect(find.text('浏览：暂存相册'), findsOneWidget);
-    // 直接浏览暂存相册时不画分隔标,也不显示画布存入按钮。
+    expect(find.text('保存到 暂存'), findsOneWidget);
     expect(find.byKey(const ValueKey('film-strip-divider')), findsNothing);
-    expect(find.text('存入'), findsNothing);
     expect(
       tester
           .widget<FilmStrip>(find.byType(FilmStrip))
@@ -1623,17 +1544,37 @@ void main() {
       [s2, s1],
     );
 
-    // 上滑暂存图 s2 到中间「存入「全部相册」」,松手后正式存入全部相册,胶片条仅剩 s1。
-    final drag = await tester.startGesture(
-      tester.getCenter(find.byKey(ValueKey('r:$s2'))),
+    // 进相册首页看到「暂存」与「已保存」并排入口，暂存有图时以「快筛」按钮替代张数显示。
+    await tester.tap(find.text('历史'));
+    await tester.pumpAndSettle();
+    final stagingRow = find.byType(StagingSavedRow);
+    expect(stagingRow, findsOneWidget);
+    expect(
+      tester.widget<AllPhotosHeroCard>(find.byType(AllPhotosHeroCard)).count,
+      3,
     );
-    await drag.moveBy(const Offset(0, -40));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('拖到这里存入「全部相册」'), findsOneWidget);
-    await drag.moveTo(tester.getCenter(find.text('拖到这里存入「全部相册」')));
-    await tester.pump();
-    await drag.up();
+    expect(find.text('暂存'), findsOneWidget);
+    expect(find.text('已保存'), findsOneWidget);
+    expect(
+      find.descendant(of: stagingRow, matching: find.text('2 张')),
+      findsNothing,
+    );
+    final cullBtn = find.descendant(
+      of: stagingRow,
+      matching: find.byTooltip('快筛'),
+    );
+    expect(cullBtn, findsOneWidget);
+    expect(
+      find.descendant(of: stagingRow, matching: find.text('快筛')),
+      findsNothing,
+    );
+    expect(tester.getSize(cullBtn), const Size(34, 34));
+    await tester.tap(cullBtn);
+    await tester.pumpAndSettle();
+    expect(find.byType(GalleryCullPage), findsOneWidget);
+
+    // 快筛页第 1 张(s2)点存入全部相册,第 2 张(s1)点丢弃
+    await tester.tap(find.text('存入'));
     await tester.pumpAndSettle();
     expect(
       container
@@ -1643,26 +1584,6 @@ void main() {
           .staged,
       isFalse,
     );
-    expect(container.read(albumsProvider).ofImage(s2), isEmpty);
-    expect(
-      tester.widget<FilmStrip>(find.byType(FilmStrip)).results.single.id,
-      s1,
-    );
-
-    // 进相册首页看到「暂存相册」横幅,且「全部相册」与暂存隔离(原 3 张 + 存入的 s2 = 4 张,不含未存的 s1)。
-    await tester.pump(const Duration(seconds: 4));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('历史'));
-    await tester.pumpAndSettle();
-    expect(find.byType(StagingInboxBanner), findsOneWidget);
-    expect(
-      tester.widget<AllPhotosHeroCard>(find.byType(AllPhotosHeroCard)).count,
-      4,
-    );
-    expect(find.text('暂存相册'), findsOneWidget);
-    await tester.tap(find.text('快筛'));
-    await tester.pumpAndSettle();
-    expect(find.byType(GalleryCullPage), findsOneWidget);
 
     await tester.tap(find.text('丢弃'));
     await tester.pumpAndSettle();
@@ -1708,6 +1629,9 @@ void main() {
         .purgeExpiredStaged();
     expect(purged, 1);
     expect(container.read(galleryProvider).trash.single.image.id, oldStaged.id);
+    // 关掉快筛页回到相册首页收尾，不污染后续测试。
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 500));
     expect(tester.takeException(), isNull);
   });
@@ -1736,6 +1660,350 @@ void main() {
 
     expect(find.byIcon(Icons.layers_clear_outlined), findsNothing);
     expect(find.text('2x'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('暂存相册记住关闭前所在页面，从图库主页重新进入时直接恢复', (tester) async {
+    tester.view.physicalSize = const Size(369, 821);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final bytes = File('assets/app_icon.png').readAsBytesSync();
+    late String stagedId;
+    await tester.runAsync(() async {
+      stagedId = (await container
+          .read(galleryProvider.notifier)
+          .addResultToGallery(
+            bytes: bytes,
+            width: 64,
+            height: 64,
+            seed: 501,
+            target: const GallerySaveTarget.staging(),
+          ))
+          .id;
+    });
+    await tester.pumpWidget(app(const GalleryPage()));
+    await tester.pumpAndSettle();
+
+    Finder openGridBtn() => find.descendant(
+      of: find.byType(FilmStrip),
+      matching: find.byKey(const ValueKey('film-strip-albums-btn')),
+    );
+    Finder thumb(String id) => find.descendant(
+      of: find.byType(CustomScrollView),
+      matching: find.byWidgetPredicate(
+        (w) => w is ResultThumb && w.result.id == id,
+      ),
+    );
+
+    await tester.tap(openGridBtn());
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(StagingSavedRow),
+        matching: find.text('暂存'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('回到相册'), findsOneWidget);
+    expect(thumb(stagedId), findsOneWidget);
+
+    // 点图回填画布并返回图库主页
+    await tester.tap(thumb(stagedId));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('回到相册'), findsNothing);
+    expect(container.read(galleryBrowseAlbumProvider), stagingId);
+    expect(container.read(galleryViewProvider).selectedId, stagedId);
+
+    // 再次从胶片条进入图库网格，直接回到暂存而非相册首页
+    await tester.tap(openGridBtn());
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('回到相册'), findsOneWidget);
+    expect(find.byType(StagingSavedRow), findsNothing);
+    expect(thumb(stagedId), findsOneWidget);
+
+    // 手动退回相册首页再关闭，下次进入落在相册首页
+    await tester.tap(find.byTooltip('回到相册'));
+    await tester.pumpAndSettle();
+    expect(find.byType(StagingSavedRow), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+    await tester.tap(openGridBtn());
+    await tester.pumpAndSettle();
+    expect(find.byType(StagingSavedRow), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('任意打开的相册右下角显示「返回图库」按钮，可直返图库且多选与挑图模式隐藏', (tester) async {
+    tester.view.physicalSize = const Size(369, 821);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final bytes = File('assets/app_icon.png').readAsBytesSync();
+    await tester.runAsync(() async {
+      await container
+          .read(galleryProvider.notifier)
+          .addResultToGallery(
+            bytes: bytes,
+            width: 64,
+            height: 64,
+            seed: 502,
+            target: const GallerySaveTarget.staging(),
+          );
+    });
+    await tester.pumpWidget(
+      app(
+        Column(
+          children: [
+            Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showGalleryPicker(context, max: 1),
+                child: const Text('挑图'),
+              ),
+            ),
+            const Expanded(child: GalleryPage()),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final backToGallery = find.byKey(const ValueKey('back-to-gallery-btn'));
+    Finder openGridBtn() => find.descendant(
+      of: find.byType(FilmStrip),
+      matching: find.byKey(const ValueKey('film-strip-albums-btn')),
+    );
+
+    // 相册首页不展示「返回图库」
+    await tester.tap(openGridBtn());
+    await tester.pumpAndSettle();
+    expect(backToGallery, findsNothing);
+
+    // 打开自定义相册「旅行」:右下角出现「返回图库」
+    await tester.tap(find.text('旅行'));
+    await tester.pumpAndSettle();
+    expect(backToGallery, findsOneWidget);
+    expect(find.text('返回图库'), findsOneWidget);
+    final rect = tester.getRect(backToGallery);
+    expect(rect.right, closeTo(369 - 18, 1));
+    expect(rect.bottom, closeTo(821 - 36, 1));
+
+    // 进多选时让位给浮动多选栏，退出多选后恢复
+    await tester.tap(find.text('多选'));
+    await tester.pumpAndSettle();
+    expect(backToGallery, findsNothing);
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+    expect(backToGallery, findsOneWidget);
+
+    // 点击「返回图库」直接回到图库主页(不经相册首页、不改当前浏览相册)
+    await tester.tap(backToGallery);
+    await tester.pumpAndSettle();
+    expect(backToGallery, findsNothing);
+    expect(find.byType(StagingSavedRow), findsNothing);
+    expect(container.read(galleryBrowseAlbumProvider), stagingId);
+
+    // 再次进入图库网格仍记住停在「旅行」
+    await tester.tap(openGridBtn());
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('回到相册'), findsOneWidget);
+    expect(backToGallery, findsOneWidget);
+
+    // 回到相册首页，再测暂存与回收站内也显示「返回图库」
+    await tester.tap(find.byTooltip('回到相册'));
+    await tester.pumpAndSettle();
+    expect(backToGallery, findsNothing);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(StagingSavedRow),
+        matching: find.text('暂存'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(backToGallery, findsOneWidget);
+    await tester.tap(backToGallery);
+    await tester.pumpAndSettle();
+    expect(backToGallery, findsNothing);
+
+    // 重新进入恢复在暂存相册，退回相册首页后测试回收站
+    await tester.tap(openGridBtn());
+    await tester.pumpAndSettle();
+    expect(backToGallery, findsOneWidget);
+    await tester.tap(find.byTooltip('回到相册'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('回收站'));
+    await tester.pumpAndSettle();
+    expect(backToGallery, findsOneWidget);
+    await tester.tap(backToGallery);
+    await tester.pumpAndSettle();
+    expect(backToGallery, findsNothing);
+
+    // 挑图模式进入相册后不显示「返回图库」
+    await tester.tap(find.text('挑图'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('旅行'));
+    await tester.pumpAndSettle();
+    expect(backToGallery, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('相册内长按导入后返回留在原相册页，确认导入后才关闭相册页切回创作页', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    container.read(shellIndexProvider.notifier).select(kTabGallery);
+    await tester.pumpWidget(
+      app(
+        Column(
+          children: [
+            Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showGalleryGrid(context),
+                child: const Text('历史'),
+              ),
+            ),
+            const Expanded(child: GalleryPage()),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('历史'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('旅行'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('回到相册'), findsOneWidget);
+
+    Future<void> waitUntil(bool Function() done) async {
+      for (var i = 0; i < 60 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openImportOf(String id) async {
+      await tester.longPress(
+        find.byWidgetPredicate((w) => w is MetaData && w.metaData == id),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('导入'));
+      await tester.pump();
+      await waitUntil(() => find.text('图生图').evaluate().isNotEmpty);
+      expect(find.byType(ImportImagePanel), findsOneWidget);
+    }
+
+    // 点关闭按钮返回：留在「旅行」相册页，不退回图库主页。
+    await openImportOf('gen1');
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImportImagePanel), findsNothing);
+    expect(find.byTooltip('回到相册'), findsOneWidget);
+    expect(find.text('旅行'), findsOneWidget);
+    expect(find.byType(StagingSavedRow), findsNothing);
+
+    // 系统返回键返回：同样留在「旅行」相册页。
+    await openImportOf('gen1');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(ImportImagePanel), findsNothing);
+    expect(find.byTooltip('回到相册'), findsOneWidget);
+    expect(find.text('旅行'), findsOneWidget);
+
+    // 实际执行导入/用作：切回创作页并关闭相册页。
+    await openImportOf('gen1');
+    await tester.tap(find.text('图生图'));
+    await tester.pump();
+    await waitUntil(() => find.byType(ImportImagePanel).evaluate().isEmpty);
+    expect(find.byType(ImportImagePanel), findsNothing);
+    expect(find.byTooltip('回到相册'), findsNothing);
+    expect(container.read(shellIndexProvider), kTabCreate);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+
+    // 重新进入并退回相册首页收尾，不污染后续测试的记忆位置。
+    await tester.tap(find.text('历史'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('回到相册'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('相册首页并排展示「暂存」与「已保存」，「已保存」只包含已保存到手机的照片', (tester) async {
+    tester.view.physicalSize = const Size(369, 821);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    container.read(galleryProvider.notifier).markSaved(['gen0']);
+    await tester.pumpWidget(
+      app(
+        Column(
+          children: [
+            Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showGalleryGrid(context),
+                child: const Text('历史'),
+              ),
+            ),
+            const Expanded(child: GalleryPage()),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('历史'));
+    await tester.pumpAndSettle();
+    final row = find.byType(StagingSavedRow);
+    expect(row, findsOneWidget);
+    final stagingText = find.descendant(of: row, matching: find.text('暂存'));
+    final savedText = find.descendant(of: row, matching: find.text('已保存'));
+    expect(stagingText, findsOneWidget);
+    expect(savedText, findsOneWidget);
+    expect(
+      tester.getCenter(stagingText).dy,
+      moreOrLessEquals(tester.getCenter(savedText).dy),
+    );
+    expect(
+      tester.getCenter(stagingText).dx,
+      lessThan(tester.getCenter(savedText).dx),
+    );
+    expect(
+      tester.widget<StagingSavedRow>(row).savedCount,
+      1,
+    );
+
+    // 点「已保存」进入后只看到已保存到手机的 gen0。
+    await tester.tap(savedText);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('回到相册'), findsOneWidget);
+    final thumbs = find.descendant(
+      of: find.byType(CustomScrollView),
+      matching: find.byType(ResultThumb),
+    );
+    expect(thumbs, findsOneWidget);
+    expect(tester.widget<ResultThumb>(thumbs).result.id, 'gen0');
+
+    // 点图回填画布后，图库浏览相册切到「已保存」，胶片条也只有 gen0。
+    await tester.tap(thumbs);
+    await tester.pumpAndSettle();
+    expect(container.read(galleryBrowseAlbumProvider), savedId);
+    expect(
+      tester.widget<FilmStrip>(find.byType(FilmStrip)).results.single.id,
+      'gen0',
+    );
+
+    // 退回相册首页收尾。
+    await tester.tap(find.text('历史'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('回到相册'));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 }

@@ -116,7 +116,7 @@ class GalleryImageLayer extends StatelessWidget {
   }
 }
 
-/// 结果操作层:右侧竖排操作轨 + 左下浏览相册切换入口。
+/// 结果操作层:右侧竖排操作轨 + 左下新图保存相册切换入口。
 class ResultChrome extends StatelessWidget {
   const ResultChrome({super.key, required this.result});
 
@@ -127,7 +127,7 @@ class ResultChrome extends StatelessWidget {
     return Stack(
       children: [
         Positioned(right: 12, bottom: 4, child: _ActionRail(result: result)),
-        const Positioned(left: 12, bottom: 4, child: BrowseAlbumChip()),
+        const Positioned(left: 12, bottom: 4, child: SaveAlbumChip()),
       ],
     );
   }
@@ -849,7 +849,7 @@ class _RailHandle extends StatelessWidget {
   }
 }
 
-/// 浏览相册胶囊的底色与细描边。浮卡样式是实底白、不画描边,发丝边由 [Lifted] 给。
+/// 保存相册胶囊的底色与细描边。浮卡样式是实底白、不画描边,发丝边由 [Lifted] 给。
 Color _glass(BuildContext context) => context.skin.float
     ? context.scheme.surfaceContainerLow
     : context.scheme.surface.withValues(alpha: .84);
@@ -949,20 +949,18 @@ class _RailButton extends StatelessWidget {
   }
 }
 
-/// 图库画布左下角的浏览相册切换芯片。
-class BrowseAlbumChip extends ConsumerWidget {
-  const BrowseAlbumChip({super.key});
+/// 图库画布左下角的新图保存相册切换芯片。
+class SaveAlbumChip extends ConsumerWidget {
+  const SaveAlbumChip({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = context.scheme;
-    final scope = ref.watch(galleryBrowseAlbumProvider);
-    final name = ref.watch(albumsProvider).name(scope);
-    final icon = switch (scope) {
-      stagingId => Icons.inbox_outlined,
-      favoritesId => Icons.favorite_border,
-      _ => Icons.photo_album_outlined,
-    };
+    final target = ref.watch(gallerySaveTargetProvider).albumId;
+    final name = ref.watch(albumsProvider).name(target);
+    final icon = target == stagingId
+        ? Icons.inbox_outlined
+        : Icons.photo_album_outlined;
     return Lifted(
       radius: BorderRadius.circular(20),
       child: Material(
@@ -970,7 +968,7 @@ class BrowseAlbumChip extends ConsumerWidget {
         shape: StadiumBorder(side: _glassEdge(context)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => showGalleryBrowseAlbumPicker(context),
+          onTap: () => showGallerySaveAlbumPicker(context),
           // 13 号粗体、17 的图标:压在图上看得清,又不抢右侧操作轨。
           child: Padding(
             padding: const EdgeInsets.fromLTRB(11, 7, 7, 7),
@@ -982,7 +980,7 @@ class BrowseAlbumChip extends ConsumerWidget {
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 196),
                   child: Text(
-                    context.l10n.browsingNamed(name),
+                    context.l10n.saveToNamed(name),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: context.texts.labelLarge?.copyWith(

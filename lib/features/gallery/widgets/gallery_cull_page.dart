@@ -74,8 +74,11 @@ class _GalleryCullPageState extends ConsumerState<GalleryCullPage>
   late final List<String> _queue = List.of(widget.imageIds);
   final List<_CullStep> _history = [];
   late String? _targetAlbumId = () {
-    final init = widget.targetAlbumId ?? ref.read(galleryBrowseAlbumProvider);
-    return init == stagingId || init == favoritesId ? null : init;
+    final init =
+        widget.targetAlbumId ?? ref.read(gallerySaveTargetProvider).albumId;
+    return init == stagingId || init == favoritesId || init == savedId
+        ? null
+        : init;
   }();
   int _index = 0;
   int _kept = 0;

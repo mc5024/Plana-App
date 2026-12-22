@@ -22,9 +22,10 @@ String _albumErrorMessage(Object error) =>
 void albumError(BuildContext context, Object error) =>
     hintSnack(context, _albumErrorMessage(error), icon: Icons.error_outline);
 
-/// 收藏、回收站的固定封面图标;其余相册取图做封面,返回 null。
+/// 收藏、已保存、回收站的固定封面图标;其余相册取图做封面,返回 null。
 IconData? albumCoverIcon(String? id) => switch (id) {
   favoritesId => Icons.favorite_border,
+  savedId => Icons.download_done,
   trashId => Icons.delete_outline,
   _ => null,
 };
@@ -54,159 +55,64 @@ Future<void> toggleFavorite(BuildContext context, String imageId) async {
   );
 }
 
-/// 将暂存图存入目标相册(未指定时随当前浏览相册,浏览暂存/全部时默认存入全部相册)。
-/// [offerChangeAlbum] 为 true 时提示条右侧提供「换相册」(含退回暂存与其余相册),
-/// 否则提供「撤销」。
+/// 将单张暂存图留存到「全部相册」(退出暂存态,支持撤销)。
 Future<void> keepStagedImage(
   BuildContext context,
   WidgetRef ref,
-  ResultImage image, {
-  String? targetAlbumId,
-  bool offerChangeAlbum = false,
-}) async {
+  ResultImage image,
+) async {
   final container = ProviderScope.containerOf(context, listen: false);
   final live = ref.read(galleryProvider).results.any((r) => r.id == image.id);
   if (!live) {
     hintSnack(context, context.l10n.imageWasDeleted, icon: Icons.error_outline);
     return;
   }
-  final albums = ref.read(albumsProvider.notifier);
   final gallery = ref.read(galleryProvider.notifier);
-  final data = ref.read(albumsProvider);
-  final browseId = ref.read(galleryBrowseAlbumProvider);
-  final target =
-      targetAlbumId != null &&
-          targetAlbumId != stagingId &&
-          data.exists(targetAlbumId)
-      ? targetAlbumId
-      : defaultStoreTargetOf(data, browseId);
   final wasStaged = image.staged;
-  try {
-    AlbumChange? change;
-    if (target != null) {
-      change = await albums.organize({image.id}, {target});
-      if (!container
-          .read(galleryProvider)
-          .results
-          .any((r) => r.id == image.id)) {
-        if (context.mounted) {
-          hintSnack(
-            context,
-            context.l10n.imageWasDeleted,
-            icon: Icons.error_outline,
-          );
-        }
-        return;
-      }
-    } else {
-      gallery.markKept([image.id]);
-    }
-    if (!context.mounted) return;
-    final name = ref.read(albumsProvider).name(target);
-    hintSnack(
-      context,
-      context.l10n.keptToNamed(name),
-      icon: Icons.check_circle_outline,
-      actionLabel: offerChangeAlbum
-          ? context.l10n.changeAlbum
-          : context.l10n.undo,
-      onAction: offerChangeAlbum
-          ? () => unawaited(
-              _changeStoredAlbum(
-                context,
-                image.id,
-                fromAlbum: target,
-                priorChange: change,
-                wasStaged: wasStaged,
-              ),
-            )
-          : () => unawaited(() async {
-              try {
-                if (change != null) await albums.undo(change);
-                if (wasStaged &&
-                    container.read(albumsProvider).ofImage(image.id).isEmpty) {
-                  gallery.setStaged([image.id], true);
-                }
-              } catch (_) {}
-            }()),
-    );
-  } catch (e) {
-    if (context.mounted) albumError(context, e);
-  }
-}
-
-Future<void> _changeStoredAlbum(
-  BuildContext context,
-  String imageId, {
-  required String? fromAlbum,
-  required AlbumChange? priorChange,
-  required bool wasStaged,
-}) async {
+  gallery.markKept([image.id]);
   if (!context.mounted) return;
-  final container = ProviderScope.containerOf(context, listen: false);
-  final pick = await showAlbumMovePicker(
+  hintSnack(
     context,
-    sourceAlbum: fromAlbum,
-    includeAll: fromAlbum != null,
-    includeStaging: wasStaged,
-  );
-  if (pick == null || !context.mounted) return;
-  if (!container.read(galleryProvider).results.any((r) => r.id == imageId)) {
-    hintSnack(context, context.l10n.imageWasDeleted, icon: Icons.error_outline);
-    return;
-  }
-  final albums = container.read(albumsProvider.notifier);
-  final gallery = container.read(galleryProvider.notifier);
-  try {
-    if (pick.id == stagingId) {
-      if (priorChange != null) await albums.undo(priorChange);
+    context.l10n.keptToNamed(allPhotosName),
+    icon: Icons.check_circle_outline,
+    actionLabel: context.l10n.undo,
+    onAction: () {
       if (wasStaged &&
-          container.read(albumsProvider).ofImage(imageId).isEmpty) {
-        gallery.setStaged([imageId], true);
+          container.read(albumsProvider).ofImage(image.id).isEmpty) {
+        gallery.setStaged([image.id], true);
       }
-      return;
-    }
-    final AlbumChange change;
-    if (pick.id == null) {
-      if (fromAlbum == null) return;
-      change = await albums.organize({imageId}, const {}, sources: {fromAlbum});
-    } else {
-      change = await albums.organize(
-        {imageId},
-        {pick.id!},
-        sources: fromAlbum == null ? null : {fromAlbum},
-      );
-    }
-    if (!context.mounted) return;
-    if (!container.read(galleryProvider).results.any((r) => r.id == imageId)) {
-      hintSnack(
-        context,
-        context.l10n.imageWasDeleted,
-        icon: Icons.error_outline,
-      );
-      return;
-    }
-    final name = container.read(albumsProvider).name(pick.id);
-    hintSnack(
-      context,
-      context.l10n.keptToNamed(name),
-      icon: Icons.check_circle_outline,
-      actionLabel: context.l10n.undo,
-      onAction: () => unawaited(albums.undo(change).catchError((Object _) {})),
-    );
-  } catch (e) {
-    if (context.mounted) albumError(context, e);
-  }
+    },
+  );
 }
 
-/// 选择图库页当前浏览的相册(画布与底部胶片条跟随此选择)。
-Future<void> showGalleryBrowseAlbumPicker(BuildContext context) async {
+/// 选择新图保存相册(含全部相册、暂存相册与用户相册,不含收藏),选完同时切图库浏览过去。
+Future<void> showGallerySaveAlbumPicker(BuildContext context) async {
   final container = ProviderScope.containerOf(context, listen: false);
   final pick = await _pickAlbum(
     context,
-    title: context.l10n.browseAlbums,
+    title: context.l10n.saveTo,
+    keyPrefix: 'save-album-choice',
+    includeStaging: true,
+    includeFavorites: false,
+    checked: (id: container.read(gallerySaveTargetProvider).albumId),
+  );
+  if (pick == null) return;
+  try {
+    container.read(albumsProvider.notifier).setSave(pick.id);
+  } catch (e) {
+    if (context.mounted) albumError(context, e);
+  }
+}
+
+/// 选一个相册来浏览(空相册页的「选择相册」):点一张就切过去,不改保存相册。
+Future<void> showAlbumBrowsePicker(BuildContext context) async {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final pick = await _pickAlbum(
+    context,
+    title: context.l10n.chooseAlbum,
     keyPrefix: 'browse-album-choice',
     includeStaging: true,
+    includeSaved: true,
     includeFavorites: true,
     checked: (id: container.read(galleryBrowseAlbumProvider)),
   );
@@ -241,6 +147,7 @@ Future<({String? id})?> _pickAlbum(
   String? exclude,
   bool includeAll = true,
   bool includeStaging = false,
+  bool includeSaved = false,
   bool includeFavorites = true,
   ({String? id})? checked,
 }) => showModalBottomSheet<({String? id})>(
@@ -252,13 +159,14 @@ Future<({String? id})?> _pickAlbum(
     exclude: exclude,
     includeAll: includeAll,
     includeStaging: includeStaging,
+    includeSaved: includeSaved,
     includeFavorites: includeFavorites,
     checked: checked,
   ),
 );
 
-/// 选一个相册的面板,「浏览相册」「移动到」共用。点一本即选中并关闭,
-/// 返回 `(id: …)`(null 是全部相册,stagingId 是暂存相册);「新建」建完直接选它。
+/// 选一个相册的面板,「保存到」「选择相册」「移动到」共用。点一本即选中并关闭,
+/// 返回 `(id: …)`(null 是全部相册,stagingId 是暂存,savedId 是已保存);「新建」建完直接选它。
 /// 面板只管选,选完由调用方去做:连点两下也只会关一次。
 class _AlbumChoiceSheet extends ConsumerWidget {
   const _AlbumChoiceSheet({
@@ -267,6 +175,7 @@ class _AlbumChoiceSheet extends ConsumerWidget {
     this.exclude,
     this.includeAll = true,
     this.includeStaging = false,
+    this.includeSaved = false,
     this.includeFavorites = true,
     this.checked,
   });
@@ -278,6 +187,7 @@ class _AlbumChoiceSheet extends ConsumerWidget {
   final String? exclude;
   final bool includeAll;
   final bool includeStaging;
+  final bool includeSaved;
   final bool includeFavorites;
 
   /// 打勾的那一项;null = 不打勾。
@@ -295,6 +205,10 @@ class _AlbumChoiceSheet extends ConsumerWidget {
       for (final r in photos)
         if (r.staged) r,
     ];
+    final saved = [
+      for (final r in photos)
+        if (r.saved) r,
+    ];
     final kept = [
       for (final r in photos)
         if (!r.staged) r,
@@ -305,6 +219,7 @@ class _AlbumChoiceSheet extends ConsumerWidget {
       final items = switch (id) {
         null => kept,
         stagingId => staged,
+        savedId => saved,
         _ => byAlbum[id] ?? const <ResultImage>[],
       };
       final on = checked != null && checked.id == id;
@@ -394,10 +309,11 @@ class _AlbumChoiceSheet extends ConsumerWidget {
                   ),
                 );
                 if (!hasGroups) {
-                  // 照相册墙的顺序,回收站不在其列;「浏览相册」置顶「暂存相册」
+                  // 照相册墙的顺序,回收站不在其列;「全部相册」在前,「暂存相册」紧随其后
                   final ids = <String?>[
-                    if (includeStaging) stagingId,
                     if (includeAll) null,
+                    if (includeStaging) stagingId,
+                    if (includeSaved) savedId,
                     for (final id in albums.order)
                       if (id != trashId &&
                           id != exclude &&
@@ -422,8 +338,9 @@ class _AlbumChoiceSheet extends ConsumerWidget {
                   );
                 }
                 final fixedIds = <String?>[
-                  if (includeStaging) stagingId,
                   if (includeAll) null,
+                  if (includeStaging) stagingId,
+                  if (includeSaved) savedId,
                   if (includeFavorites && exclude != favoritesId) favoritesId,
                 ];
                 final sections = <({String label, List<String> ids})>[

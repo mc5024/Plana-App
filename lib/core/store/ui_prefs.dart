@@ -25,7 +25,8 @@ class UiPrefs {
     this.completionByHeat = true,
     this.galleryDaysFilter = 0,
     this.galleryDateFilter,
-    this.galleryBrowseAlbum = 'staging',
+    this.galleryBrowseAlbum = '',
+    this.gallerySaveAlbum = '',
     this.galleryColumns = 3,
     this.inspirationColumns = const {},
     this.lastPages = const {},
@@ -55,8 +56,9 @@ class UiPrefs {
   GalleryDateFilter get dateFilter =>
       galleryDateFilter ?? GalleryDateFilter.legacy(galleryDaysFilter);
 
-  /// 图库页浏览相册('staging' 或空串=暂存相册,'__all__'=全部相册,其余为收藏或用户相册 id)。
+  /// 空字符串代表全部相册；浏览与新图保存位置分别记录。
   final String galleryBrowseAlbum;
+  final String gallerySaveAlbum;
 
   /// 图库网格的列数(双指捏合调,2~5)。与分组维度共用一个值 ——
   /// 系统相册也只有一个缩放档,分开记两份只会让人捏完切个分组又变回去。
@@ -96,6 +98,7 @@ class UiPrefs {
     int? galleryDaysFilter,
     GalleryDateFilter? galleryDateFilter,
     String? galleryBrowseAlbum,
+    String? gallerySaveAlbum,
     int? galleryColumns,
     Map<String, int>? inspirationColumns,
     Map<String, String>? lastPages,
@@ -116,6 +119,7 @@ class UiPrefs {
             ? GalleryDateFilter.legacy(galleryDaysFilter)
             : this.galleryDateFilter),
     galleryBrowseAlbum: galleryBrowseAlbum ?? this.galleryBrowseAlbum,
+    gallerySaveAlbum: gallerySaveAlbum ?? this.gallerySaveAlbum,
     galleryColumns: galleryColumns ?? this.galleryColumns,
     inspirationColumns: inspirationColumns ?? this.inspirationColumns,
     lastPages: lastPages ?? this.lastPages,
@@ -135,6 +139,7 @@ class UiPrefs {
     'galleryDaysFilter': galleryDaysFilter,
     'galleryDateFilter': dateFilter.toJson(),
     'galleryBrowseAlbum': galleryBrowseAlbum,
+    'gallerySaveAlbum': gallerySaveAlbum,
     'galleryColumns': galleryColumns,
     'inspirationColumns': inspirationColumns,
     'lastPages': lastPages,
@@ -174,9 +179,13 @@ class UiPrefs {
     ).restored,
     galleryBrowseAlbum:
         j['galleryBrowseAlbum'] is String &&
-            (j['galleryBrowseAlbum'] as String).isNotEmpty
+            j['galleryBrowseAlbum'] != '__all__'
         ? j['galleryBrowseAlbum'] as String
-        : 'staging',
+        : '',
+    gallerySaveAlbum:
+        j['gallerySaveAlbum'] is String && j['gallerySaveAlbum'] != '__all__'
+        ? j['gallerySaveAlbum'] as String
+        : '',
     galleryColumns: j['galleryColumns'] is num
         ? (j['galleryColumns'] as num).toInt().clamp(
             kGalleryMinColumns,

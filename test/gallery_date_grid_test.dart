@@ -216,9 +216,9 @@ void main() {
     await tester.tap(find.text('历史'));
     await tester.pumpAndSettle();
     expect(find.text('全部相册'), findsOneWidget);
-    // 顶部全部相册 Hero 为「0 张作品」，收藏、回收站和暂存相册各显示「0 张」
+    // 顶部全部相册 Hero 为「0 张作品」，收藏、回收站、暂存和已保存各显示「0 张」
     expect(find.text('0 张作品'), findsOneWidget);
-    expect(find.text('0 张'), findsNWidgets(3));
+    expect(find.text('0 张'), findsNWidgets(4));
 
     await tester.tap(find.text('全部相册'));
     await tester.pumpAndSettle();

@@ -22,7 +22,6 @@ import 'package:plana_app/features/gallery/gallery_state.dart';
 import 'package:plana_app/features/gallery/models.dart';
 import 'package:plana_app/features/gallery/widgets/gallery_cull_page.dart';
 import 'package:plana_app/features/gallery/widgets/gallery_grid_sheet.dart';
-import 'package:plana_app/features/gallery/widgets/gallery_workflow_guide.dart';
 import 'package:plana_app/features/generate/canvas_models.dart';
 import 'package:plana_app/features/generate/generate_state.dart';
 import 'package:plana_app/features/generate/generation_controller.dart';
@@ -269,7 +268,7 @@ void main() {
     );
   });
 
-  test('启动自愈 staged 与相册归属冲突，且存量非暂存用户平滑迁移到全部相册', () async {
+  test('启动自愈 staged 与相册归属冲突，默认浏览与保存相册均为全部相册', () async {
     final root = _tempRoot('plana_boot_migrate');
     final stores = await AppStores.open(rootOverride: root);
     final c = _container(stores);
@@ -287,23 +286,22 @@ void main() {
     await albums.organize({conflicted.id}, {trip});
     await _settle(stores);
 
-    // 人为制造 index.json 中 staged=true 与 albums.json 归属并存，并模拟旧版无 browseAlbum 配置
+    // 人为制造 index.json 中 staged=true 与 albums.json 归属并存，并写入旧版 __all__ 偏好
     final indexFile = File('${root.path}/gallery/index.json');
     final indexJson =
         jsonDecode(indexFile.readAsStringSync()) as Map<String, dynamic>;
     for (final e in indexJson['items'] as List) {
       final m = e as Map;
-      if (m['id'] == conflicted.id) m['st'] = true;
+      if (m['id'] == conflicted.id) m['stg'] = true;
     }
     indexFile.writeAsStringSync(jsonEncode(indexJson));
 
     final prefsFile = File('${root.path}/settings.json');
-    if (prefsFile.existsSync()) {
-      final pj =
-          jsonDecode(prefsFile.readAsStringSync()) as Map<String, dynamic>;
-      pj.remove('ui_prefs');
-      prefsFile.writeAsStringSync(jsonEncode(pj));
-    }
+    final pj = prefsFile.existsSync()
+        ? jsonDecode(prefsFile.readAsStringSync()) as Map<String, dynamic>
+        : <String, dynamic>{};
+    pj['ui_prefs'] = jsonEncode({'galleryBrowseAlbum': '__all__'});
+    prefsFile.writeAsStringSync(jsonEncode(pj));
 
     final stores2 = await AppStores.open(rootOverride: root);
     final healed = stores2.gallery.initialResults.firstWhere(
@@ -311,18 +309,20 @@ void main() {
     );
     expect(healed.staged, isFalse);
     final c2 = _container(stores2);
-    expect(c2.read(uiPrefsProvider).galleryBrowseAlbum, allPhotosBrowseKey);
+    expect(c2.read(uiPrefsProvider).galleryBrowseAlbum, '');
     expect(c2.read(galleryBrowseAlbumProvider), isNull);
+    expect(c2.read(gallerySaveTargetProvider).albumId, isNull);
     expect(
       c2.read(galleryProvider).results.map((r) => r.id),
       containsAll([kept.id, conflicted.id]),
     );
 
-    // 全新空库仍默认进入暂存相册
+    // 全新空库默认也落回全部相册
     final emptyRoot = _tempRoot('plana_fresh_install');
     final fresh = await AppStores.open(rootOverride: emptyRoot);
     final cFresh = _container(fresh);
-    expect(cFresh.read(galleryBrowseAlbumProvider), stagingId);
+    expect(cFresh.read(galleryBrowseAlbumProvider), isNull);
+    expect(cFresh.read(gallerySaveTargetProvider).albumId, isNull);
   });
 
   test('演变链父节点不在当前视图时兄弟分支仍合并成单栈，leads 列表引用缓存生效', () {
@@ -543,62 +543,6 @@ void main() {
     expect(c.read(galleryProvider).results.map((r) => r.id), contains('c0'));
     expect(find.text('1/3'), findsOneWidget);
     expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('图库引导在 360×640 与 1.3 倍字号下无溢出，中文第 2 页文案指向左下角', (tester) async {
-    tester.view.physicalSize = const Size(360, 640);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
-    for (final locale in [const Locale('zh'), const Locale('en')]) {
-      final stores = AppStores.ephemeral();
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [appStoresProvider.overrideWithValue(stores)],
-          child: MaterialApp(
-            locale: locale,
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            theme: AppTheme.light(),
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(
-                context,
-              ).copyWith(textScaler: const TextScaler.linear(1.3)),
-              child: child!,
-            ),
-            home: Scaffold(
-              body: Builder(
-                builder: (context) => TextButton(
-                  onPressed: () =>
-                      showGalleryWorkflowGuide(context, stores.prefs),
-                  child: const Text('guide'),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('guide'));
-      await tester.pump(const Duration(milliseconds: 350));
-      await tester.pump(const Duration(milliseconds: 1800));
-      await tester.pump(const Duration(milliseconds: 1800));
-      expect(tester.takeException(), isNull);
-
-      await tester.tap(find.byKey(const ValueKey('gallery-guide-primary')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.pump(const Duration(milliseconds: 2500));
-      if (locale.languageCode == 'zh') {
-        expect(find.textContaining('左下角'), findsWidgets);
-        expect(find.textContaining('左上角'), findsNothing);
-      }
-      expect(tester.takeException(), isNull);
-
-      await tester.tap(find.byKey(const ValueKey('gallery-guide-primary')));
-      await tester.pumpAndSettle();
-      expect(needsGalleryWorkflowGuide(stores.prefs), isFalse);
-    }
   });
 
   testWidgets('调参弹窗小跨度连续参数加减有效、无浮点尾数漂移且非负参数屏蔽负号', (tester) async {

@@ -12,7 +12,6 @@ import 'package:plana_app/core/net/nai_client.dart';
 import 'package:plana_app/core/store/app_stores.dart';
 import 'package:plana_app/core/store/gen_settings.dart';
 import 'package:plana_app/features/gallery/models.dart';
-import 'package:plana_app/features/gallery/widgets/gallery_workflow_guide.dart';
 import 'package:plana_app/features/gallery/widgets/result_badge_chip.dart';
 import 'package:plana_app/features/generate/widgets/common.dart';
 import 'package:plana_app/features/inspiration/tag_editor_page.dart';
@@ -101,7 +100,6 @@ Future<void> _pumpEnglish(WidgetTester tester, Size size) async {
   tester.platformDispatcher.localesTestValue = [const Locale('en', 'US')];
   addTearDown(tester.platformDispatcher.clearLocalesTestValue);
   final stores = AppStores.ephemeral();
-  markGalleryWorkflowGuideSeen(stores.prefs);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [

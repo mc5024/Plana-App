@@ -283,4 +283,52 @@ void main() {
     await expectGlide(tester, 'gen2', from: x2, to: x2 - _slot);
     expect(controllerOf(tester).offset, 0);
   });
+
+  testWidgets('右侧相册入口固定占位，不与缩略图滚动区重叠，滚到底仍可点中最后一张', (tester) async {
+    phone(tester);
+    String? picked;
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: FilmStrip(
+                results: all,
+                selectedId: 'gen0',
+                onSelect: (id) => picked = id,
+                onShare: (_) {},
+                onFavorite: (_) {},
+                isFavorite: (_) => false,
+                onDelete: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final scrollRect = tester.getRect(find.byType(CustomScrollView));
+    final btn = find.byKey(const ValueKey('film-strip-albums-btn'));
+    expect(btn, findsOneWidget);
+    final btnRect = tester.getRect(btn);
+    expect(scrollRect.right, lessThanOrEqualTo(btnRect.left));
+
+    // 滚到最尾端，最后一张缩略图完整留在滚动区内且可点中，不被相册按钮遮挡。
+    final sc = controllerOf(tester);
+    sc.jumpTo(sc.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final lastThumb = find.byWidgetPredicate(
+      (w) => w is ResultThumb && w.result.id == 'gen15',
+    );
+    expect(lastThumb, findsOneWidget);
+    final lastRect = tester.getRect(lastThumb);
+    expect(lastRect.right, lessThanOrEqualTo(btnRect.left));
+    expect(lastRect.center.dy, closeTo(btnRect.center.dy, 0.5));
+    await tester.tap(lastThumb);
+    await tester.pump();
+    expect(picked, 'gen15');
+    expect(tester.takeException(), isNull);
+  });
 }

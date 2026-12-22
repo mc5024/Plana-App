@@ -168,7 +168,7 @@ void main() {
       expect(c.read(galleryProvider).selectedId, isNull);
       expect(c.read(galleryProvider).results, hasLength(scoped ? 5 : 0));
       expect(c.read(galleryBrowseAlbumProvider), scoped ? album : null);
-      expect(c.read(gallerySaveTargetProvider).albumId, stagingId);
+      expect(c.read(gallerySaveTargetProvider).albumId, isNull);
     });
   }
 
@@ -256,55 +256,64 @@ void main() {
     expect(c.read(galleryProvider).results, isEmpty);
     expect(c.read(albumsProvider).albums, isEmpty);
     expect(c.read(albumsProvider).memberships, isEmpty);
-    expect(c.read(galleryBrowseAlbumProvider), stagingId);
-    expect(c.read(gallerySaveTargetProvider).albumId, stagingId);
+    expect(c.read(galleryBrowseAlbumProvider), isNull);
+    expect(c.read(gallerySaveTargetProvider).albumId, isNull);
     await stores.prefs.write(key: '_test_barrier', value: '1');
     final back = await AppStores.open(rootOverride: root);
     expect(back.gallery.initialResults, isEmpty);
     expect(back.albums.data.albums, isEmpty);
   });
 
-  test('新图固定保存到暂存相册；切换浏览相册不影响保存目标与入队目标', () async {
+  test('新图默认保存到全部相册；设为保存相册同步切浏览且可随时选暂存或用户相册，收藏不可设为保存相册', () async {
     final albums = c.read(albumsProvider.notifier);
-    expect(c.read(gallerySaveTargetProvider).albumId, stagingId);
-    expect(c.read(galleryBrowseAlbumProvider), stagingId);
+    expect(c.read(gallerySaveTargetProvider).albumId, isNull);
+    expect(c.read(galleryBrowseAlbumProvider), isNull);
     final a = await albums.create('A'), b = await albums.create('B');
     c.read(generationProvider.notifier).select('running-preview');
-    albums.browse(a);
+    albums.setSave(a);
     expect(c.read(galleryBrowseAlbumProvider), a);
-    expect(c.read(gallerySaveTargetProvider).albumId, stagingId);
+    expect(c.read(gallerySaveTargetProvider).albumId, a);
     expect(c.read(generationProvider).selectedId, 'running-preview');
     c.read(genQueueProvider.notifier).enqueue();
+    albums.setSave(stagingId);
+    expect(c.read(genQueueProvider).items.single.galleryTarget.albumId, a);
+    expect(c.read(galleryBrowseAlbumProvider), stagingId);
+    expect(c.read(gallerySaveTargetProvider).albumId, stagingId);
     albums.browse(b);
-    expect(
-      c.read(genQueueProvider).items.single.galleryTarget.albumId,
-      stagingId,
-    );
     expect(c.read(galleryBrowseAlbumProvider), b);
     expect(c.read(gallerySaveTargetProvider).albumId, stagingId);
+    expect(() => albums.setSave(favoritesId), throwsStateError);
   });
 
-  test('浏览其他相册时新图固定进暂存相册并在视图头部双区展示，重启恢复浏览相册且原图仅一份', () async {
+  test('选暂存相册为保存目标时新图带 staged 标记，归类相册后解除暂存且重启恢复保存与浏览偏好', () async {
     final albums = c.read(albumsProvider.notifier);
     final a = await albums.create('A'), b = await albums.create('B');
-    albums.browse(b);
-    final image = await c
+    albums.setSave(stagingId);
+    final staged = await c
         .read(galleryProvider.notifier)
         .addResultToGallery(
           bytes: png,
           width: 1,
           height: 1,
           seed: 42,
+          target: c.read(gallerySaveTargetProvider),
           select: false,
         );
-    expect(image.staged, isTrue);
-    expect(c.read(galleryBrowseAlbumProvider), b);
-    // 暂存图始终出现在视图头部供双区胶片条展示,但与相册本体隔开。
-    expect(c.read(galleryViewProvider).results.single.id, image.id);
-    expect(c.read(galleryViewProvider).stagedCount, 1);
-    await albums.organize({image.id}, {a, b});
-    expect(c.read(galleryViewProvider).results.single.id, image.id);
-    expect(c.read(galleryViewProvider).stagedCount, 0);
+    expect(staged.staged, isTrue);
+    expect(c.read(galleryViewProvider).results.single.id, staged.id);
+    // 浏览其他相册时不再把暂存图硬塞到顶部双区。
+    albums.browse(b);
+    expect(c.read(galleryViewProvider).results, isEmpty);
+    await albums.organize({staged.id}, {a, b});
+    expect(c.read(galleryViewProvider).results.single.id, staged.id);
+    expect(
+      c
+          .read(galleryProvider)
+          .results
+          .firstWhere((r) => r.id == staged.id)
+          .staged,
+      isFalse,
+    );
     expect(await Directory('${root.path}/gallery/images').list().length, 1);
     await stores.prefs.write(key: '_test_barrier', value: '1');
     final back = await AppStores.open(rootOverride: root);
@@ -312,48 +321,12 @@ void main() {
       jsonDecode(back.prefs.get('ui_prefs')!),
     );
     expect(restoredPrefs.galleryBrowseAlbum, b);
-    expect(back.albums.data.ofImage(image.id), {a, b});
-    expect(back.gallery.initialResults.single.id, image.id);
+    expect(restoredPrefs.gallerySaveAlbum, stagingId);
+    expect(back.albums.data.ofImage(staged.id), {a, b});
+    expect(back.gallery.initialResults.single.id, staged.id);
   });
 
-  test('非暂存浏览态隔离历史旧暂存，切换浏览相册清零会话暂存；默认存入目标按相册映射', () async {
-    final albums = c.read(albumsProvider.notifier);
-    final a = await albums.create('A'), b = await albums.create('B');
-    // 在默认暂存相册下生成历史暂存图
-    final oldStaged = await c
-        .read(galleryProvider.notifier)
-        .addResultToGallery(bytes: png, width: 1, height: 1, seed: 11);
-    expect(c.read(galleryViewProvider).results.map((e) => e.id), [
-      oldStaged.id,
-    ]);
-    // 切到相册 A:不带入旧暂存
-    albums.browse(a);
-    expect(c.read(galleryViewProvider).results, isEmpty);
-    expect(c.read(galleryViewProvider).stagedCount, 0);
-    // 在相册 A 下新生成:仅本次新图出现在头部
-    final freshA = await c
-        .read(galleryProvider.notifier)
-        .addResultToGallery(bytes: png, width: 1, height: 1, seed: 12);
-    expect(c.read(galleryViewProvider).results.map((e) => e.id), [freshA.id]);
-    expect(c.read(galleryViewProvider).stagedCount, 1);
-    // 切到相册 B:会话暂存归零;切回暂存相册仍能看到全部两张暂存图
-    albums.browse(b);
-    expect(c.read(galleryViewProvider).results, isEmpty);
-    albums.browse(stagingId);
-    expect(c.read(galleryViewProvider).results.map((e) => e.id), [
-      freshA.id,
-      oldStaged.id,
-    ]);
-    // 默认存入目标:暂存/全部 -> 全部相册(null),收藏/用户相册 -> 自身
-    final data = c.read(albumsProvider);
-    expect(defaultStoreTargetOf(data, stagingId), isNull);
-    expect(defaultStoreTargetOf(data, null), isNull);
-    expect(defaultStoreTargetOf(data, favoritesId), favoritesId);
-    expect(defaultStoreTargetOf(data, a), a);
-    expect(defaultStoreTargetOf(data, 'deleted-id'), isNull);
-  });
-
-  test('切空图库不会退回全量图片；删除正在浏览的相册后回落暂存相册，图片保留在全部相册', () async {
+  test('切空图库不会退回全量图片；删除正在浏览与保存的相册后回落全部相册，图片保留在全部相册', () async {
     final albums = c.read(albumsProvider.notifier);
     final a = await albums.create('A'), b = await albums.create('B');
     final image = await c
@@ -365,10 +338,11 @@ void main() {
           seed: 1,
           target: GallerySaveTarget.album(a),
         );
-    albums.browse(b);
+    albums.setSave(b);
     expect(c.read(galleryViewProvider).selected, isNull);
     await albums.delete(b);
-    expect(c.read(galleryBrowseAlbumProvider), stagingId);
+    expect(c.read(galleryBrowseAlbumProvider), isNull);
+    expect(c.read(gallerySaveTargetProvider).albumId, isNull);
     await albums.delete(a);
     final other = await c
         .read(galleryProvider.notifier)
@@ -420,5 +394,59 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(rc.read(genNoticeProvider), isNull);
     expect(await file.readAsString(), 'broken');
+  });
+
+  test('已保存相册只汇总已保存到手机的照片，可浏览不可设为保存相册，且重启可恢复浏览偏好', () async {
+    final albums = c.read(albumsProvider.notifier);
+    final gallery = c.read(galleryProvider.notifier);
+    final r1 = await gallery.addResultToGallery(
+      bytes: png,
+      width: 1,
+      height: 1,
+      seed: 11,
+      target: const GallerySaveTarget.all(),
+    );
+    final r2 = await gallery.addResultToGallery(
+      bytes: png,
+      width: 1,
+      height: 1,
+      seed: 12,
+      target: const GallerySaveTarget.staging(),
+    );
+    await gallery.addResultToGallery(
+      bytes: png,
+      width: 1,
+      height: 1,
+      seed: 13,
+      target: const GallerySaveTarget.all(),
+    );
+
+    expect(() => albums.setSave(savedId), throwsStateError);
+    expect(() => albums.browse(savedId, alsoSave: true), throwsStateError);
+
+    albums.browse(savedId);
+    expect(c.read(galleryBrowseAlbumProvider), savedId);
+    expect(c.read(gallerySaveTargetProvider).albumId, isNull);
+    expect(c.read(galleryViewProvider).results, isEmpty);
+
+    gallery.markSaved([r1.id, r2.id]);
+    expect(
+      c.read(galleryViewProvider).results.map((r) => r.id).toSet(),
+      {r1.id, r2.id},
+    );
+
+    // 取消暂存不影响已在「已保存」视图中的照片。
+    gallery.markKept([r2.id]);
+    expect(
+      c.read(galleryViewProvider).results.map((r) => r.id).toSet(),
+      {r1.id, r2.id},
+    );
+
+    await stores.prefs.write(key: '_test_barrier', value: '1');
+    final back = await AppStores.open(rootOverride: root);
+    final restoredPrefs = UiPrefs.fromJson(
+      jsonDecode(back.prefs.get('ui_prefs')!),
+    );
+    expect(restoredPrefs.galleryBrowseAlbum, savedId);
   });
 }

@@ -20,7 +20,6 @@ import 'save_settings.dart';
 import 'share_pipeline.dart';
 import 'widgets/film_strip.dart';
 import 'widgets/gallery_grid_sheet.dart';
-import 'widgets/gallery_workflow_guide.dart';
 import 'widgets/result_canvas.dart';
 import '../../l10n/l10n.dart';
 
@@ -57,10 +56,6 @@ String _hintText(AppLocalizations l, String key) => switch (key) {
 class _GalleryPageState extends ConsumerState<GalleryPage>
     with AutomaticKeepAliveClientMixin {
   bool _hintChecked = false;
-  bool _guideChecked = false;
-  bool _guideShowing = false;
-  Timer? _guideTimer;
-  final Set<String> _storingIds = {};
 
   /// 最近一次成功显示的原图字节。切到尚未读盘的老图时先继续画它,
   /// 避免空窗期露占位;新图解码完由 gaplessPlayback 无缝换掉。
@@ -101,7 +96,6 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
 
   @override
   void dispose() {
-    _guideTimer?.cancel();
     _pv.dispose();
     super.dispose();
   }
@@ -182,62 +176,6 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
     await SharePlus.instance.share(ShareParams(files: prep.files));
   }
 
-  /// 首次切到图库页时弹一次新版图库使用引导(只弹一次)。
-  bool _maybeWorkflowGuide(bool front) {
-    if (!front) {
-      _guideTimer?.cancel();
-      _guideTimer = null;
-      return false;
-    }
-    if (_guideShowing) return true;
-    if (_guideChecked) return false;
-    if (ref.read(inpaintSessionProvider) != null) return false;
-    final prefs = ref.read(prefsStoreProvider);
-    if (!needsGalleryWorkflowGuide(prefs)) {
-      _guideChecked = true;
-      return false;
-    }
-    if (_guideTimer?.isActive ?? false) return true;
-    _guideTimer = Timer(const Duration(milliseconds: 260), () {
-      _guideTimer = null;
-      if (!mounted || ref.read(shellIndexProvider) != kTabGallery) return;
-      if (ref.read(inpaintSessionProvider) != null) return;
-      // 顶层已有其他弹层/路由时本次暂缓，待返回图库主路由再弹
-      if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
-      _guideChecked = true;
-      _guideShowing = true;
-      unawaited(
-        showGalleryWorkflowGuide(context, prefs).whenComplete(() {
-          if (mounted) {
-            setState(() => _guideShowing = false);
-          } else {
-            _guideShowing = false;
-          }
-        }),
-      );
-    });
-    return true;
-  }
-
-  Future<void> _storeStaged(
-    ResultImage image, {
-    bool offerChangeAlbum = false,
-  }) async {
-    if (!_storingIds.add(image.id)) return;
-    if (mounted) setState(() {});
-    try {
-      await keepStagedImage(
-        context,
-        ref,
-        image,
-        offerChangeAlbum: offerChangeAlbum,
-      );
-    } finally {
-      _storingIds.remove(image.id);
-      if (mounted) setState(() {});
-    }
-  }
-
   /// 图库里有图了 → 提一条还没提过的引导(见 [_kGalleryHints])。
   /// 每进程只判一次(_hintChecked),真正的"提过没"以落盘的标记为准。
   void _maybeHint(bool hasImage) {
@@ -275,8 +213,7 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
 
     // 页面常驻,停在别的 tab 时也会重建:只在图库在前台时提引导
     final front = ref.watch(shellIndexProvider.select((i) => i == kTabGallery));
-    final showingGuide = _maybeWorkflowGuide(front);
-    if (!showingGuide && !_guideShowing) _maybeHint(front && !state.isEmpty);
+    _maybeHint(front && !state.isEmpty);
 
     if (!gen.busy && state.isEmpty && inpaint == null && pool.jobs.isEmpty) {
       return const _EmptyGallery();
@@ -397,7 +334,7 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
                                 Positioned(
                                   left: 12,
                                   bottom: 4,
-                                  child: BrowseAlbumChip(),
+                                  child: SaveAlbumChip(),
                                 ),
                               ],
                             ),
@@ -453,11 +390,6 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
               scopeKey: viewKey,
               results: state.results,
               selectedId: state.selectedId,
-              stagedCount: state.stagedCount,
-              showStagedSplit: scope != stagingId,
-              storeTargetName: ref
-                  .watch(albumsProvider)
-                  .name(defaultStoreTargetOf(ref.watch(albumsProvider), scope)),
               onSelect: (id) {
                 // 生成中点历史图 = 解除跟随(任务继续);平时就是普通选图
                 ref.read(generationProvider.notifier).select(null);
@@ -465,15 +397,6 @@ class _GalleryPageState extends ConsumerState<GalleryPage>
               },
               onShare: _shareOne,
               onFavorite: (id) => toggleFavorite(context, id),
-              onStore: (id) {
-                final image = ref
-                    .read(galleryProvider)
-                    .results
-                    .where((r) => r.id == id)
-                    .firstOrNull;
-                if (image == null) return;
-                unawaited(_storeStaged(image, offerChangeAlbum: true));
-              },
               isFavorite: (id) => ref.read(albumsProvider).isFavorite(id),
               onDelete: (id) {
                 final gallery = ref.read(galleryProvider.notifier);
@@ -712,6 +635,7 @@ class _EmptyGallery extends ConsumerWidget {
     final scope = ref.watch(galleryBrowseAlbumProvider);
     final inAlbum = scope != null;
     final isStaging = scope == stagingId;
+    final isSaved = scope == savedId;
     final hasTrash = ref.watch(
       galleryProvider.select((s) => s.trash.isNotEmpty),
     );
@@ -720,7 +644,11 @@ class _EmptyGallery extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            isStaging ? Icons.inbox_outlined : Icons.photo_library_outlined,
+            isStaging
+                ? Icons.inbox_outlined
+                : isSaved
+                ? Icons.download_done
+                : Icons.photo_library_outlined,
             size: 56,
             color: scheme.outline,
           ),
@@ -728,6 +656,8 @@ class _EmptyGallery extends ConsumerWidget {
           Text(
             isStaging
                 ? context.l10n.stagingEmpty
+                : isSaved
+                ? context.l10n.savedAlbumEmpty
                 : inAlbum
                 ? context.l10n.albumEmpty
                 : context.l10n.noWorksYet,
@@ -743,7 +673,7 @@ class _EmptyGallery extends ConsumerWidget {
               alignment: WrapAlignment.center,
               children: [
                 TextButton(
-                  onPressed: () => showGalleryBrowseAlbumPicker(context),
+                  onPressed: () => showAlbumBrowsePicker(context),
                   child: Text(context.l10n.chooseAlbum),
                 ),
                 if (hasTrash)

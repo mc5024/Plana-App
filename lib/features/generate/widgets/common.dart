@@ -527,8 +527,8 @@ class InfoNote extends StatelessWidget {
 ///
 /// 不做成泛型:调用点都不接收返回值,带上 `<T>` 只会让每处推断失败退化成
 /// dynamic。将来真有页面要回传结果,再单独加一个泛型版本。
-Route<void> sharedAxisRoute(Widget page) =>
-    MaterialPageRoute<void>(builder: (_) => page);
+Route<T> sharedAxisRoute<T>(Widget page) =>
+    MaterialPageRoute<T>(builder: (_) => page);
 
 /// 参考图横条里的可选缩略图 —— Vibe / 角色参考 共用。
 /// 不带删除角标(移除统一走详情区按钮),长按由外层拖动排序接管。
