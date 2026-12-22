@@ -446,6 +446,121 @@ void main() {
       expect(seen[1].followRedirects, isFalse);
     });
 
+    test('BackendClient.fetchResultImage 跟随合法 302 并拦截降级、非法协议与死循环', () async {
+      final bytes = Uint8List.fromList([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+
+      final seen = <http.Request>[];
+      await http.runWithClient(
+        () async {
+          final bc = BackendClient('https://backend.example');
+          final out = await bc.fetchResultImage('/api/i/abc.webp');
+          expect(out, bytes);
+        },
+        () => MockClient((req) async {
+          seen.add(req);
+          if (req.url.host == 'backend.example') {
+            return http.Response(
+              '',
+              302,
+              headers: {
+                'Location': 'https://nai-edge.example/r/abc.webp?exp=1&sig=2',
+              },
+            );
+          }
+          return http.Response.bytes(bytes, 200);
+        }),
+      );
+      expect(seen, hasLength(2));
+      expect(seen[0].followRedirects, isFalse);
+      expect(
+        seen[1].url.toString(),
+        'https://nai-edge.example/r/abc.webp?exp=1&sig=2',
+      );
+      expect(seen[1].followRedirects, isFalse);
+      expect(seen[1].headers.containsKey('Authorization'), isFalse);
+      expect(seen[1].headers.containsKey('X-App-Version'), isFalse);
+
+      for (final bad in [
+        'http://downgrade.example/r/abc.webp',
+        'file:///etc/passwd',
+      ]) {
+        final badSeen = <http.Request>[];
+        await http.runWithClient(
+          () async {
+            final bc = BackendClient('https://backend.example');
+            await expectLater(
+              bc.fetchResultImage('/api/i/abc.webp'),
+              throwsA(
+                isA<BackendException>().having((e) => e.status, 'status', 302),
+              ),
+            );
+          },
+          () => MockClient((req) async {
+            badSeen.add(req);
+            return http.Response('', 302, headers: {'location': bad});
+          }),
+        );
+        expect(badSeen, hasLength(1), reason: '应拒绝跟随 $bad');
+      }
+
+      final loopSeen = <http.Request>[];
+      await http.runWithClient(
+        () async {
+          final bc = BackendClient('https://backend.example');
+          await expectLater(
+            bc.fetchResultImage('/api/i/loop.webp'),
+            throwsA(
+              isA<BackendException>().having((e) => e.status, 'status', 302),
+            ),
+          );
+        },
+        () => MockClient((req) async {
+          loopSeen.add(req);
+          return http.Response(
+            '',
+            302,
+            headers: {
+              'location': 'https://nai-edge.example/r/hop-${loopSeen.length}',
+            },
+          );
+        }),
+      );
+      expect(loopSeen, hasLength(4));
+
+      // 4. 空闲超时真断连接:服务端发出一半后卡死,应在 idleTimeout 后立刻报错而不干等总超时
+      await _withRealHttp(() async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        server.listen((req) async {
+          req.response.statusCode = 200;
+          req.response.contentLength = 2048;
+          req.response.add([1, 2, 3, 4]);
+          await req.response.flush();
+          await Future<void>.delayed(const Duration(seconds: 5));
+          try {
+            await req.response.close();
+          } catch (_) {}
+        });
+        final sw = Stopwatch()..start();
+        final bc = BackendClient('http://127.0.0.1:${server.port}');
+        await expectLater(
+          bc.fetchResultImage(
+            '/api/i/slow.png',
+            timeout: const Duration(seconds: 5),
+            idleTimeout: const Duration(milliseconds: 250),
+          ),
+          throwsA(
+            isA<BackendException>().having(
+              (e) => e.message,
+              'message',
+              contains('超时'),
+            ),
+          ),
+        );
+        expect(sw.elapsedMilliseconds, lessThan(1500));
+      });
+    });
+
     test('BackendClient.uploadLora 关闭自动重定向', () async {
       final tmp = Directory.systemTemp.createTempSync('plana_lora_up');
       addTearDown(() => tmp.deleteSync(recursive: true));

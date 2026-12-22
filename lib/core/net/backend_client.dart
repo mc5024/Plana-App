@@ -1578,33 +1578,171 @@ class BackendClient {
     return BotTask.fromJson(j);
   }
 
+  static String? _headerValue(Map<String, String> headers, String name) {
+    final target = name.toLowerCase();
+    for (final e in headers.entries) {
+      if (e.key.toLowerCase() == target) return e.value;
+    }
+    return null;
+  }
+
   /// 取一张出图结果。[url] 就是 `result.url`(形如 `/api/i/<hash>.png`,
   /// 已含 `/api` 前缀,所以这里不走 [_u])。
   ///
   /// 不需要鉴权:哈希本身就是凭证(128 位,猜不出来)。服务端只在内存里留
   /// 10 分钟,过期即 404 —— 那是预期行为,拿到就该立刻落库。
-  Future<Uint8List> fetchResultImage(String url) async {
+  /// 服务端返回 302 时校验目标协议并手动跟随无鉴权跳转;超时、长时间无新
+  /// 字节或外部中止时会断开底层连接,避免残余下载占带宽。
+  Future<Uint8List> fetchResultImage(
+    String url, {
+    GenAbort? abort,
+    Duration timeout = const Duration(seconds: 60),
+    Duration idleTimeout = const Duration(seconds: 20),
+  }) async {
     if (baseUrl.isEmpty) throw BackendException('未配置后端地址');
-    final http.Response resp;
+    if (abort?.aborted ?? false) throw BackendException('已取消生成');
+    const maxRedirects = 3;
+    final deadline = DateTime.now().add(timeout);
+    final Uri initial;
     try {
-      resp = await _http
-          .get(Uri.parse('$baseUrl$url'))
-          .timeout(const Duration(seconds: 60));
-    } on TimeoutException {
-      throw BackendException('取结果图超时,请检查网络');
+      initial = Uri.parse('$baseUrl$url');
     } catch (_) {
       throw BackendException('取结果图失败,请检查网络');
     }
-    if (resp.statusCode == 404) {
-      throw BackendException('结果已过期(服务端只保留 10 分钟)');
-    }
-    if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      throw BackendException(
-        '取结果图失败(${resp.statusCode})',
-        status: resp.statusCode,
+    var current = initial;
+    for (var hop = 0; ; hop++) {
+      if (abort?.aborted ?? false) throw BackendException('已取消生成');
+      final remaining = deadline.difference(DateTime.now());
+      if (remaining <= Duration.zero) {
+        throw BackendException('取结果图超时,请检查网络');
+      }
+      final stop = Completer<void>();
+      var timedOut = false;
+      void stopNow() {
+        if (!stop.isCompleted) stop.complete();
+      }
+
+      abort?.whenAbort(stopNow);
+      final hardTimer = Timer(remaining, () {
+        timedOut = true;
+        stopNow();
+      });
+      var idleTimer = Timer(
+        idleTimeout < remaining ? idleTimeout : remaining,
+        () {
+          timedOut = true;
+          stopNow();
+        },
       );
+      final req = http.AbortableRequest(
+        'GET',
+        current,
+        abortTrigger: stop.future,
+      )..followRedirects = false;
+
+      final http.StreamedResponse resp;
+      try {
+        resp = await _http.send(req).timeout(remaining);
+      } on TimeoutException {
+        timedOut = true;
+        stopNow();
+        hardTimer.cancel();
+        idleTimer.cancel();
+        if (abort?.aborted ?? false) throw BackendException('已取消生成');
+        throw BackendException('取结果图超时,请检查网络');
+      } catch (_) {
+        hardTimer.cancel();
+        idleTimer.cancel();
+        stopNow();
+        if (abort?.aborted ?? false) throw BackendException('已取消生成');
+        if (timedOut) throw BackendException('取结果图超时,请检查网络');
+        throw BackendException('取结果图失败,请检查网络');
+      }
+
+      try {
+        final status = resp.statusCode;
+        final isRedirect = switch (status) {
+          301 || 302 || 303 || 307 || 308 => true,
+          _ => false,
+        };
+        if (isRedirect && hop < maxRedirects) {
+          final loc = _headerValue(resp.headers, 'location')?.trim();
+          if (loc != null && loc.isNotEmpty) {
+            Uri? next;
+            try {
+              next = current.resolve(loc);
+            } on FormatException {
+              next = null;
+            }
+            final validScheme =
+                next != null &&
+                (next.scheme == 'https' ||
+                    (next.scheme == 'http' && current.scheme == 'http'));
+            if (validScheme && next.host.isNotEmpty) {
+              try {
+                await resp.stream.drain<void>().timeout(
+                  const Duration(seconds: 2),
+                );
+              } catch (_) {}
+              current = next;
+              continue;
+            }
+          }
+        }
+        if (status == 404) {
+          unawaited(resp.stream.drain<void>().catchError((_) {}));
+          throw BackendException('结果已过期(服务端只保留 10 分钟)', status: 404);
+        }
+        if (status < 200 || status >= 300) {
+          unawaited(resp.stream.drain<void>().catchError((_) {}));
+          throw BackendException('取结果图失败($status)', status: status);
+        }
+
+        final out = BytesBuilder(copy: false);
+        void resetIdle() {
+          idleTimer.cancel();
+          final left = deadline.difference(DateTime.now());
+          if (left <= Duration.zero) {
+            timedOut = true;
+            stopNow();
+            throw TimeoutException('fetchResultImage deadline');
+          }
+          idleTimer = Timer(
+            idleTimeout < left ? idleTimeout : left,
+            () {
+              timedOut = true;
+              stopNow();
+            },
+          );
+        }
+
+        resetIdle();
+        try {
+          await for (final chunk in resp.stream) {
+            if (chunk.isNotEmpty) {
+              out.add(chunk);
+              resetIdle();
+            }
+          }
+        } on TimeoutException {
+          throw BackendException('取结果图超时,请检查网络');
+        } catch (_) {
+          if (abort?.aborted ?? false) throw BackendException('已取消生成');
+          if (timedOut) throw BackendException('取结果图超时,请检查网络');
+          throw BackendException('取结果图失败,请检查网络');
+        }
+        final bytes = out.takeBytes();
+        final expected = resp.contentLength;
+        if (expected != null && expected >= 0 && bytes.length < expected) {
+          throw BackendException('取结果图不完整,请检查网络');
+        }
+        return bytes;
+      } finally {
+        hardTimer.cancel();
+        idleTimer.cancel();
+        stopNow();
+      }
     }
-    return resp.bodyBytes;
   }
 
   /// 取消**排队中**的任务(`DELETE /api/task/{id}`,与 web 同一个端点)。

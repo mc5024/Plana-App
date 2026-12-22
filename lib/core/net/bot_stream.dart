@@ -85,6 +85,10 @@ Future<List<Uint8List>> streamBotTask({
   //
   // ⚠ 这是**采样期**的预算,不含准备阶段 —— 见下面 armWatchdog 的说明。
   Duration timeout = const Duration(minutes: 13),
+  List<Duration> fetchRetryDelays = const [
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+  ],
 }) async {
   final completer = Completer<List<Uint8List>>();
   final sw = Stopwatch()..start();
@@ -108,12 +112,52 @@ Future<List<Uint8List>> streamBotTask({
   /// [fetching] 挡的是重复取:WS 和轮询都会报 completed,让两边各取一遍就把
   /// 省下来的流量又花回去了。
   ///
-  /// **失败重试一次**:图已经画完了(钱也花了),这一步再丢就太亏。移动网络
-  /// 上一次瞬时失败很常见,而结果在服务端只留 10 分钟 —— 值得赌这一次,但
-  /// 不值得赌第二次。
+  /// 瞬时断流、超时或 5xx/429 按张退避重试(默认 1s、2s,共 3 次);404 等不可恢复错误直接失败。
   var fetching = false;
   // WS 推来的成图(序号 → 字节),先于完成消息到达。收齐了就不用再下载。
   final pushed = <int, Uint8List>{};
+
+  /// 网络中断、超时或 5xx/429 才值得重试;404(已过期)/401/403/302 直接失败。
+  bool isRetryableFetchError(Object e) {
+    if (abort?.aborted ?? false) return false;
+    if (e is! BackendException) return true;
+    final s = e.status;
+    return s == null || s == 408 || s == 429 || s >= 500;
+  }
+
+  /// 等待退避间隔;等待期间中止则提前返回。
+  Future<void> waitRetryDelay(Duration delay) async {
+    if (delay <= Duration.zero) return;
+    final wake = Completer<void>();
+    final timer = Timer(delay, () {
+      if (!wake.isCompleted) wake.complete();
+    });
+    abort?.whenAbort(() {
+      if (!wake.isCompleted) wake.complete();
+    });
+    await wake.future;
+    timer.cancel();
+  }
+
+  /// 单张按图下载,弱网断流或超时最多重试 2 次(带退避),避免多张批任务重下已成功项。
+  Future<Uint8List> fetchOne(String url) async {
+    for (var attempt = 0; ; attempt++) {
+      if (abort?.aborted ?? false) throw BackendException('已取消生成');
+      try {
+        return await client.fetchResultImage(url, abort: abort);
+      } catch (e) {
+        if (attempt >= fetchRetryDelays.length ||
+            completer.isCompleted ||
+            !isRetryableFetchError(e)) {
+          rethrow;
+        }
+        final delay = fetchRetryDelays[attempt];
+        logi('[bot] $taskId 取结果图失败(${attempt + 1}/${fetchRetryDelays.length + 1}),'
+            '${delay.inMilliseconds}ms 后重试: $e');
+        await waitRetryDelay(delay);
+      }
+    }
+  }
 
   /// 提交时声明了 result_format=webp(见 BackendClient.botGenerate):NAI 的成图是原样的
   /// 无损 WebP,按 [keepWebp] 原样交或还原成 PNG。本地还原不了就取后端现转的 PNG。
@@ -123,7 +167,7 @@ Future<List<Uint8List>> streamBotTask({
       return await compute(webpToPng, b);
     } catch (e) {
       logi('[bot] $taskId WebP 本地还原失败,改取后端还原的 PNG: $e');
-      return client.fetchResultImage('$url?fmt=png');
+      return fetchOne('$url?fmt=png');
     }
   }
 
@@ -158,24 +202,12 @@ Future<List<Uint8List>> streamBotTask({
       );
       return;
     }
-    for (var attempt = 0; attempt < 2; attempt++) {
+    try {
+      final raw = await Future.wait([for (final u in urls) fetchOne(u)]);
       if (completer.isCompleted) return;
-      final List<Uint8List> raw;
-      try {
-        raw = await Future.wait([
-          for (final u in urls) client.fetchResultImage(u),
-        ]);
-      } catch (e) {
-        if (attempt == 0) {
-          logi('[bot] $taskId 取结果图失败,重试一次: $e');
-          await Future<void>.delayed(const Duration(seconds: 1));
-          continue;
-        }
-        fail(e is BackendException ? e : BackendException('取结果图失败: $e'));
-        return;
-      }
       await finish(raw, urls, '');
-      return;
+    } catch (e) {
+      fail(e is BackendException ? e : BackendException('取结果图失败: $e'));
     }
   }
 
