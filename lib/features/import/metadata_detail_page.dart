@@ -2,18 +2,178 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/app_skin.dart';
 import '../../core/theme/app_theme.dart';
+import '../generate/auto_text.dart' show AutoTextChar, splitAutoText;
+import '../generate/display_names.dart' show sectionDisplayName;
+import '../generate/models.dart' show PromptSection;
+import '../generate/prompt_presets.dart'
+    show
+        PromptPreset,
+        detectPromptPresetDetailed,
+        kDefaultPromptPresets,
+        presetDisplayName,
+        promptPresetsProvider;
+import '../generate/section_layout.dart'
+    show decodeSectionLayout, sectionLayoutMatches;
 import '../generate/widgets/common.dart' show hintSnack, sharedAxisRoute;
 import 'image_metadata.dart';
 import 'import_panel.dart';
 import '../../l10n/l10n.dart';
 
+enum MetadataPromptSegmentKind { section, preset, autoText }
+
+class MetadataPromptSegment {
+  const MetadataPromptSegment({
+    required this.kind,
+    required this.name,
+    required this.text,
+    this.isMain = false,
+    this.preset,
+  });
+
+  final MetadataPromptSegmentKind kind;
+  final String name;
+  final String text;
+  final bool isMain;
+  final PromptPreset? preset;
+}
+
+String _sectionRawName(PromptSection r, int index) {
+  final trimmed = r.name.trim();
+  if (trimmed.isNotEmpty) return trimmed;
+  return r.isMain ? '主体' : '分区 ${index + 1}';
+}
+
+/// 识别元数据中的主提示词分区（含被预设 / 自动 `teXt:` 包裹的原图）。
+///
+/// 只有图里带有 `plana:sections` 且拼回后与对应侧的提示词匹配时才返回分区列表，
+/// 否则返回 null，调用方退回整段展示。
+({
+  List<MetadataPromptSegment>? positive,
+  List<MetadataPromptSegment>? negative,
+})
+resolveMetadataPromptSections(
+  ImageMetadata meta, {
+  List<PromptPreset> presets = kDefaultPromptPresets,
+}) {
+  final rows = decodeSectionLayout(meta.sectionLayout);
+  if (rows == null || rows.isEmpty) {
+    return (positive: null, negative: null);
+  }
+
+  final splitPos = meta.prompt.isEmpty
+      ? (prompt: '', autoText: null)
+      : splitAutoText(
+          meta.prompt,
+          characters: [
+            for (final c in meta.characters)
+              AutoTextChar(
+                prompt: c.prompt,
+                center: c.centerX != null && c.centerY != null
+                    ? (x: c.centerX!, y: c.centerY!)
+                    : null,
+              ),
+          ],
+          useCoords: meta.useCoords ?? meta.characters.isNotEmpty,
+        );
+
+  final hit = meta.isNovelAI
+      ? detectPromptPresetDetailed(
+          presets,
+          splitPos.prompt,
+          meta.negativePrompt,
+          hintQt: meta.tagHintQt,
+          hintUcPreset: meta.tagHintUcPreset,
+        )
+      : null;
+
+  final posBody = hit?.positive ?? splitPos.prompt;
+  final negBody = hit?.negative ?? meta.negativePrompt;
+
+  final posOk =
+      meta.prompt.isNotEmpty &&
+      sectionLayoutMatches(rows, posBody, positive: true);
+  if (meta.prompt.isNotEmpty && !posOk) {
+    return (positive: null, negative: null);
+  }
+
+  final negOk =
+      meta.negativePrompt.isNotEmpty &&
+      sectionLayoutMatches(rows, negBody, positive: false);
+
+  List<MetadataPromptSegment>? positive;
+  if (posOk) {
+    final segs = <MetadataPromptSegment>[
+      for (var i = 0; i < rows.length; i++)
+        if (rows[i].positive.trim().isNotEmpty)
+          MetadataPromptSegment(
+            kind: MetadataPromptSegmentKind.section,
+            name: _sectionRawName(rows[i], i),
+            text: rows[i].positive.trim(),
+            isMain: rows[i].isMain,
+          ),
+    ];
+    if (hit != null && hit.positiveRemoved.isNotEmpty) {
+      final presetSeg = MetadataPromptSegment(
+        kind: MetadataPromptSegmentKind.preset,
+        name: hit.preset.name,
+        text: hit.positiveRemoved,
+        preset: hit.preset,
+      );
+      if (hit.positiveSuffix) {
+        segs.add(presetSeg);
+      } else {
+        segs.insert(0, presetSeg);
+      }
+    }
+    if (splitPos.autoText != null && splitPos.autoText!.isNotEmpty) {
+      segs.add(
+        MetadataPromptSegment(
+          kind: MetadataPromptSegmentKind.autoText,
+          name: 'teXt',
+          text: splitPos.autoText!,
+        ),
+      );
+    }
+    if (segs.length > 1 || (segs.length == 1 && !segs.single.isMain)) {
+      positive = segs;
+    }
+  }
+
+  List<MetadataPromptSegment>? negative;
+  if (negOk) {
+    final segs = <MetadataPromptSegment>[
+      if (hit != null && hit.negativeRemoved.isNotEmpty)
+        MetadataPromptSegment(
+          kind: MetadataPromptSegmentKind.preset,
+          name: hit.preset.name,
+          text: hit.negativeRemoved,
+          preset: hit.preset,
+        ),
+      for (var i = 0; i < rows.length; i++)
+        if (rows[i].negative.trim().isNotEmpty)
+          MetadataPromptSegment(
+            kind: MetadataPromptSegmentKind.section,
+            name: _sectionRawName(rows[i], i),
+            text: rows[i].negative.trim(),
+            isMain: rows[i].isMain,
+          ),
+    ];
+    if (segs.length > 1 || (segs.length == 1 && !segs.single.isMain)) {
+      negative = segs;
+    }
+  }
+
+  return (positive: positive, negative: negative);
+}
+
 /// 3b 完整元数据页:顶卡「完整元数据」入口的落地页,对齐桌面 MetadataDetailPanel。
-/// 图片 + 大小/尺寸/格式/来源、正/负向(可复制)、角色提示词、生成参数网格、
+/// 图片 + 大小/尺寸/格式/来源、正/负向(可复制，识别主提示词分区)、角色提示词、生成参数网格、
 /// LoRA、Vibe、原始 JSON(可复制)。
-class MetadataDetailPage extends StatelessWidget {
+class MetadataDetailPage extends ConsumerWidget {
   const MetadataDetailPage({
     super.key,
     required this.meta,
@@ -30,8 +190,12 @@ class MetadataDetailPage extends StatelessWidget {
   final bool standalone;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = context.scheme;
+    final presets =
+        ref.watch(promptPresetsProvider).value?.presets ??
+        kDefaultPromptPresets;
+    final sections = resolveMetadataPromptSections(meta, presets: presets);
     return Scaffold(
       appBar: AppBar(
         title: Text(context.l10n.fullMetadata),
@@ -86,21 +250,38 @@ class MetadataDetailPage extends StatelessWidget {
           _header(context, scheme),
           const SizedBox(height: 18),
           if (meta.prompt.isNotEmpty)
-            _textBlock(
-              context,
-              scheme,
-              context.l10n.positivePrompt,
-              meta.prompt,
-            ),
+            sections.positive != null
+                ? _promptSectionsBlock(
+                    context,
+                    scheme,
+                    label: context.l10n.positivePrompt,
+                    fullText: meta.prompt,
+                    segments: sections.positive!,
+                  )
+                : _textBlock(
+                    context,
+                    scheme,
+                    context.l10n.positivePrompt,
+                    meta.prompt,
+                  ),
           if (meta.negativePrompt.isNotEmpty) ...[
             const SizedBox(height: 16),
-            _textBlock(
-              context,
-              scheme,
-              context.l10n.negativePrompt,
-              meta.negativePrompt,
-              danger: true,
-            ),
+            sections.negative != null
+                ? _promptSectionsBlock(
+                    context,
+                    scheme,
+                    label: context.l10n.negativePrompt,
+                    fullText: meta.negativePrompt,
+                    segments: sections.negative!,
+                    danger: true,
+                  )
+                : _textBlock(
+                    context,
+                    scheme,
+                    context.l10n.negativePrompt,
+                    meta.negativePrompt,
+                    danger: true,
+                  ),
           ],
           if (meta.characters.isNotEmpty) ...[
             const SizedBox(height: 16),
@@ -238,31 +419,128 @@ class MetadataDetailPage extends StatelessWidget {
         ),
         const Spacer(),
         if (canCopy)
-          InkWell(
-            onTap: () => _copy(context, copyText ?? copyBuilder!()),
-            borderRadius: BorderRadius.circular(6),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.content_copy,
-                    size: 13,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 3),
-                  Text(
-                    context.l10n.copy,
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          _copyAction(
+            context,
+            scheme,
+            () => _copy(context, copyText ?? copyBuilder!()),
           ),
       ],
+    );
+  }
+
+  Widget _copyAction(
+    BuildContext context,
+    ColorScheme scheme,
+    VoidCallback onTap,
+  ) {
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(6),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.content_copy,
+                size: 13,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 3),
+              Text(
+                context.l10n.copy,
+                style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _promptSectionsBlock(
+    BuildContext context,
+    ColorScheme scheme, {
+    required String label,
+    required String fullText,
+    required List<MetadataPromptSegment> segments,
+    bool danger = false,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionLabel(context, scheme, label, copyText: fullText),
+        const SizedBox(height: 8),
+        for (var i = 0; i < segments.length; i++) ...[
+          _promptSectionCard(context, scheme, segments[i], danger: danger),
+          if (i != segments.length - 1) const SizedBox(height: 8),
+        ],
+      ],
+    );
+  }
+
+  Widget _promptSectionCard(
+    BuildContext context,
+    ColorScheme scheme,
+    MetadataPromptSegment seg, {
+    bool danger = false,
+  }) {
+    final title = switch (seg.kind) {
+      MetadataPromptSegmentKind.section => sectionDisplayName(
+        context.l10n,
+        seg.name,
+      ),
+      MetadataPromptSegmentKind.preset => context.l10n.importedPreset(
+        presetDisplayName(context.l10n, seg.preset!),
+      ),
+      MetadataPromptSegmentKind.autoText => seg.name,
+    };
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: context.raisedFill(scheme.surfaceContainerHigh),
+        border: context.edgeBorder,
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: seg.kind == MetadataPromptSegmentKind.section
+                        ? FontWeight.w600
+                        : FontWeight.w500,
+                    color: seg.kind == MetadataPromptSegmentKind.preset
+                        ? scheme.outline
+                        : scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              _copyAction(context, scheme, () => _copy(context, seg.text)),
+            ],
+          ),
+          const SizedBox(height: 5),
+          SelectableText(
+            seg.text,
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.55,
+              color: danger ? scheme.error : scheme.onSurface,
+            ),
+          ),
+        ],
+      ),
     );
   }
 

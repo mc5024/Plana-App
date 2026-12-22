@@ -224,24 +224,45 @@ String applyAutoText(
   return out.join(_chunkSep);
 }
 
-/// 逆操作:把自动加的 `teXt:` 块剥掉,还原用户原文。
+/// 逆操作:把自动加的 `teXt:` 块拆出来,还原用户原文并保留剥离出的 `teXt:` 原文。
 ///
 /// 判定方式是**重算一遍**:算出来的块和现有的一致才认定是自动加的。不一致说明用户
 /// 手改过,原样保留 —— 不能靠标记本身判断,否则会把用户自己写的 `teXt:` 也吃掉。
+({String prompt, String? autoText}) splitAutoText(
+  String prompt, {
+  List<AutoTextChar> characters = const [],
+  bool useCoords = false,
+}) {
+  final removed = <String>[];
+  final kept = <String>[];
+  for (final chunk in splitPromptChunks(prompt)) {
+    final m = _autoMarkerRe.firstMatch(chunk);
+    if (m == null) {
+      kept.add(chunk);
+      continue;
+    }
+    final head = chunk.substring(0, m.start);
+    final tail = chunk.substring(m.end).trim();
+    if (tail != _collectTexts(head, characters, useCoords).join('\n\n')) {
+      kept.add(chunk);
+      continue;
+    }
+    removed.add(chunk.substring(m.start).trim());
+    kept.add(head.replaceAll(RegExp(r'[\s,]+$'), ''));
+  }
+  return (
+    prompt: kept.join(_chunkSep),
+    autoText: removed.isEmpty ? null : removed.join('\n\n'),
+  );
+}
+
+/// 逆操作:把自动加的 `teXt:` 块剥掉,还原用户原文。
 String stripAutoText(
   String prompt, {
   List<AutoTextChar> characters = const [],
   bool useCoords = false,
-}) => [
-  for (final chunk in splitPromptChunks(prompt))
-    () {
-      final m = _autoMarkerRe.firstMatch(chunk);
-      if (m == null) return chunk;
-      final head = chunk.substring(0, m.start);
-      final tail = chunk.substring(m.end).trim();
-      if (tail != _collectTexts(head, characters, useCoords).join('\n\n')) {
-        return chunk;
-      }
-      return head.replaceAll(RegExp(r'[\s,]+$'), '');
-    }(),
-].join(_chunkSep);
+}) => splitAutoText(
+  prompt,
+  characters: characters,
+  useCoords: useCoords,
+).prompt;

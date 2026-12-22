@@ -626,15 +626,16 @@ List<String> _splitTags(String text) => [
 ];
 
 /// 从 tag 列表的头部或尾部剥掉 needle 序列;对不上返回 null。
+/// 返回剥离后的剩余文本与原文中被剥掉的片段。
 ///
 /// 按 tag 比而不是按字符串前缀比:我们自己的内置档里就有 `absurdres,very aesthetic`
 /// 这种少一个空格的写法,字符串匹配一碰格式化就废。
-String? _stripTagRun(
+({String rest, String removed})? _stripTagRunDetail(
   String source,
   List<String> needle, {
   required bool suffix,
 }) {
-  if (needle.isEmpty) return source;
+  if (needle.isEmpty) return (rest: source, removed: '');
   final parts = _splitTagParts(source);
   if (needle.length > parts.length) return null;
   final start = suffix ? parts.length - needle.length : 0;
@@ -642,43 +643,52 @@ String? _stripTagRun(
   for (var i = 0; i < needle.length; i++) {
     if (seg[i].text.toLowerCase() != needle[i].toLowerCase()) return null;
   }
+  final removedText = source.substring(seg.first.start, seg.last.end);
 
-  if (needle.length == parts.length) return '';
+  if (needle.length == parts.length) return (rest: '', removed: removedText);
 
   if (suffix) {
     final kept = parts[start - 1];
     final removed = parts[start];
     final between = source.substring(kept.end, removed.start);
     final separators = RegExp('[,，]').allMatches(between).toList();
-    if (separators.isEmpty) return source.substring(0, kept.end);
+    if (separators.isEmpty) {
+      return (rest: source.substring(0, kept.end), removed: removedText);
+    }
     var whitespace = between.substring(separators.last.end);
     // applyPromptPreset 插入的是 `, `；只去掉这个连接空格，额外的换行仍归用户。
     if (whitespace.startsWith(' ')) whitespace = whitespace.substring(1);
-    return '${source.substring(0, kept.end)}$whitespace';
+    return (
+      rest: '${source.substring(0, kept.end)}$whitespace',
+      removed: removedText,
+    );
   }
 
   final removed = parts[needle.length - 1];
   final kept = parts[needle.length];
   final between = source.substring(removed.end, kept.start);
   final separator = RegExp('[,，]').firstMatch(between);
-  if (separator == null) return source.substring(kept.start);
+  if (separator == null) {
+    return (rest: source.substring(kept.start), removed: removedText);
+  }
   var whitespace = between.substring(separator.end);
   if (whitespace.startsWith(' ')) whitespace = whitespace.substring(1);
-  return '$whitespace${source.substring(kept.start)}';
+  return (
+    rest: '$whitespace${source.substring(kept.start)}',
+    removed: removedText,
+  );
 }
 
-/// 认出这张图用的是哪条预设,并把预设文本从提示词里剥回去。
-///
-/// 命中条件(严,宁可漏不可错 —— 错认等于静默删掉用户自己写的词):
-/// - **正负两边都要剥得掉**。我们的预设正负成对,这一条几乎把误判清零:用户手打
-///   一个 `masterpiece` 不会命中,因为负面那十几个词不可能同时凑齐。
-///   单边为空的预设退化成只验另一边。
-/// - 认位置:前缀档从头剥,后缀档从尾剥。这不只是精确性 —— 4.5 的 Light 和 V5 的
-///   Standard **正面文本完全相同**,只有位置能区分。
-/// - 候选按 tag 总数倒序:长档先试,免得短档把长档的一部分先啃掉。
-///
-/// [hintQt] / [hintUcPreset] 是元数据里的档位提示,只用来把候选排到队首。
-({PromptPreset preset, String positive, String negative})? detectPromptPreset(
+/// 认出这张图用的是哪条预设,并把预设文本从提示词里剥回去;同时返回被剥掉的原文与位置。
+({
+  PromptPreset preset,
+  String positive,
+  String negative,
+  String positiveRemoved,
+  String negativeRemoved,
+  bool positiveSuffix,
+})?
+detectPromptPresetDetailed(
   List<PromptPreset> presets,
   String positive,
   String negative, {
@@ -715,22 +725,61 @@ String? _stripTagRun(
     //
     // 放宽到两端不会松掉判据:真正把误判挡住的是「正负两边都要剥得掉」,
     // 而负面一律前缀、从没变过。
-    final restPos = wantPos.isEmpty
-        ? posHead
-        : (_stripTagRun(posHead, wantPos, suffix: c.preset.suffixPositive) ??
-              _stripTagRun(posHead, wantPos, suffix: !c.preset.suffixPositive));
-    if (restPos == null) continue;
-    final restNeg = wantNeg.isEmpty
-        ? negative
-        : _stripTagRun(negative, wantNeg, suffix: false);
-    if (restNeg == null) continue;
+    var posSuffix = c.preset.suffixPositive;
+    ({String rest, String removed})? posHit;
+    if (wantPos.isEmpty) {
+      posHit = (rest: posHead, removed: '');
+    } else {
+      posHit = _stripTagRunDetail(posHead, wantPos, suffix: posSuffix);
+      if (posHit == null) {
+        posSuffix = !posSuffix;
+        posHit = _stripTagRunDetail(posHead, wantPos, suffix: posSuffix);
+      }
+    }
+    if (posHit == null) continue;
+    final negHit = wantNeg.isEmpty
+        ? (rest: negative, removed: '')
+        : _stripTagRunDetail(negative, wantNeg, suffix: false);
+    if (negHit == null) continue;
     return (
       preset: c.preset,
-      positive: _rejoinTextBlock(restPos, posTextBlock),
-      negative: restNeg,
+      positive: _rejoinTextBlock(posHit.rest, posTextBlock),
+      negative: negHit.rest,
+      positiveRemoved: posHit.removed,
+      negativeRemoved: negHit.removed,
+      positiveSuffix: posSuffix,
     );
   }
   return null;
+}
+
+/// 认出这张图用的是哪条预设,并把预设文本从提示词里剥回去。
+///
+/// 命中条件(严,宁可漏不可错 —— 错认等于静默删掉用户自己写的词):
+/// - **正负两边都要剥得掉**。我们的预设正负成对,这一条几乎把误判清零:用户手打
+///   一个 `masterpiece` 不会命中,因为负面那十几个词不可能同时凑齐。
+///   单边为空的预设退化成只验另一边。
+/// - 认位置:前缀档从头剥,后缀档从尾剥。这不只是精确性 —— 4.5 的 Light 和 V5 的
+///   Standard **正面文本完全相同**,只有位置能区分。
+/// - 候选按 tag 总数倒序:长档先试,免得短档把长档的一部分先啃掉。
+///
+/// [hintQt] / [hintUcPreset] 是元数据里的档位提示,只用来把候选排到队首。
+({PromptPreset preset, String positive, String negative})? detectPromptPreset(
+  List<PromptPreset> presets,
+  String positive,
+  String negative, {
+  int? hintQt,
+  int? hintUcPreset,
+}) {
+  final hit = detectPromptPresetDetailed(
+    presets,
+    positive,
+    negative,
+    hintQt: hintQt,
+    hintUcPreset: hintUcPreset,
+  );
+  if (hit == null) return null;
+  return (preset: hit.preset, positive: hit.positive, negative: hit.negative);
 }
 
 /// 各模型的官方**负面档数组**——只留 id 顺序,档位正文 app 自己有。
